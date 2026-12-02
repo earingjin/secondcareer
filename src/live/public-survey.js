@@ -36,7 +36,8 @@ async function api(action,extra={}){
  const r=await fetch(requestTarget(config,'/functions/v1/secondcareer-public-assessment'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,linkId,intakeId:capability.intakeId,accessToken:capability.accessToken,...extra})});
  let data;try{data=await r.json()}catch{throw Error('서버 응답을 확인하지 못했습니다.')}
  if(!r.ok){const labels={NOT_FOUND:'링크 또는 접수가 만료되었거나 사용할 수 없습니다.',RATE_LIMITED:'요청이 많습니다. 잠시 후 다시 시도해 주세요.',CONFLICT:'다른 화면에서 응답이 변경되었습니다. 새로고침하여 저장된 내용을 확인해 주세요.',LOCKED:'이미 제출된 응답입니다. 상태를 다시 확인해 주세요.',CONSENT_REQUIRED:'개인정보 동의 후 저장할 수 있습니다.'};const error=Error(labels[data?.error]||'서버 요청을 완료하지 못했습니다. 다시 확인해 주세요.');error.code=data?.error;throw error}
- if(!data||data.intakeId!==capability.intakeId||!['draft','submitted'].includes(data.status)||!Number.isSafeInteger(data.version)||data.version<0||typeof data.expiresAt!=='string'||!Number.isFinite(Date.parse(data.expiresAt)))throw Error('서버 응답을 확인하지 못했습니다.');
+ if(!data||data.intakeId!==capability.intakeId||!['draft','submitted'].includes(data.status)||!Number.isSafeInteger(data.version)||data.version<0||
+    (data.expiresAt!==null&&(typeof data.expiresAt!=='string'||!Number.isFinite(Date.parse(data.expiresAt)))))throw Error('서버 응답을 확인하지 못했습니다.');
  return data;
 }
 function save(){if(phase!=='ready'||submitting||!agreed())return;editRevision++;dirty=true;if(conflicted)return;message='저장 대기 중 · 응답이 아직 저장되지 않았습니다.';badge();clearTimeout(timer);timer=setTimeout(()=>flush().catch(()=>{}),700)}

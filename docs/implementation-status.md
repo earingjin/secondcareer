@@ -1,5 +1,46 @@
 # 요구사항별 구현 현황 점검
 
+## STEP 2-7-4 A-03 설문 링크·자동 분류·무기한 접수 (2026-12-02)
+
+기준 8ba2a9c 위에서 REQ-A-001·004, REQ-P-001·005·006 및 REQ-N-002 관련 적용 대기 SQL supabase/proposals/a03-public-intake-project-links.sql을 작성했다. 사전 링크의 조직·고객사·프로젝트 제약 및 발급 대상 변경 금지, 비활성 대상 신규 시작·제출 차단, 지정 링크 자동 분류와 신규 접수 NULL 만료를 정의했다. 기존 유한 만료·토큰·요청 영수증 및 상담사·Auth 미배정 계약을 보존한다. 사후 링크는 비활성으로 제한한다.
+
+src/live/public-survey.js는 NULL과 유효한 유한 만료를 처리한다. 서버는 기존 응답 투영으로 NULL을 전달하므로 변경할 필요가 없었다. 관련 서버·브라우저 모의 테스트 및 localhost 전용 DB 실행기의 기대값을 새 계약에 맞췄다. 이번 검수는 정적 점검만 수행했다. PostgreSQL 실행, 실제 DB 권한·저장·잠금, 브라우저 동작 및 테스트 실행은 미검증이다. 이전 44건 기준선과 검증 이력은 유지한다.
+
+STEP 2-8 실제 적용은 호환 프런트엔드 선반영, 복구 방안 확보 및 별도 승인 후 진행한다. 관리자 링크 화면·서버 API는 STEP 3의 필수 항목이다.
+
+## STEP 2-7-3 A-02 분류·배정 RPC (2026-12-02)
+
+기준 `5181877` 위에서 REQ-A-001·002 관련 적용 대기 SQL `supabase/proposals/a02-participant-classification.sql`을 작성했다. A-01을 전제로 분류 이력에 프로젝트 전후 값을 추가하고 기존 배정 RPC의 시그니처·권한·재시도를 보존한다. 프로젝트가 연결된 내담자의 고객사 변경·해제는 신규 분류 경로에서 처리한다. 상담사 배정은 독립적으로 유지한다.
+
+신규 서비스 전용 분류 RPC는 관리자·조직 확인, 내담자 행 잠금과 기대값 비교, 요청 중복 확인, 고객사·프로젝트 변경과 이력 저장을 처리한다. STEP 3 서버에서 인증된 요청자로부터 관리자와 조직 ID를 구성해야 한다. 호출 계약, 원자성, 권한과 이력 변경을 정적으로 검수했다. 실제 PostgreSQL 구문·실행, 동시 요청 및 신규 함수 소유자·역할별 실행 권한 검증은 STEP 2-8로 이월한다. 기존 요구사항 판정, 44건 기준선 및 과거 이력은 유지한다.
+
+## STEP 2-7-2 A-01 프로젝트 기반 SQL (2026-12-02)
+
+기준 `b34d3bae` 위에서 REQ-A-001·002 관련 프로젝트 스키마 제안 `supabase/proposals/a01-client-projects.sql`을 작성했다. 설치된 Supabase CLI를 찾지 못해 적용 대기 위치에 두었다. 신규 `client_projects`, 조직·고객사 범위 복합 외래키, `participants.project_id`의 NULL 허용, 불변 필드와 갱신 시각 트리거, 신규 테이블 RLS와 서비스 최소 권한을 정의했다. 프로젝트 연결과 기능 활성화는 A-02·A-03 및 관련 서버 권한 구현 이후로 제한한다.
+
+자료형·제약·권한·트랜잭션은 정적으로만 검수했다. 실제 PostgreSQL 구문과 실행, 운영·로컬 DB 적용 및 권한 동작은 미검증이며 STEP 2-8에서 확인한다. 기존 요구사항별 구현 판정, 과거 44건 기준선 및 검증 이력을 유지한다.
+
+
+## STEP 1·2 전달 검증 기록 (STEP 2-7-0)
+
+기존 구현 판정 및 과거 44건 집계는 변경하지 않는다. 아래는 사용자가 전달한 결과이며 이번 문서 작업에서 재실행하거나 실제 DB에 접근하지 않았다.
+
+- STEP 1, 기준 HEAD 28f15d9: 사용자 전달 Codex 실행 결과로 운영용 빌드 최종 통과, 배포 산출물 검사 통과, 사전진단 서버 7/7과 핵심 기능 선별 9/9, 합계 16/16 통과. 최초 실행에서 상위 디렉터리 접근 권한 오류가 발생했고 권한 확장 후 재실행 통과했다. 전체 회귀 테스트는 재실행하지 않았다.
+- STEP 2, 사용자 전달 ChatGPT Supabase 읽기 전용 검증: DB 마이그레이션 이력 23개, public 테이블 21개와 RLS 활성화 21개, 주요 RPC 6개 함수 본문 일치, 주요 12개 테이블 일반 사용자 직접 접근 권한 확인. participants의 auth_user_id·company_id·counselor_user_id NULL 허용, assessments의 participant_id·phase 유일 제약, public_intake_links.expires_at NULL 허용을 확인했다.
+- 실제 Supabase 개발 브랜치는 0개였으며 GitHub 마이그레이션 5개만으로 운영 전체 스키마 재구축 가능 여부는 미확인이다. 실제 사용자 역할별 접근 시험, 저장 트랜잭션, 전체 배포 코드 대조 및 성능 검증은 미수행이다. A 설계는 개발 완료나 운영 적용이 아니다.
+
+
+## 2026-11-25 추가 요구사항: 기준 코드 분석 근거 (STEP 0-2)
+
+기준 커밋 7e74e71a27d547c3ef2473443baa1f24151535eb에 대해 사용자가 제공한 ChatGPT GitHub 정적 분석 결과다. 이번 문서 작업에서 코드를 재분석하거나 테스트·브라우저·서버·DB를 검증하지 않았다. 다음은 재사용·변경 후보이며 구현 완료나 운영 검증을 뜻하지 않는다. 기존 요구사항별 판정과 최초 조사 44건 집계는 변경하지 않는다.
+
+- 링크: src/main.js는 entry=pre만 무로그인 진입한다. src/live/admin-public-intake-links.js의 조회·상태·복사 재사용 후보와 secondcareer-admin-public-intake-links/index.ts의 GET 전용 범위를 확인해야 한다. 20261123000000_public_assessment_intake.sql은 신규 사전 제출을 고객사·상담사 미지정으로 저장한다.
+- 운영: admin-directory-view.js의 isPending, isUnclassified, latestSubmissions, filterParticipants, admin-counselors.js의 api.issueCounselor, secondcareer-admin-companies/index.ts의 등록·수정이 재사용·확장 후보다.
+- 사후: survey-view.js, sat-defs.js의 화면·문항과 secondcareer-assessment/index.ts의 cleanSat, cleanAnswers 및 저장 로직이 재사용 후보다. 현재 compare 경로는 상담사에게 결과를 반환하므로 권한 변경이 필요하다. compare-view.js의 관리자 화면 재사용을 검토하고 현재 ID·비밀번호 기반 assessment-notice.js 안내를 변경해야 한다.
+- 분석·출력: src/js/00-question-defs.js에 A9 업종 정의가 있다. _shared/admin-aggregate.ts의 loadPairedPopulation 확장과 기존 분석 함수 9종 보존을 검토한다. admin-aggregate-print.css는 현재 A4 세로 기준이다.
+- proposals 하위 post-submit.sql 등은 운영 적용 여부가 미검증이다. 실제 서버·DB·권한·출력 검증과 미확정 정책 결정은 후속 승인 단계에서 필요하다.
+
+
 **2026-11-25 STEP 4-1 최종 보완:** 기준 `714b079` 위 로컬 작업. 고객등록신청서의 희망분야 행을 경력목표로 표시하고 제출일을 저장된 시각의 Asia/Seoul 날짜로 변환한다. 합성 데이터 모의 서버·Chromium 직접 관련 5건 통과(종료 0): 자정 전후·공란·비재취업 목표, 관리자·상담사 신청서 본문 일치 및 권한, 실제 PDF 1·3·5쪽. 빌드 통과. 실제 서버·DB·인쇄 장치는 미검증이며 기존 구현 판정과 집계는 유지한다.
 
 **2026-11-25 STEP 4-1 개인 결과물 출력:** 기준 `ee77994` 위 로컬 작업. REQ-C-005·006, REQ-A-005 관련 서버 신청서를 원본 참조 양식으로 구성하고 저장된 제출일·현재 담당자와 응답값을 사용한다. 서버·로컬 상담사용 4쪽에 기본정보를 복원했으며 고객용 본문과 기존 권한 경로는 유지한다. 합성 데이터 모의 서버·Chromium에서 `admin-report` 17건, `reports` 23건, 담당 범위·수정 재계산 2건 통과(각 명령 종료 0); 최초 관리자 실행은 이전 상담사 메뉴 선택자 1건 실패 후 수정해 전체 재실행 통과했다. 실제 PDF 출력은 신청서 1쪽·고객용 3쪽·상담사용 5쪽이며 긴 입력의 표 경계와 상담사용 4쪽을 확인했다. 빌드 통과. 실제 서버·DB·RLS·인쇄 장치와 운영 배포는 미검증이다. 기존 구현 상태와 집계는 유지하며 최초 조사 기준은 변경하지 않는다.

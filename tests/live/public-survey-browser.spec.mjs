@@ -68,12 +68,23 @@ test('anonymous survey saves, resumes and submits through mocked HTTP',async({pa
  await page.reload();await expect(page.getByText('설문 제출이 완료되었습니다.',{exact:false}).first()).toBeVisible();
 });
 test('invalid link is rejected without network',async({page})=>{await page.goto(server.url+'/?entry=pre');await expect(page.getByRole('alert')).toContainText('링크');});
-test('an individual intake must still have an expiry',async({page})=>{
+for(const [label,expiry,accepted] of [
+ ['no independent expiry',{expiresAt:null},true],
+ ['valid finite expiry',{expiresAt:'2099-01-01T00:00:00Z'},true],
+ ['invalid date',{expiresAt:'not-a-date'},false],
+ ['invalid type',{expiresAt:123},false],
+ ['missing expiry',{},false]
+])test('an individual intake handles '+label,async({page})=>{
  await page.route('**/functions/v1/secondcareer-public-assessment',async route=>{
   const {intakeId}=route.request().postDataJSON();
-  await route.fulfill({json:{intakeId,status:'draft',version:0,expiresAt:null}});
+  await route.fulfill({json:{intakeId,status:'draft',version:0,...expiry}});
  });
  await page.goto(server.url+'/?entry=pre&linkId='+link);
+ if(accepted){
+  await page.getByRole('button',{name:'사전진단 시작하기'}).click();
+  await expect(page.locator('#q-A1')).toBeVisible();
+  return;
+ }
  await expect(page.getByRole('alert')).toHaveText('서버 응답을 확인하지 못했습니다.');
  await expect(page.locator('#q-A1')).toHaveCount(0);
 });
