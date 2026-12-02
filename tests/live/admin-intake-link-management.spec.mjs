@@ -3,7 +3,7 @@ import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {serve} from '../tools/serve-static.mjs';
-import {endDateToExpiry,expiryToEndDate} from '../../src/live/admin-intake-link-manager.js';
+import {endDateToExpiry,expiryToEndDate,sameCreation} from '../../src/live/admin-intake-link-manager.js';
 
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
 const apiPath='/functions/v1/secondcareer-admin-public-intake-links';
@@ -100,6 +100,9 @@ test('rejects invalid shapes, names, scopes, expiry, foreign and inactive target
   await bad({linkId:'not-a-uuid'},400,'INVALID_REQUEST');
   await bad({linkId:'00000000-0000-1000-8000-000000000000'},400,'INVALID_REQUEST');
   await bad({projectId:P1},400,'INVALID_REQUEST');
+  // Post-assessment links are organization-wide or project-scoped; company-only is refused.
+  await bad({phase:'post',companyId:C1},400,'INVALID_REQUEST');
+  expect(rows(h).filter(r=>r.phase==='post'&&r.project_id===null&&r.company_id!==null)).toHaveLength(0);
   await bad({companyId:'x'},400,'INVALID_REQUEST');
   await bad({expiresAt:'tomorrow'},400,'INVALID_REQUEST');
   await bad({expiresAt:'2000-01-01T00:00:00Z'},400,'INVALID_EXPIRY');
@@ -221,6 +224,17 @@ test('activation rechecks expiry and active targets; inactive targets and expire
   expect(r.status).toBe(400);expect(r.data).toEqual({error:'POST_LINK_DISABLED'});expect(row(h,post.id).enabled).toBe(false);
   expect((await patch(h,{linkId:post.id,expectedUpdatedAt:token(post),name:'사후 이름',expiresAt:future()})).status).toBe(200);
   expect((await patch(h,{linkId:post.id,expectedUpdatedAt:token(post),enabled:false})).status).toBe(200);
+});
+
+test('creation content check compares instants across time-zone notation and microsecond precision',()=>{
+  const body={name:'a',phase:'pre',companyId:null,projectId:null,expiresAt:'2099-03-15T15:00:00.123Z'};
+  const link={name:'a',phase:'pre',companyId:null,projectId:null,expiresAt:'2099-03-16T00:00:00.123456+09:00'};
+  expect(sameCreation(link,body)).toBe(true);
+  expect(sameCreation({...link,expiresAt:'2099-03-15T15:00:00.123000+00:00'},body)).toBe(true);
+  expect(sameCreation({...link,expiresAt:'2099-03-15T15:00:00.124Z'},body)).toBe(false);
+  expect(sameCreation({...link,expiresAt:null},body)).toBe(false);
+  expect(sameCreation({...link,expiresAt:null},{...body,expiresAt:null})).toBe(true);
+  for(const over of [{name:'b'},{phase:'post'},{companyId:C1},{projectId:P1}])expect(sameCreation({...link,...over},body)).toBe(false);
 });
 
 test('KST end dates become the next day 00:00 (exclusive) and arbitrary expiries are not mistaken for dates',()=>{
@@ -449,6 +463,82 @@ test.describe('link management screen',()=>{
     expect(new Set(sent.map(c=>c.body.linkId)).size).toBe(1);
     expect(new Set(sent.map(c=>JSON.stringify(c.body))).size).toBe(1);
     expect(rows(h)).toHaveLength(1);
+  });
+
+  test('a confirmed save stays a success when the reread fails: old state is applied, copy and open are blocked, recheck restores',async({page})=>{
+    const h=fixture(),link=seed(h,{name:'재조회 실패'});
+    const options={failGet:false,override:async request=>options.failGet&&request.method()==='GET'?{status:503,data:{error:'QUERY_FAILED'}}:null};
+    const calls=await open(page,h,options);
+    const article=settings(page).locator(`[data-intake-link="${link.id}"]`);
+    options.failGet=true;
+    await article.getByRole('button',{name:'활성화',exact:true}).click();
+    await expect(settings(page).getByRole('status')).toContainText('링크를 활성화했습니다.');
+    await expect(settings(page).getByRole('status')).toContainText('다시 불러오지 못해');
+    await expect(settings(page).getByRole('status')).not.toContainText('저장하지 못');
+    await expect(article).toContainText('상태 확인 필요');
+    await expect(article.locator('[data-intake-url],[data-intake-copy],[data-intake-open]')).toHaveCount(0);
+    expect(row(h,link.id).enabled).toBe(true);
+    await expect(dashboard(page)).toContainText('상태 확인 필요');
+    await expect(dashboard(page).locator('[data-intake-url],[data-intake-copy],[data-intake-open]')).toHaveCount(0);
+    expect(mutations(calls)).toHaveLength(1);
+    options.failGet=false;
+    await dashboard(page).locator('[data-intake-refresh]').dispatchEvent('click');
+    const expected=`${baseUrl}?entry=pre&linkId=${link.id}`;
+    await expect(dashboard(page).getByLabel('공용 설문 URL')).toHaveValue(expected);
+    await expect(article.getByLabel('설문 URL',{exact:true})).toHaveValue(expected);
+    await expect(dashboard(page).locator('[data-intake-refresh]')).toHaveCount(0);
+  });
+
+  test('an unclear deactivation blocks copy and open on both screens until a recheck reads the server',async({page})=>{
+    const h=fixture(),link=seed(h,{name:'불명확 비활성',enabled:true});
+    const options={unclear:true,afterPatch:false,override:async request=>{
+      if(!options.unclear)return null;
+      return request.method()==='PATCH'||(request.method()==='GET'&&options.afterPatch)?{status:503,data:{error:'LINK_OUTCOME_UNKNOWN'}}:null;
+    }};
+    const calls=await open(page,h,options);
+    const article=settings(page).locator(`[data-intake-link="${link.id}"]`);
+    await expect(article.locator('[data-intake-copy]')).toBeVisible();
+    await expect(dashboard(page).locator('[data-intake-copy]')).toHaveCount(1);
+    options.afterPatch=true;
+    await article.getByRole('button',{name:'비활성화',exact:true}).click();
+    await expect(article).toContainText('상태 확인 필요');
+    await expect(article.locator('[data-intake-url],[data-intake-copy],[data-intake-open]')).toHaveCount(0);
+    await expect(dashboard(page).locator('[data-intake-url],[data-intake-copy],[data-intake-open]')).toHaveCount(0);
+    await expect(settings(page).getByRole('status')).toContainText('다시 조회해 확인해 주세요');
+    // The server never applied it (the answer was lost), so the recheck shows the true active state.
+    expect(row(h,link.id).enabled).toBe(true);
+    options.unclear=false;
+    await dashboard(page).locator('[data-intake-refresh]').dispatchEvent('click');
+    await expect(article.locator('[data-intake-copy]')).toBeVisible();
+    await expect(dashboard(page).locator('[data-intake-copy]')).toHaveCount(1);
+    expect(mutations(calls)).toHaveLength(1);
+  });
+
+  test('a created link that differs from the request is never reported as created',async({page})=>{
+    const h=fixture();
+    const options={mode:'stored-other',override:async(request,url,body)=>{
+      if(request.method()!=='POST')return null;
+      if(options.mode==='stored-other'){
+        // Same ID already stored with other content, response lost: the reread shows the mismatch.
+        seed(h,{id:body.linkId,name:'다른 내용',phase:'pre'});
+        return {status:503,data:{error:'LINK_OUTCOME_UNKNOWN'}};
+      }
+      // The server answers with different content for the same ID.
+      return {status:201,data:{link:{id:body.linkId,name:'다른 이름',phase:body.phase,companyId:body.companyId,projectId:body.projectId,enabled:false,expiresAt:body.expiresAt,
+        createdAt:'2026-01-01T03:00:00Z',updatedAt:'2026-01-01T03:00:00.000001+00:00'}}};
+    }};
+    await open(page,h,options);
+    const form=settings(page).locator('[data-intake-create]');
+    await form.getByLabel('링크 이름').fill('요청한 이름');
+    await form.getByRole('button',{name:'링크 생성'}).click();
+    await expect(settings(page).getByRole('status')).toContainText('생성 성공으로 처리하지 않았습니다');
+    await expect(settings(page).getByRole('status')).not.toContainText('링크를 생성했습니다');
+    await expect(form.getByLabel('링크 이름')).toBeEnabled();
+    await expect(form.getByRole('button',{name:'링크 생성'})).toBeEnabled();
+    options.mode='answer-other';
+    await form.getByRole('button',{name:'링크 생성'}).click();
+    await expect(settings(page).getByRole('status')).toContainText('일치하지 않아 성공으로 처리하지 않았습니다');
+    await expect(form.getByLabel('링크 이름')).toHaveValue('요청한 이름');
   });
 
   test('a link 401 confirmed by the account endpoint clears the session; management calls never run for other roles',async({page})=>{

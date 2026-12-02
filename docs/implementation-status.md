@@ -1,5 +1,17 @@
 # 요구사항별 구현 현황 점검
 
+## 2026-12-02 STEP 3-C 최종 보완
+
+기준 `d730f96` 위 작업본. REQ-A-001·004 링크 관리의 구현 상태·집계는 변경하지 않는다.
+
+- 서버: 사후진단 링크에 고객사만 지정하고 프로젝트가 없는 생성 요청을 거부한다(공용·프로젝트별 사후 링크만 허용). 사후 활성화 금지는 유지했다.
+- 화면: 저장이 확인되면 서버 응답을 공유 목록(대시보드·관리 화면)에 즉시 반영한다. 저장 결과가 불명확하거나 재조회에 실패하면 목록을 '상태 확인 필요'로 표시하고 두 화면 모두 복사·열기를 막으며, 대시보드의 '상태 다시 확인'과 관리 화면의 '다시 조회'로 재확인한다. 이미 확인된 저장은 실패로 표시하지 않는다.
+- 생성 재확인: 같은 ID뿐 아니라 이름·진단 유형·고객사·프로젝트·만료 시각이 요청과 같아야 성공으로 처리한다. 시간은 표기·시간대와 무관하게 같은 시각(밀리초 이하 절삭)으로 비교하며, 다른 내용의 같은 ID는 성공으로 처리하지 않는다.
+- 테스트: `company-managers-browser.spec.mjs` 모의 라우터에 `secondcareer-admin-projects` 경로를 추가했다(검증 조건은 그대로). 실패 3건 중 2건은 이 누락 경로가 원인이었고 수정 후 통과했다.
+- **서비스 결함(미수정, 별도 승인 필요):** 고객사 담당자 계정이 정지된 뒤 '새로고침'을 누르면 `src/live/app.js`의 `refresh()` catch에서 `reset()`이 epoch를 올려 finally가 실행되지 않아 화면이 로그인으로 돌아가지 않고 `busy` 상태로 멈춘다(버튼 비활성). 나머지 1건(`uses existing login/session contract...`)은 이 결함 때문에 실패하며, 임시로 render를 추가한 실험에서 통과했으나 서비스 코드는 되돌렸다. 이번 범위에서 수정하지 않았다.
+- 검증(합성 데이터 모의 서버·모의 HTTP Chromium): 선별 8개 spec 파일 90건 중 89건 통과·1건 실패(종료 1). 신규·보완 `admin-intake-link-management` 17건과 `admin-public-intake-links` 10건, `company-managers-browser` 3건 중 2건, `company-managers-server`·`admin-directory`·`counselor-registration-browser`·`admin-companies-browser`·`public-intake`가 통과했다. 실패 1건은 위 서비스 결함이다.
+- 미검증: 실제 DB·Edge·브라우저, 실제 저장 결과 유실 상황.
+
 ## 2026-12-02 STEP 3-C 설문 링크 생성·관리
 
 기준 `f119f0e` 위 작업본. REQ-A-001·004 관련 공용·고객사별·프로젝트별 사전 링크 생성, 이름 수정, 무기한·한국시간 종료일, 활성·비활성, 상태별 목록과 복사·새 탭, 사후 링크 비활성 관리 구조를 구현했다. 서버(`secondcareer-admin-public-intake-links`), 화면(`admin-intake-link-manager.js`·`admin-public-intake-links.js`·`app.js`·`api.js`)이 근거다. 구현 상태와 역할별·전체 집계는 변경하지 않는다.

@@ -153,6 +153,8 @@ async function create(admin: any, organizationId: string, body: Record<string, u
   const phase = body.phase;
   const companyId = nullableUuid(body.companyId), projectId = nullableUuid(body.projectId);
   if (projectId !== null && companyId === null) throw new APIError('INVALID_REQUEST', 400);
+  // Post-assessment links are organization-wide or project-scoped only; a company-only post link is refused.
+  if (phase === 'post' && companyId !== null && projectId === null) throw new APIError('INVALID_REQUEST', 400);
   const expiresAt = nullableTime(body.expiresAt);
 
   const same = (row: any) => row.organization_id === organizationId && row.name === name && row.phase === phase &&

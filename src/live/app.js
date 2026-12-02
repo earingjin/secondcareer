@@ -66,7 +66,7 @@ const api=createAPI(message=>{clearStoredCompany();reset();S.err=message||'세�
 const counselorAccounts=createAdminCounselors({api,canUse:()=>profile?.role==='admin'&&!mustChangePassword,onIssued:loadDirectory});
 window.addEventListener('pagehide',()=>counselorAccounts.reset());
 // Scoped link management owns the settings slot; its input state survives repaints and timers.
-const intakeManager=createIntakeLinkManager({api,canUse:()=>profile?.role==='admin'&&!mustChangePassword,ctx:()=>publicIntakeLinks,reload:options=>loadPublicIntakeLinks(options)});
+const intakeManager=createIntakeLinkManager({api,canUse:()=>profile?.role==='admin'&&!mustChangePassword,ctx:()=>publicIntakeLinks,reload:options=>loadPublicIntakeLinks(options),apply:applyIntakeLink,markStale:markIntakeStale});
 let selectedAdminCompany=null,adminCompanyTab='progress';
 const companyTabs=[['progress','진단 진행 현황'],['operations','내담자 관리'],['aggregate','통합 분석보고서']];
 let adminScope='organization',adminMenu='admin-dashboard';
@@ -381,25 +381,39 @@ function schedulePublicIntakeExpiry(){
     schedulePublicIntakeExpiry();
   },Math.min(2147483647,Math.max(1,Math.ceil(next-now))));
 }
+// A confirmed save replaces that row in the shared list right away (dashboard and management view).
+function applyIntakeLink(saved){
+  const {data}=publicIntakeLinks;if(!data)return;
+  publicIntakeLinks={...publicIntakeLinks,data:{...data,links:data.links.map(link=>link.id===saved.id?{...link,...saved}:link)}};
+  paintPublicIntakeLinks();schedulePublicIntakeExpiry();
+}
+// Old state may no longer match the server (unclear save, failed reread): copy and open stay blocked.
+function markIntakeStale(){
+  const {data}=publicIntakeLinks;if(!data||data.stale)return;
+  publicIntakeLinks={...publicIntakeLinks,data:{...data,stale:true}};paintPublicIntakeLinks();
+}
 async function loadPublicIntakeLinks({supersede=false,quiet=false}={}){
-  if(profile?.role!=='admin'||mustChangePassword||(publicIntakeLinks.loading&&!supersede))return;
+  if(profile?.role!=='admin'||mustChangePassword||(publicIntakeLinks.loading&&!supersede))return false;
   const run=++publicIntakeRun,accountEpoch=epoch,previous=publicIntakeLinks;
   clearTimeout(publicIntakeTimer);
   // A quiet reload (after a save) keeps the current list visible instead of blanking the forms.
   const keep=quiet&&!!previous.data;
   publicIntakeLinks=keep?{...previous,loading:false,error:''}:{data:null,loading:true,error:'',feedback:''};paintPublicIntakeLinks();
   const startedAt=performance.now(),wallStart=Date.now();
+  let loaded=false;
   try{
     const data=await api.adminPublicIntakeLinks({management:true});
-    if(run!==publicIntakeRun||accountEpoch!==epoch)return;
+    if(run!==publicIntakeRun||accountEpoch!==epoch)return false;
     if(!validManagedLinks(data))throw Error('공용 링크 응답을 확인하지 못했습니다.');
     publicIntakeLinks={data,startedAt,wallStart,loading:false,error:'',feedback:''};
+    loaded=true;
   }catch(error){
-    if(run!==publicIntakeRun||accountEpoch!==epoch)return;
+    if(run!==publicIntakeRun||accountEpoch!==epoch)return false;
     const message=error.forbidden?'공용 사전진단 링크를 조회할 권한이 없습니다.':'공용 사전진단 링크를 불러오지 못했습니다. 다시 조회해 주세요.';
-    publicIntakeLinks=keep?{...previous,loading:false,error:'링크 목록을 다시 불러오지 못했습니다. 다시 조회해 주세요.'}:{data:null,loading:false,error:message,feedback:''};
+    publicIntakeLinks=keep?{...previous,data:{...previous.data,stale:true},loading:false,error:'링크 목록을 다시 불러오지 못했습니다. 다시 조회해 주세요.'}:{data:null,loading:false,error:message,feedback:''};
   }
   paintPublicIntakeLinks();schedulePublicIntakeExpiry();
+  return loaded;
 }
 async function loadDirectory(){
   if(profile?.role!=='admin'||mustChangePassword)return;

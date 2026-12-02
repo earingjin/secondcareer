@@ -40,7 +40,12 @@ const errorMessages={
   FORBIDDEN:'링크를 관리할 권한이 없습니다.'
 };
 
-export function createIntakeLinkManager({api,canUse,ctx,reload}){
+// Same request content (not the enabled flag, which may legitimately change). Times compare as instants.
+const sameInstant=(a,b)=>a===null||b===null?a===b:Math.floor(Date.parse(a))===Math.floor(Date.parse(b));
+export const sameCreation=(link,body)=>link.name===body.name&&link.phase===body.phase&&link.companyId===body.companyId&&
+  link.projectId===body.projectId&&sameInstant(link.expiresAt,body.expiresAt);
+
+export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale}){
   let host=null,generation=0,busy=false,note='',form=blankForm(),pending=null,editor=null,copyAttempt=null,timer=null;
   let seen={data:undefined,loading:undefined,error:undefined};
   const wired=new WeakSet();
@@ -51,6 +56,7 @@ export function createIntakeLinkManager({api,canUse,ctx,reload}){
 
   function statusText(){
     const {data,loading,error}=state();
+    if(data?.stale&&!loading&&!note)return '링크 상태를 확인하지 못했습니다. 다시 조회하기 전까지 복사·열기를 사용할 수 없습니다.';
     return note||(loading?'링크를 조회하고 있습니다.':error&&!data?error:data&&error?error:'');
   }
   const locked=()=>busy||!!pending;
@@ -187,7 +193,12 @@ export function createIntakeLinkManager({api,canUse,ctx,reload}){
   function renderAll(){
     if(!host)return;
     const {data}=state();
-    if(pending&&data?.links.some(link=>link.id===pending.body.linkId)){pending=null;note='이전 생성 요청이 반영되었습니다.'}
+    const found=pending&&data?.links.find(link=>link.id===pending.body.linkId);
+    if(found){
+      // The same ID is only a success when the stored link matches what was requested.
+      note=sameCreation(found,pending.body)?'이전 생성 요청이 반영되었습니다.':'같은 ID의 링크가 요청과 다른 내용으로 존재합니다. 생성 성공으로 처리하지 않았습니다. 목록을 확인해 주세요.';
+      pending=null;
+    }
     if(editor){
       const link=data&&find(editor.id);
       if(!link){editor=null}
@@ -245,12 +256,16 @@ export function createIntakeLinkManager({api,canUse,ctx,reload}){
       if(run!==generation)return;
       if(!validManagedLink(result?.link)||result.link.id.toLowerCase()!==body.linkId||result.link.enabled)
         throw Error('생성 결과를 확인하지 못했습니다. 같은 요청으로 결과를 다시 확인해 주세요.');
-      pending=null;form={...form,name:''};
-      note='링크를 생성했습니다. 비활성 상태이므로 목록에서 확인한 뒤 활성화해 주세요.';
+      if(!sameCreation(result.link,body)){
+        pending=null;note='생성 결과가 요청과 일치하지 않아 성공으로 처리하지 않았습니다. 목록에서 확인해 주세요.';
+      }else{
+        pending=null;form={...form,name:''};
+        note='링크를 생성했습니다. 비활성 상태이므로 목록에서 확인한 뒤 활성화해 주세요.';
+      }
     }catch(error){
       if(run!==generation)return;
       if(DEFINITIVE.includes(error.code)){pending=null;note=errorMessages[error.code]||error.message}
-      else note=error.message||'생성 결과를 확인하지 못했습니다.';
+      else{note=error.message||'생성 결과를 확인하지 못했습니다.';markStale()}
     }
     if(run!==generation)return;
     busy=false;
@@ -259,7 +274,11 @@ export function createIntakeLinkManager({api,canUse,ctx,reload}){
 
   async function refresh(run){
     try{await reload({quiet:true})}catch{}
-    if(run===generation)renderAll();
+    if(run===generation){
+      // A failed reread is reported by the shared state; a confirmed save stays a success.
+      if(state().data?.stale)note=(note||'')+' 목록을 다시 불러오지 못해 복사·열기를 잠시 막았습니다. 다시 조회해 주세요.';
+      renderAll();
+    }
   }
 
   async function patchLink(link,changes,done){
@@ -272,10 +291,16 @@ export function createIntakeLinkManager({api,canUse,ctx,reload}){
       if(!validManagedLink(saved)||saved.id.toLowerCase()!==link.id||saved.updatedAt===link.updatedAt||saved.phase!==link.phase||
          saved.companyId!==link.companyId||saved.projectId!==link.projectId)throw Error('저장 결과를 확인하지 못했습니다. 목록을 다시 조회해 확인해 주세요.');
       editor=null;note=done;
+      // The confirmed server row replaces the old one at once, in the dashboard and here.
+      apply(saved);
     }catch(error){
       if(run!==generation)return;
       if(error.code==='LINK_CONFLICT'||error.code==='NOT_FOUND')editor=null;
-      note=errorMessages[error.code]||error.message||'저장 결과를 확인하지 못했습니다. 목록을 다시 조회해 확인해 주세요.';
+      if(DEFINITIVE.includes(error.code))note=errorMessages[error.code]||error.message;
+      else{
+        // Possibly stored: stop trusting the old state until the list is read again.
+        note=(error.message||'저장 결과를 확인하지 못했습니다.')+' 목록을 다시 조회해 확인해 주세요.';markStale();
+      }
     }
     if(run!==generation)return;
     busy=false;
