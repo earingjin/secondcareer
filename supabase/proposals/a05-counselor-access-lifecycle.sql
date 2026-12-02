@@ -23,8 +23,10 @@ begin
   if not exists(select 1 from pg_roles where rolname=current_user and (rolsuper or rolbypassrls))
      or (select count(*) from pg_attribute where attrelid=to_regclass('auth.sessions') and not attisdropped
          and ((attname in ('id','user_id') and atttypid='uuid'::regtype)
-           or (attname='created_at' and atttypid='timestamptz'::regtype)))<>3 then
-    raise exception 'A05_SCHEMA_REVIEW_REQUIRED: review function ownership and Auth session schema';
+           or (attname in ('created_at','not_after') and atttypid='timestamptz'::regtype)))<>4
+     or (select count(*) from pg_attribute where attrelid=to_regclass('auth.users') and not attisdropped
+         and attname in ('id','deleted_at','banned_until') and atttypid in ('uuid'::regtype,'timestamptz'::regtype))<>3 then
+    raise exception 'A05_SCHEMA_REVIEW_REQUIRED: review function ownership and Auth session/user schema';
   end if;
 end;
 $check$;
@@ -71,8 +73,13 @@ grant usage on schema secondcareer_counselor_private to authenticated,service_ro
 -- Only Auth's stored session creation time is compared to the revocation boundary.
 create function secondcareer_counselor_private.session_valid(p_user uuid,p_session uuid,p_revoked_at timestamptz)
 returns boolean language sql stable security invoker set search_path='' as $body$
-  select exists(select 1 from auth.sessions s where s.id=p_session and s.user_id=p_user
-    and s.created_at is not null and (p_revoked_at is null or s.created_at>p_revoked_at));
+  -- Session must exist, be unexpired (not_after) and postdate the revocation boundary,
+  -- and the Auth account must be neither deleted nor banned.
+  select exists(select 1 from auth.sessions s join auth.users u on u.id=s.user_id
+    where s.id=p_session and s.user_id=p_user
+      and s.created_at is not null and (p_revoked_at is null or s.created_at>p_revoked_at)
+      and (s.not_after is null or s.not_after>pg_catalog.clock_timestamp())
+      and u.deleted_at is null and (u.banned_until is null or u.banned_until<=pg_catalog.clock_timestamp()));
 $body$;
 
 create function public.secondcareer_counselor_session_v1(p_user uuid,p_session uuid)
@@ -176,6 +183,7 @@ declare
   definition text;
   patched text;
   expected_args text[];
+  expected_md5 text;
   signature text;
 begin
   foreach signature in array array[
@@ -188,6 +196,10 @@ begin
       when signature like 'public.secondcareer_write_v1%' then array['actor','target','operation','payload','calculated','expected_updated_at']
       when signature like 'public.secondcareer_post_approve_v1%' then array['actor','target']
       else array['p_actor','p_org','p_participant','p_kind','p_target','p_expected','p_request'] end;
+    expected_md5:=case
+      when signature like 'public.secondcareer_write_v1%' then '1726f1aeecfac131a637ccc4c72a8df6'
+      when signature like 'public.secondcareer_post_approve_v1%' then 'a2a9e6db8b8cdf988310bcf4a4e73704'
+      else '559fb1e739eee7397a11b9ccc21f1a1e' end;
     select p.prosrc,pg_get_functiondef(p.oid) into body,definition
     from pg_proc p join pg_language l on l.oid=p.prolang
     where p.oid=routine and l.lanname='plpgsql' and p.prokind='f' and not p.proretset
@@ -199,6 +211,10 @@ begin
        or has_function_privilege('authenticated',routine,'EXECUTE')
        or not has_function_privilege('service_role',routine,'EXECUTE') then
       raise exception 'A05_SCHEMA_REVIEW_REQUIRED: unexpected RPC contract: %',signature;
+    end if;
+    -- The deployed body must be exactly the reviewed one before any patching.
+    if pg_catalog.md5(body)<>expected_md5 then
+      raise exception 'A05_SCHEMA_REVIEW_REQUIRED: deployed body differs from reviewed md5 for %',signature;
     end if;
     if signature like 'public.secondcareer_assign_participant_v1%' then
       if (length(body)-length(replace(body,'and profile.role=''counselor''','')))/length('and profile.role=''counselor''')<>1 then

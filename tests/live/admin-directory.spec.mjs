@@ -352,7 +352,7 @@ test.describe('admin screen',()=>{
       await page.getByRole('link',{name:'내담자 관리',exact:true}).click();
       const scroll=page.locator('#admin-directory .admin-table-scroll');
       const dimensions=await scroll.evaluate(el=>({client:el.clientWidth,table:el.scrollWidth,columns:[...el.querySelectorAll('tr')].map(r=>r.cells.length)}));
-      expect(dimensions.columns).toEqual([8,8,8,8,8,8]);
+      expect(dimensions.columns).toEqual([9,9,9,9,9,9]);
       const row=scroll.locator('[data-dir-participant]').first();
       const rowBox=await row.boundingBox();
       if(!mobile){expect(rowBox.height).toBeGreaterThanOrEqual(56);expect(rowBox.height).toBeLessThanOrEqual(72)}
@@ -538,7 +538,7 @@ test.describe('admin screen',()=>{
     await counselor.selectOption(ids.counselor);await save.click();
     await expect(panel.getByRole('status')).toHaveText('변경을 저장했습니다.');
     await expect(companySelect).toHaveValue('');
-    await expect(panel.getByRole('button',{name:'고객사 저장'})).toBeDisabled();
+    await expect(panel.getByRole('button',{name:'분류 저장'})).toBeDisabled();
     await counselor.selectOption(C2);await save.click();
     await expect(panel).toBeHidden();
     await expect(page.locator('#admin-directory-status')).toContainText('불러오지 못했습니다');

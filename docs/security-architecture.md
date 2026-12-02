@@ -278,6 +278,16 @@ SQL 제안 `company-manager-accounts.sql`은 역할 CHECK의 검토된 실제 �
 4. STEP 3-D에서 구형 `secondcareer-read` v7·`secondcareer-save-draft` v7에 같은 차단을 적용하거나 미사용 확인 후 별도 승인으로 제거한다. 서비스 역할 키로 조회하는 경로는 RLS로 보호되지 않는다.
 5. 위 경로가 모두 보호된 뒤 `SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED=true`를 설정한다.
 
-**복구.** 먼저 설정을 끄면 신규 상태 변경이 멈춘다. 잘못 비활성화한 계정은 재활성화 후 새로 로그인한다(이전 세션은 계속 무효). SQL 복구가 필요하면 `counselor_access_gate` 정책을 제거하고 백업한 RPC 정의를 복원한 뒤 신규 함수·스키마를 제거한다. 상태 열과 감사 이력은 별도 승인 없이 삭제하지 않는다. 이전 Edge 버전은 새 열을 읽지 않으므로 SQL 복구 후 되돌릴 수 있다.
+**세션 유효 조건(보완).** `session_valid`는 Auth 세션이 존재하고 `not_after`가 지나지 않았으며 생성 시각이 `counselor_sessions_revoked_at` 이후이고, Auth 계정이 삭제되지 않았고 `banned_until`에 걸리지 않을 때만 참이다. 적용 전 점검은 `auth.sessions.not_after`와 `auth.users.deleted_at/banned_until` 열을 확인한다.
+
+**기존 RPC 본문 고정(보완).** A-05는 수정 전 `secondcareer_write_v1`·`secondcareer_post_approve_v1`·`secondcareer_assign_participant_v1`의 `prosrc` MD5가 각각 `1726f1aeecfac131a637ccc4c72a8df6`·`a2a9e6db8b8cdf988310bcf4a4e73704`·`559fb1e739eee7397a11b9ccc21f1a1e`(사용자 전달, 실제 DB 기준)와 같을 때만 진행하며 다르면 전체 롤백한다. 본문이 바뀌면 해시와 가드 위치를 다시 검토·승인한다.
+
+**복구(권한 회수 이력이 있는 경우).** SQL 또는 Edge를 되돌리면 구버전은 상태 열을 보지 않으므로 차단된 상담사의 접근이 다시 열린다. 따라서:
+1. 복구 전 `select count(*) from public.user_profiles where role='counselor' and (counselor_status<>'active' or counselor_sessions_revoked_at is not null)`와 `counselor_access_events`를 확인한다. 0건(회수 이력 없음)일 때만 아래 SQL·Edge 되돌리기를 허용한다.
+2. 1건 이상이면 SQL·Edge 롤백을 하지 않고 앞으로 고친다(forward fix). 먼저 `SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED`를 꺼 신규 변경을 멈추고, 문제는 새 버전으로 수정한다. 어쩔 수 없이 되돌려야 하면 별도 승인을 받아 비활성·삭제 상담사의 Auth 계정을 먼저 정지(`banned_until`)하고 세션을 제거한 뒤 진행하며, 정지 목록과 해제 절차를 기록한다. 계정 정지는 이 작업의 승인 범위 밖이다.
+3. 이력이 없는 경우의 SQL 복구: `counselor_access_gate` 정책 제거 → 백업한 RPC 정의 복원 → 신규 함수·스키마 제거. 상태 열과 감사 이력은 별도 승인 없이 삭제하지 않는다.
+4. 잘못 비활성화한 계정은 재활성화 후 새로 로그인한다(이전 세션은 계속 무효). 삭제 계정은 복구할 수 없다.
+
+**활성화 차단 조건(STEP 3-D).** 구형 `secondcareer-read` v7·`secondcareer-save-draft` v7이 보호되거나 제거 승인되기 전에는 상태 관리 설정을 켜지 않는다. 이 조건은 이번 보완으로 해제되지 않았다.
 
 **미해결·미검증 경로.** 구형 v7 서버 두 개, Supabase Auth 토큰 갱신(갱신은 되지만 보호 데이터 접근은 차단), 8개 외 테이블·Storage·Realtime의 직접 접근 여부, 실제 DB의 잠금 경합과 `session_id` 클레임은 실제 환경에서 확인하지 않았다.
