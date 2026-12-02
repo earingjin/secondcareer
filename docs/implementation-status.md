@@ -1,5 +1,15 @@
 # 요구사항별 구현 현황 점검
 
+## 2026-12-02 STEP 3-C 잔여 결함 수정
+
+기준 `a2c24da` 위 작업본. 요구사항별 구현 상태와 집계는 변경하지 않는다.
+
+- **고객사 담당자 권한 회수 화면:** `app.js` `refresh()`에서 company_manager 접근 확인이 실패하면 세션과 고객사 데이터를 지우고 `busy`를 해제한 뒤 오류 안내와 함께 즉시 로그인 화면을 그리고 분기를 종료한다. `reset()`이 epoch를 올려도 finally에 의존하지 않으며, 늦게 도착한 기존 요청은 기존 epoch 가드로 계속 무시한다. 다른 역할의 새로고침 처리는 바꾸지 않았다. 이전 보완 기록의 "서비스 결함(미수정)"은 이 수정으로 해결됐다.
+- **링크 시각 비교:** 서버 `sameTime`과 화면 `sameInstant`가 `Date.parse()`만 쓰지 않고, 초 단위 시각(시간대 반영)과 소수점 이하 최대 6자리를 마이크로초로 정확히 비교한다. 시간대 표기가 달라도 같은 시각은 같고, 밀리초가 같아도 마이크로초가 다르면 다르다. `updatedAt` 원문 비교, NULL 만료, 한국시간 종료일 정책은 그대로다.
+- **충돌 처리:** 링크 수정에서 `LINK_CONFLICT`·`NOT_FOUND`가 오면 `markStale`로 목록을 '상태 확인 필요'로 바꿔 두 화면의 복사·열기를 막고, 다시 조회가 성공할 때까지 유지한다.
+- **검증(합성 데이터 모의 서버·모의 HTTP Chromium, 실제 DB·Edge 아님):** 선별 9개 spec 파일 114건 모두 통과(종료 0). `company-managers-browser` 3건, `admin-intake-link-management` 19건(시각 비교 단위·서버 2건과 충돌·미존재 차단 포함), `admin-public-intake-links` 10건, 그 밖에 `company-managers-server`·`login-fallback`·`counselor-registration-browser`·`admin-companies-browser`·`admin-directory`·`counselor-ux`. 첫 실행에서 새 화면 테스트의 입력 선택자 모호성 1건이 실패해 테스트 선택자를 좁혀 재실행했다(검증 조건은 그대로).
+- 미검증: 실제 DB·Edge·브라우저, 실제 시계·세션 만료와 결합한 회수 흐름.
+
 ## 2026-12-02 STEP 3-C 최종 보완
 
 기준 `d730f96` 위 작업본. REQ-A-001·004 링크 관리의 구현 상태·집계는 변경하지 않는다.

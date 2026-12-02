@@ -8,7 +8,19 @@ const validDate = (value: unknown) => typeof value === 'string' && Number.isFini
 // Timestamps keep the database's own text (microseconds) so it can be used as an exact concurrency token.
 const strictTime = (value: unknown) => typeof value === 'string' && value.length <= 40 &&
   /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(value) && Number.isFinite(Date.parse(value));
-const sameTime = (a: string | null, b: string | null) => a === b || (a !== null && b !== null && Date.parse(a) === Date.parse(b));
+// Same instant across time-zone notation, with the fractional part (up to 6 digits) compared exactly.
+function instant(value: string | null) {
+  if (value === null) return null;
+  const m = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?(Z|[+-]\d\d:\d\d)$/.exec(value);
+  if (!m) return null;
+  const seconds = Date.parse(m[1] + m[3]);
+  return Number.isFinite(seconds) ? BigInt(seconds) * 1000n + BigInt((m[2] ?? '').padEnd(6, '0') || '0') : null;
+}
+const sameTime = (a: string | null, b: string | null) => {
+  if (a === null || b === null) return a === b;
+  const x = instant(a), y = instant(b);
+  return x !== null && y !== null && x === y;
+};
 const columns = 'id,name,phase,company_id,project_id,enabled,expires_at,created_at,updated_at';
 const control = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 

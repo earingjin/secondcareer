@@ -544,7 +544,11 @@ async function logout(){
 async function refresh(){
   if(busy)return;busy=true;render();
   const run=epoch;
-  try{const id=S.user?.id;const data=await api.read();if(run!==epoch)return;if(profile?.role==='counselor'&&data.profile?.role!=='counselor')throw Object.assign(Error('상담사 권한을 확인하지 못했습니다.'),{status:403});hydrate(data);if(id)S.user=byId(id);mobileSurvey.reset();S.err='';if(profile.role==='company_manager')loadManagerProgress();if(profile.role==='admin')void loadPublicIntakeLinks()}catch(e){if(run!==epoch)return;if(profile?.role==='counselor'){if(counselorPermissionError(e))return;counselorLoadError=true}if(profile?.role==='company_manager'){api.clear();reset();managerCompanies=[]}S.err=e.message}finally{if(run===epoch){busy=false;render()}}
+  try{const id=S.user?.id;const data=await api.read();if(run!==epoch)return;if(profile?.role==='counselor'&&data.profile?.role!=='counselor')throw Object.assign(Error('상담사 권한을 확인하지 못했습니다.'),{status:403});hydrate(data);if(id)S.user=byId(id);mobileSurvey.reset();S.err='';if(profile.role==='company_manager')loadManagerProgress();if(profile.role==='admin')void loadPublicIntakeLinks()}catch(e){if(run!==epoch)return;if(profile?.role==='counselor'){if(counselorPermissionError(e))return;counselorLoadError=true}if(profile?.role==='company_manager'){
+    // Access check failed (suspended, revoked, unreachable): drop the session and company data and show the login screen now.
+    // reset() advances epoch, so the finally below no longer runs for this request.
+    api.clear();reset();managerCompanies=[];busy=false;S.err=e.message;render();return;
+  }S.err=e.message}finally{if(run===epoch){busy=false;render()}}
 }
 function counselorPermissionError(error){
   if(error?.status!==403)return false;

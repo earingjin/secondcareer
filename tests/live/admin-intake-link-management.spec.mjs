@@ -3,7 +3,7 @@ import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {serve} from '../tools/serve-static.mjs';
-import {endDateToExpiry,expiryToEndDate,sameCreation} from '../../src/live/admin-intake-link-manager.js';
+import {endDateToExpiry,expiryToEndDate,sameCreation,instantKey} from '../../src/live/admin-intake-link-manager.js';
 
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
 const apiPath='/functions/v1/secondcareer-admin-public-intake-links';
@@ -194,6 +194,29 @@ test('updates only name, enabled and expiry with exact timestamp conflict checks
   expect((await patch(h,{linkId:link.id,expectedUpdatedAt:token(),name:'실패'})).data).toEqual({error:'LINK_OUTCOME_UNKNOWN'});
 });
 
+test('server compares expiry instants exactly: other zone is the same, another microsecond is not',async()=>{
+  const h=fixture();
+  const stored='2099-03-15T15:00:00.123456+00:00';
+  const link=seed(h,{expires_at:stored});
+  const token=()=>row(h,link.id).updated_at;
+  // Same instant in another notation counts as unchanged, so a rename may carry it (past or not).
+  const past=seed(h,{expires_at:'2020-01-01T00:00:00.000500+00:00'});
+  expect((await patch(h,{linkId:past.id,expectedUpdatedAt:past.updated_at,name:'이름만',expiresAt:'2020-01-01T09:00:00.000500+09:00'})).status).toBe(200);
+  // One microsecond later is a real change, and a past time cannot be newly set.
+  const again=await patch(h,{linkId:past.id,expectedUpdatedAt:row(h,past.id).updated_at,expiresAt:'2020-01-01T00:00:00.000501+00:00'});
+  expect(again.status).toBe(400);expect(again.data).toEqual({error:'INVALID_EXPIRY'});
+  expect((await patch(h,{linkId:link.id,expectedUpdatedAt:token(),name:'동일 시각',expiresAt:'2099-03-16T00:00:00.123456+09:00'})).status).toBe(200);
+  expect(h.state.linkWrites.at(-1).update).toEqual({name:'동일 시각',expires_at:'2099-03-16T00:00:00.123456+09:00'});
+  // Creation retry: the stored row only matches the same instant.
+  const body={linkId:randomUUID(),name:'정밀도',phase:'pre',companyId:null,projectId:null,expiresAt:'2099-03-15T15:00:00.123Z'};
+  expect((await call(h,ids.admin,'POST',{body})).status).toBe(201);
+  row(h,body.linkId).expires_at='2099-03-16T00:00:00.123000+09:00';
+  expect((await call(h,ids.admin,'POST',{body})).status).toBe(200);
+  row(h,body.linkId).expires_at='2099-03-15T15:00:00.123456+00:00';
+  const conflict=await call(h,ids.admin,'POST',{body});
+  expect(conflict.status).toBe(409);expect(conflict.data).toEqual({error:'LINK_CONFLICT'});
+});
+
 test('activation rechecks expiry and active targets; inactive targets and expired links stay manageable; post links never activate',async()=>{
   const h=fixture();
   const token=l=>row(h,l.id).updated_at;
@@ -229,8 +252,16 @@ test('activation rechecks expiry and active targets; inactive targets and expire
 test('creation content check compares instants across time-zone notation and microsecond precision',()=>{
   const body={name:'a',phase:'pre',companyId:null,projectId:null,expiresAt:'2099-03-15T15:00:00.123Z'};
   const link={name:'a',phase:'pre',companyId:null,projectId:null,expiresAt:'2099-03-16T00:00:00.123456+09:00'};
-  expect(sameCreation(link,body)).toBe(true);
+  // Same millisecond but a different microsecond is a different instant; a different zone for the same instant is not.
+  expect(sameCreation(link,body)).toBe(false);
+  expect(sameCreation({...link,expiresAt:'2099-03-16T00:00:00.123000+09:00'},body)).toBe(true);
   expect(sameCreation({...link,expiresAt:'2099-03-15T15:00:00.123000+00:00'},body)).toBe(true);
+  expect(sameCreation({...link,expiresAt:'2099-03-15T15:00:00.123001+00:00'},body)).toBe(false);
+  expect(sameCreation({...link,expiresAt:'2099-03-15T15:00:00.12300+00:00'},body)).toBe(true);
+  expect(sameCreation({...link,expiresAt:'2099-03-15T15:00:00+00:00'},{...body,expiresAt:'2099-03-15T15:00:00.000Z'})).toBe(true);
+  expect(instantKey('2099-03-15T15:00:00.123456Z')).not.toBe(instantKey('2099-03-15T15:00:00.123457Z'));
+  expect(instantKey('2099-03-15T15:00:00.1Z')).toBe(instantKey('2099-03-16T00:00:00.100000+09:00'));
+  expect(instantKey('bad')).toBeNull();
   expect(sameCreation({...link,expiresAt:'2099-03-15T15:00:00.124Z'},body)).toBe(false);
   expect(sameCreation({...link,expiresAt:null},body)).toBe(false);
   expect(sameCreation({...link,expiresAt:null},{...body,expiresAt:null})).toBe(true);
@@ -539,6 +570,42 @@ test.describe('link management screen',()=>{
     await form.getByRole('button',{name:'링크 생성'}).click();
     await expect(settings(page).getByRole('status')).toContainText('일치하지 않아 성공으로 처리하지 않았습니다');
     await expect(form.getByLabel('링크 이름')).toHaveValue('요청한 이름');
+  });
+
+  test('a conflict or missing link blocks copy and open on both screens until the list is reread',async({page})=>{
+    const h=fixture(),link=seed(h,{name:'충돌 대상',enabled:true});
+    const options={failGet:false,override:async request=>options.failGet&&request.method()==='GET'?{status:503,data:{error:'QUERY_FAILED'}}:null};
+    await open(page,h,options);
+    const article=settings(page).locator(`[data-intake-link="${link.id}"]`);
+    const blocked=async()=>{
+      await expect(article).toContainText('상태 확인 필요');
+      await expect(article.locator('[data-intake-url],[data-intake-copy],[data-intake-open]')).toHaveCount(0);
+      await expect(dashboard(page).locator('[data-intake-url],[data-intake-copy],[data-intake-open]')).toHaveCount(0);
+    };
+    const edit=async name=>{
+      await article.getByRole('button',{name:'이름·유효기간 수정'}).click();
+      await settings(page).locator('[data-intake-edit-form]').getByLabel('링크 이름').fill(name);
+    };
+    // Conflict while the reread also fails.
+    await edit('충돌 이름');
+    row(h,link.id).updated_at='2030-01-01T00:00:00.000999+00:00';
+    options.failGet=true;
+    await settings(page).getByRole('button',{name:'수정 저장'}).click();
+    await expect(settings(page).getByRole('status')).toContainText('다른 변경이 먼저 반영');
+    await blocked();
+    options.failGet=false;
+    await settings(page).getByRole('button',{name:'다시 조회'}).click();
+    await expect(article.locator('[data-intake-copy]')).toBeVisible();
+    // The link disappeared (not found) while the reread fails.
+    await edit('사라진 링크');
+    const gone=h.state.tables.public_intake_links.splice(0,1)[0];
+    options.failGet=true;
+    await settings(page).getByRole('button',{name:'수정 저장'}).click();
+    await expect(settings(page).getByRole('status')).toContainText('링크를 찾을 수 없습니다');
+    await expect(dashboard(page).locator('[data-intake-url],[data-intake-copy],[data-intake-open]')).toHaveCount(0);
+    options.failGet=false;h.state.tables.public_intake_links.push(gone);
+    await dashboard(page).locator('[data-intake-refresh]').dispatchEvent('click');
+    await expect(dashboard(page).locator('[data-intake-copy]')).toHaveCount(1);
   });
 
   test('a link 401 confirmed by the account endpoint clears the session; management calls never run for other roles',async({page})=>{

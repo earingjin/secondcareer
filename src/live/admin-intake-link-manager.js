@@ -41,7 +41,18 @@ const errorMessages={
 };
 
 // Same request content (not the enabled flag, which may legitimately change). Times compare as instants.
-const sameInstant=(a,b)=>a===null||b===null?a===b:Math.floor(Date.parse(a))===Math.floor(Date.parse(b));
+// Same instant across time-zone notation; up to 6 fractional digits are compared exactly (no millisecond rounding).
+export function instantKey(value){
+  const m=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})$/.exec(typeof value==='string'?value:'');
+  if(!m)return null;
+  const seconds=Date.parse(m[1]+m[3]);
+  return Number.isFinite(seconds)?BigInt(seconds)*1000n+BigInt((m[2]||'').padEnd(6,'0')||'0'):null;
+}
+const sameInstant=(a,b)=>{
+  if(a===null||b===null)return a===b;
+  const x=instantKey(a),y=instantKey(b);
+  return x!==null&&y!==null&&x===y;
+};
 export const sameCreation=(link,body)=>link.name===body.name&&link.phase===body.phase&&link.companyId===body.companyId&&
   link.projectId===body.projectId&&sameInstant(link.expiresAt,body.expiresAt);
 
@@ -295,7 +306,10 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
       apply(saved);
     }catch(error){
       if(run!==generation)return;
-      if(error.code==='LINK_CONFLICT'||error.code==='NOT_FOUND')editor=null;
+      if(error.code==='LINK_CONFLICT'||error.code==='NOT_FOUND'){
+        // The row changed or vanished: nothing may be copied or opened from the old state until it is reread.
+        editor=null;markStale();
+      }
       if(DEFINITIVE.includes(error.code))note=errorMessages[error.code]||error.message;
       else{
         // Possibly stored: stop trusting the old state until the list is read again.
