@@ -12,7 +12,7 @@ import {compareView} from './compare-view.js';
 import {postAssessmentNotice,postEntryUrl,POST_ENTRY_PARAM,POST_ENTRY_VALUE} from './assessment-notice.js';
 import {postTestGate} from './post-test-gate.js';
 import {adminProgressView,validProgress,adminCompanyProgressView,validCompanyProgress} from './admin-progress-view.js';
-import {adminDirectoryView,validDirectory,adminCompanyDirectoryView,validCompanyDirectory,ADMIN_REPORT_LABELS,NO_FILTER,directoryEditorView,filterParticipants,isPending} from './admin-directory-view.js';
+import {adminDirectoryView,validDirectory,adminCompanyDirectoryView,validCompanyDirectory,ADMIN_REPORT_LABELS,NO_FILTER,directoryEditorView,directoryProjects,filterParticipants,isPending} from './admin-directory-view.js';
 import {adminDashboardView} from './admin-dashboard-view.js';
 import {validPublicIntakeLinks,publicIntakeUrl,publicIntakeView} from './admin-public-intake-links.js';
 import {createAdminCounselors} from './admin-counselors.js';
@@ -62,7 +62,7 @@ async function enterPostFromLink(){
   if(profile&&S.view!=='post'){clearPostEntry();S.err='사후진단을 시작하지 못했습니다. '+(S.err||'')+' 문제가 계속되면 담당 상담사에게 문의해 주세요.';render()}
 }
 const api=createAPI(()=>{clearStoredCompany();reset();S.err='세션이 만료되었습니다. 다시 로그인해 주세요.';render()});
-const counselorAccounts=createAdminCounselors({api,canUse:()=>profile?.role==='admin'&&!mustChangePassword});
+const counselorAccounts=createAdminCounselors({api,canUse:()=>profile?.role==='admin'&&!mustChangePassword,onIssued:loadDirectory});
 window.addEventListener('pagehide',()=>counselorAccounts.reset());
 let selectedAdminCompany=null,adminCompanyTab='progress';
 const companyTabs=[['progress','진단 진행 현황'],['operations','내담자 관리'],['aggregate','통합 분석보고서']];
@@ -310,7 +310,8 @@ function paintDirectoryEditor(){
   if(!dialog.open)dialog.showModal();
   if(kind&&tag){
     const form=dialog.querySelector(`[data-participant-assignment="${kind}"]`);
-    const next=form?.querySelector(tag+':enabled')||form?.querySelector('select:enabled');
+    const next=(focused.name&&form?.elements.namedItem(focused.name)?.matches(':enabled')?form.elements.namedItem(focused.name):null)||
+      form?.querySelector(tag+':enabled')||form?.querySelector('select:enabled');
     (next||dialog.querySelector('#directory-editor-title'))?.focus({preventScroll:true});
   }else if(focused){
     dialog.querySelector('#directory-editor-title')?.focus({preventScroll:true});
@@ -403,7 +404,10 @@ async function loadDirectory(){
     const keep={...f,company:f.company==='all'||previous===-1?'all':String(previous),
       counselor:f.counselor==='all'||['unassigned','unknown'].includes(f.counselor)||data.counselors.some(c=>c.id===f.counselor)?f.counselor:'all',
       officialCompany:data.assignmentCompanies?.some(c=>c.id===f.officialCompany)||data.participants.some(p=>p.companyId===f.officialCompany)?f.officialCompany:'all'};
+    if(!Array.isArray(data.assignmentProjects)||(!['all','unclassified'].includes(keep.project)&&
+       !directoryProjects(data,keep.officialCompany).some(p=>p.id===keep.project)))keep.project='all';
     directory={...directory,data,loading:false,message:'',filter:keep};
+    return true;
   }catch(error){if(run===directoryRun)directory={...directory,data:null,loading:false,message:error.message}}
   finally{if(run===directoryRun){directory.loading=false;paintDirectory();paintDashboard()}}
 }
@@ -415,17 +419,28 @@ $('#app').addEventListener('submit',async event=>{
   const {participantId,participantAssignment:kind}=form.dataset;
   const participant=directory.data?.participants.find(row=>row.id===participantId);
   const editor=directory.editor;
-  if(!participant||editor?.id!==participantId||!['company','counselor'].includes(kind)||editor.blocked?.[kind])return;
-  const expectedId=kind==='company'?participant.companyId:participant.counselorId;
-  const targetId=form.elements.target.value||null;
-  const payload={participantId,kind,targetId,expectedId};
+  if(!participant||editor?.id!==participantId||!['classification','counselor'].includes(kind)||editor.blocked?.[kind])return;
+  let payload;
+  if(kind==='classification'){
+    const companyId=form.elements.company.value||null,projectId=form.elements.project.value||null;
+    const expectedCompanyId=participant.companyId,expectedProjectId=participant.projectId;
+    if(!Array.isArray(directory.data.assignmentProjects)||
+       (companyId&&!directory.data.assignmentCompanies.some(c=>c.id===companyId))||
+       (projectId&&!directory.data.assignmentProjects.some(p=>p.id===projectId&&p.companyId===companyId))||
+       (companyId===expectedCompanyId&&projectId===expectedProjectId))return;
+    payload={participantId,kind,companyId,projectId,expectedCompanyId,expectedProjectId};
+    editor.drafts[kind]={companyId:companyId??'',projectId:projectId??''};
+  }else{
+    const targetId=form.elements.target.value||null,expectedId=participant.counselorId;
+    if(targetId===expectedId)return;
+    payload={participantId,kind,targetId,expectedId};
+    editor.drafts[kind]=targetId??'';
+  }
   const key=JSON.stringify(payload),run=epoch;
   const retryKey=JSON.stringify([participantId,kind]);
-  if(targetId===expectedId)return;
   const retry=assignmentRetries.get(retryKey);
   const requestId=retry?.key===key?retry.requestId:crypto.randomUUID();
   assignmentRetries.set(retryKey,{key,requestId});
-  editor.drafts[kind]=form.elements.target.value;
   directory.assignmentBusy=true;
   editor.message='변경을 저장하고 있습니다.';
   paintDirectoryEditor();
@@ -992,6 +1007,7 @@ function updateDirectoryFilter(input){
   if(busy||profile?.role!=='admin'||!state.data||!Object.hasOwn(NO_FILTER,key))return;
   if(state.filter[key]===input.value)return;
   state.filter={...state.filter,[key]:input.value};
+  if(key==='officialCompany')state.filter.project='all';
   state.editorNotice='';
   const search=input.type==='search';
   const caret=search?[input.selectionStart,input.selectionEnd]:null;
@@ -1014,8 +1030,14 @@ $('#app').addEventListener('change',event=>{
   const kind=form.dataset.participantAssignment;
   const participant=directory.data?.participants.find(p=>p.id===directory.editor.id);
   if(!participant||form.dataset.participantId!==participant.id)return;
+  if(kind==='classification'){
+    directory.editor.drafts[kind]={companyId:form.elements.company.value,
+      projectId:select.name==='company'?'':form.elements.project.value};
+    paintDirectoryEditor();
+    return;
+  }
   directory.editor.drafts[kind]=select.value;
-  const current=kind==='company'?participant.companyId:participant.counselorId;
+  const current=participant.counselorId;
   form.querySelector('button').disabled=select.value===(current??'');
 });
 $('#app').addEventListener('click',event=>{

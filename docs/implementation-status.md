@@ -1,5 +1,11 @@
 # 요구사항별 구현 현황 점검
 
+## 2026-12-02 STEP 3-B 내담자 분류와 상담사 후보 갱신
+
+기준 cd60924 위에서 REQ-A-001·002의 조직 내담자 프로젝트 표시·필터, 고객사·프로젝트 동시 분류·해제, 별도 상담사 배정, 발급 성공 후 목록·후보 재조회를 연결했다. 선별 모의 서버 5건과 모의 HTTP Chromium 6건이 통과했다(종료 0). 최초 실행의 기대 열·모의 경로 불일치 2건은 수정 후 재실행했다. DB 호출과 실제 배포·브라우저 통합, 실제 발급 및 최초 로그인은 미검증이다. 사용자 전달로 발급 Edge v3, 완료 RPC 및 DB RLS가 확인됐으며 기존 SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED 설정과 44건 기준선은 유지한다.
+
+사용자 전달 A-04 실제 적용 기록은 20261202064624 / a04_company_first_project, 기준 커밋 cd60924다. 실제 DB에서 동시 등록, 프로젝트 저장 실패 시 고객사 롤백, 중복 고객사 차단, 조직 불일치·상담사·일반 사용자 RPC 실행 차단을 검증했다. 검증용 데이터를 롤백하고 기존 데이터 건수를 유지했다. 배포된 Edge 경로 및 실제 브라우저 통합은 STEP 3-D에서 확인한다.
+
 ## 2026-12-02 STEP 3-A 고객사·프로젝트 관리
 
 기준 d40d85b 위에서 REQ-A-001의 고객사 설정에 복수 프로젝트 조회·추가·수정·상태 변경을 연결했다. 기존 고객사 API의 계약을 유지하면서 최초 프로젝트가 있는 등록은 A-04 서비스 전용 RPC를 한 번 호출한다. 근거는 secondcareer-admin-projects/index.ts, secondcareer-admin-companies/index.ts, supabase/proposals/a04-company-first-project.sql, src/live/admin-companies.js와 admin-projects.js다.

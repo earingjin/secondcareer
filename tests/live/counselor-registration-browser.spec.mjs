@@ -19,7 +19,7 @@ async function setup(page){
     else if(u.pathname==='/auth/v1/token'){const id=body.refresh_token.replace(/^refresh-/,'');r={status:200,data:{access_token:id,refresh_token:'refresh-'+id,expires_in:3600}}}
     else if(u.pathname==='/auth/v1/logout')return route.fulfill({status:204,headers});
     else{
-      const handlers={'secondcareer-admin-public-intake-links':h.publicIntakeLinks.handleAdminPublicIntakeLinks,'secondcareer-admin-counselors':h.counselors.handleAdminCounselors,'secondcareer-account':h.account.handleAccount,'secondcareer-admin-companies':h.companies.handleAdminCompanies,'secondcareer-admin-company-managers':h.managers.handleAdminCompanyManagers,'secondcareer-company-manager':h.manager.handleCompanyManager,'secondcareer-company-manager-progress':h.managerProgress.handleCompanyManagerProgress,'secondcareer-admin-progress':h.progress.handleAdminProgress,'secondcareer-admin-directory':h.directory.handleAdminDirectory,'secondcareer-assessment':h.assessment};
+      const handlers={'secondcareer-admin-public-intake-links':h.publicIntakeLinks.handleAdminPublicIntakeLinks,'secondcareer-admin-counselors':h.counselors.handleAdminCounselors,'secondcareer-account':h.account.handleAccount,'secondcareer-admin-companies':h.companies.handleAdminCompanies,'secondcareer-admin-projects':h.projects.handleAdminProjects,'secondcareer-admin-company-managers':h.managers.handleAdminCompanyManagers,'secondcareer-company-manager':h.manager.handleCompanyManager,'secondcareer-company-manager-progress':h.managerProgress.handleCompanyManagerProgress,'secondcareer-admin-progress':h.progress.handleAdminProgress,'secondcareer-admin-directory':h.directory.handleAdminDirectory,'secondcareer-assessment':h.assessment};
       const handler=handlers[u.pathname.split('/').at(-1)];if(!handler)throw Error('Unexpected request '+u.pathname);
       r=await h.call(handler,token,body,req.method(),'https://fixture.invalid/'+u.search);
     }
@@ -51,8 +51,14 @@ test('live admin issues counselor, company-wide assignment controls are absent, 
   const issued=page.locator('[data-counselor-issued]');await expect(issued).toBeVisible();const pw=await issued.locator('code').innerText();
   const id=h.state.tables.user_profiles.find(p=>p.display_name==='합성 상담사').user_id;
   expect(await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}))).not.toContain(pw);
-  await page.getByRole('button',{name:'상담사 목록 조회',exact:true}).click();await expect(page.locator('#admin-counselors tbody')).toContainText('new_counselor');
+  await expect(page.locator('#admin-counselors tbody')).toContainText('new_counselor');
+  await expect(issued.locator('code')).toHaveText(pw);
+  await expect(page.locator('#admin-counselors [role="status"]')).toContainText('배정 후보를 갱신했습니다');
   await issued.getByRole('button',{name:'비밀번호 숨기기'}).click();await expect(issued).toHaveCount(0);
+  await page.getByRole('link',{name:'내담자 관리',exact:true}).click();
+  await page.getByRole('button',{name:'관리',exact:true}).first().click();
+  await expect(page.getByLabel('상담사 선택').locator('option').filter({hasText:'합성'})).not.toHaveCount(0);
+  await page.getByRole('button',{name:'닫기',exact:true}).click();
   await page.locator('a[href="#admin-companies"]').click();await page.getByRole('button',{name:'고객사 목록 조회',exact:true}).click();
   await page.locator(`[data-company-id="${c.id}"]`).getByRole('button',{name:'고객사 설정'}).click();
   await expect(page.locator('[data-company-assignments], #company-counselor')).toHaveCount(0);
@@ -62,6 +68,17 @@ test('live admin issues counselor, company-wide assignment controls are absent, 
   await page.locator('#new-password').evaluate(el=>el.form.requestSubmit());
   await expect(page.locator('#new-password')).toHaveCount(0);await expect(page.getByRole('heading',{name:/내담자/}).first()).toBeVisible();
   expect(h.signIn('new_counselor','Changed-password-123!')?.id).toBe(id);
+});
+
+test('issued password survives a failed assignment candidate refresh',async({page})=>{
+  const {h,calls}=await setup(page);await login(page);
+  await page.getByRole('button',{name:'상담사 목록 조회',exact:true}).click();
+  h.state.failReadsOf='client_projects';
+  await issueForm(page);
+  await expect(page.locator('#admin-counselors [role="status"]')).toContainText('등록했습니다. 목록 일부를 갱신하지 못했습니다');
+  await expect(page.locator('[data-counselor-issued] code')).not.toBeEmpty();
+  await expect(page.locator('#admin-counselors tbody')).toContainText('new_counselor');
+  expect(calls.filter(c=>c.path.endsWith('secondcareer-admin-counselors')&&c.body)).toHaveLength(1);
 });
 
 test('duplicate rejection permits correction; ambiguous outcome locks issuance and exposes request identifier only',async({page})=>{

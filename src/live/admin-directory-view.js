@@ -1,4 +1,5 @@
 import {esc} from './fields.js';
+import {PROJECT_TYPES} from './admin-projects.js';
 
 // REQ-A-001/002 read-only management lists. The server returns the scoped lists and
 // counts; this module only checks their consistency, filters and renders them.
@@ -27,13 +28,22 @@ export function validDirectory(d){
       (p.submittedAt===null||(text(p.submittedAt)&&Number.isFinite(Date.parse(p.submittedAt))))&&
       p.reportAvailable===(p.preStatus==='submitted')))return false;
   }
+  if(d.assignmentProjects!==undefined){
+    if(!Array.isArray(d.assignmentCompanies)||!Array.isArray(d.assignmentProjects))return false;
+    const companyIds=new Set(d.assignmentCompanies.map(c=>c.id));
+    if(!d.assignmentProjects.every(p=>p&&label(p.id)&&label(p.name)&&companyIds.has(p.companyId)&&
+      [p.projectType,p.startDate,p.endDate].every(label))||
+      new Set(d.assignmentProjects.map(p=>p.id)).size!==d.assignmentProjects.length||
+      !d.participants.every(p=>(p.projectId===null||label(p.projectId)&&label(p.companyId))&&
+        (p.projectName===null||label(p.projectName)&&label(p.projectId))))return false;
+  }
   const n=d.participants.length,per=a=>d.participants.filter(p=>p.assignment===a).length;
   if(t.participants!==n||t.counselors!==d.counselors.length||t.unassigned!==per('unassigned')||t.unknownCounselor!==per('unknown'))return false;
   if(d.companies.reduce((s,c)=>s+c.total,0)!==n||!d.companies.every(c=>c.total===d.participants.filter(p=>p.companyName===c.name).length))return false;
   return d.counselors.every(c=>c.assigned===d.participants.filter(p=>p.counselorId===c.id).length)&&d.counselors.reduce((s,c)=>s+c.assigned,0)+t.unassigned+t.unknownCounselor===n;
 }
 
-export const NO_FILTER={name:'',company:'all',officialCompany:'all',counselor:'all',status:'all',work:'all'};
+export const NO_FILTER={name:'',company:'all',officialCompany:'all',project:'all',counselor:'all',status:'all',work:'all'};
 const WORK_LABELS={all:'전체',pending:'미처리',unclassified:'고객사 미분류',unassigned:'상담사 미배정',complete:'배정 완료',unknown:'담당 확인 필요'};
 export const isUnclassified=p=>p.companyId===null;
 export const isPending=p=>isUnclassified(p)||p.assignment==='unassigned';
@@ -51,12 +61,13 @@ const nameOrder=new Intl.Collator('ko-KR');
 export const latestSubmissions=(rows)=>[...rows].sort((a,b)=>
   submissionTime(b)-submissionTime(a)||nameOrder.compare(a.name,b.name)||(a.id<b.id?-1:a.id>b.id?1:0));
 
-export function filterParticipants(d,{company='all',officialCompany='all',counselor='all',status='all',work='all',name=''}={}){
+export function filterParticipants(d,{company='all',officialCompany='all',project='all',counselor='all',status='all',work='all',name=''}={}){
   const query=name.trim().toLowerCase();
   const inputCompany=company==='all'?undefined:d.companies[Number(company)]?.name;
   return d.participants.filter(p=>p.name.toLowerCase().includes(query)&&
     (company==='all'||(inputCompany!==undefined&&p.companyName===inputCompany))&&
     (officialCompany==='all'||p.companyId===officialCompany)&&
+    (project==='all'||(project==='unclassified'?p.projectId===null:p.projectId===project))&&
     (counselor==='all'||(counselor==='unassigned'||counselor==='unknown'?p.assignment===counselor:p.counselorId===counselor))&&
     (status==='all'||p.preStatus===status)&&workMatches[work](p));
 }
@@ -64,6 +75,16 @@ export function filterParticipants(d,{company='all',officialCompany='all',counse
 const option=(value,labelText,selected)=>`<option value="${esc(value)}" ${selected===value?'selected':''}>${esc(labelText)}</option>`;
 export const companyLabel=name=>name===null?'소속기업 미지정':name;
 export const officialCompanyLabel=p=>p.officialCompanyName??(p.companyId===null?'미분류':p.companyId?'고객사 확인 필요':'조회 정보 없음');
+const projectName=p=>p.projectName??(p.projectId?'프로젝트 확인 필요':'미분류');
+const projectLabel=p=>[p.name,PROJECT_TYPES.find(([type])=>type===p.projectType)?.[1]??p.projectType,
+  p.startDate&&p.endDate?p.startDate+' ~ '+p.endDate:null,p.id].filter(Boolean).join(' · ');
+export function directoryProjects(data,company){
+  const projects=new Map((data.assignmentProjects||[]).map(p=>[p.id,p]));
+  for(const p of data.participants)if(p.projectId&&!projects.has(p.projectId)){
+    projects.set(p.projectId,{id:p.projectId,companyId:p.companyId,name:projectName(p)+' (현재 연결)'});
+  }
+  return [...projects.values()].filter(p=>company==='all'||company===p.companyId);
+}
 const seoulTime=new Intl.DateTimeFormat('ko-KR',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Seoul'});
 export const submittedDate=value=>Number.isFinite(Date.parse(value))
   ?`<time datetime="${esc(value)}">${esc(seoulTime.format(new Date(value)))}</time>`
@@ -93,18 +114,33 @@ function assignmentChoices(items){
   });
 }
 
-function assignmentForm(p,kind,options,disabled,drafts){
-  const current=kind==='company'?p.companyId:p.counselorId;
-  const empty=kind==='company'?'미분류':'미배정';
-  const title=kind==='company'?'고객사':'상담사';
-  const draft=drafts[kind];
+function counselorForm(p,options,disabled,draft){
+  const current=p.counselorId;
   const selected=draft===''||options.some(item=>item.id===draft)?draft:(current??'');
   const choices=options.map(item=>option(item.id,item.label,selected)).join('');
-  const currentOption=current&&!options.some(item=>item.id===current)
-    ?option(current,p.officialCompanyName?`${p.officialCompanyName} (현재 지정)`:'현재 지정 정보 확인 필요',selected):'';
-  return `<form data-participant-assignment="${kind}" data-participant-id="${esc(p.id)}">
-    <label>${title} 선택 <select class="in" name="target" ${disabled?'disabled':''}>${option('',empty,selected)}${currentOption}${choices}</select></label>
-    <button class="btn sm" ${disabled||selected===(current??'')?'disabled':''}>${title} 저장</button>
+  return `<form data-participant-assignment="counselor" data-participant-id="${esc(p.id)}">
+    <label>상담사 선택 <select class="in" name="target" ${disabled?'disabled':''}>${option('','미배정',selected)}${choices}</select></label>
+    <button class="btn sm" ${disabled||selected===(current??'')?'disabled':''}>상담사 저장</button>
+  </form>`;
+}
+
+function classificationForm(p,data,disabled,draft){
+  const companies=assignmentChoices(data.assignmentCompanies);
+  const currentCompany=p.companyId??'',currentProject=p.projectId??'';
+  const company=draft?.companyId===''||companies.some(c=>c.id===draft?.companyId)?draft.companyId:currentCompany;
+  const activeCompany=companies.some(c=>c.id===company);
+  const projects=data.assignmentProjects.filter(project=>project.companyId===company);
+  const selected=draft?.projectId===''||projects.some(project=>project.id===draft?.projectId)?draft.projectId:
+    company===currentCompany?currentProject:'';
+  const unavailable=(id,name)=>`<option value="${esc(id)}" selected disabled>${esc(name)} (현재 연결)</option>`;
+  return `<form data-participant-assignment="classification" data-participant-id="${esc(p.id)}">
+    <label>고객사 선택 <select class="in" name="company" ${disabled?'disabled':''}>
+      ${option('','미분류',company)}${company&&!activeCompany?unavailable(company,officialCompanyLabel(p)):''}
+      ${companies.map(c=>option(c.id,c.label,company)).join('')}</select></label>
+    <label>프로젝트 선택 <select class="in" name="project" ${disabled||!activeCompany?'disabled':''}>
+      ${option('','미분류',selected)}${selected&&!projects.some(project=>project.id===selected)?unavailable(selected,projectName(p)):''}
+      ${projects.map(project=>option(project.id,projectLabel(project),selected)).join('')}</select></label>
+    <button class="btn sm" ${disabled||(company&&!activeCompany)||(company===currentCompany&&selected===currentProject)?'disabled':''}>분류 저장</button>
   </form>`;
 }
 
@@ -122,11 +158,12 @@ export function directoryEditorView({data,editor,loading,assignmentBusy}){
     <div><dt>사전진단 상태</dt><dd>${STATE_LABEL[p.preStatus]}</dd></div>
     <div><dt>최종 제출일 <small>(한국시간)</small></dt><dd>${submittedDate(p.submittedAt)}</dd></div>
     <div><dt>현재 공식 고객사</dt><dd>${esc(officialCompanyLabel(p))}</dd></div>
+    ${data.assignmentProjects?`<div><dt>현재 프로젝트</dt><dd>${esc(projectName(p))}</dd></div>`:''}
     <div><dt>현재 담당 상담사</dt><dd>${esc(assignmentLabel(p,counselorNames))}</dd></div>
   </dl>
   <div class="admin-editor-forms">
-    ${assignmentForm(p,'company',assignmentChoices(data.assignmentCompanies),disabled||editor.blocked?.company,editor.drafts)}
-    ${p.assignment==='unknown'?'<p class="hintline">담당 계정을 먼저 확인해 주세요.</p>':assignmentForm(p,'counselor',assignmentChoices(data.counselors),disabled||editor.blocked?.counselor,editor.drafts)}
+    ${Array.isArray(data.assignmentProjects)?classificationForm(p,data,disabled||editor.blocked?.classification,editor.drafts.classification):''}
+    ${p.assignment==='unknown'?'<p class="hintline">담당 계정을 먼저 확인해 주세요.</p>':counselorForm(p,assignmentChoices(data.counselors),disabled||editor.blocked?.counselor,editor.drafts.counselor)}
   </div>
   <p role="status" data-assignment-status>${esc(editor.message)}</p>`;
 }
@@ -147,13 +184,14 @@ export function adminDirectoryView({data,loading=false,message='',editorNotice='
   const showDate=!companyScoped||data.participants.some(p=>Number.isFinite(Date.parse(p.submittedAt)));
   const ordered=showDate?latestSubmissions(rows):rows;
   const canAssign=!companyScoped&&Array.isArray(data.assignmentCompanies);
+  const showProjects=canAssign&&Array.isArray(data.assignmentProjects);
   const officialCompanies=new Map((data.assignmentCompanies||[]).map(c=>[c.id,c]));
   for(const p of data.participants){
     if(label(p.companyId)&&!officialCompanies.has(p.companyId)){
       officialCompanies.set(p.companyId,{id:p.companyId,name:officialCompanyLabel(p)});
     }
   }
-  const columns=['내담자 이름',...(companyScoped?[]:['입력 소속기업']),'공식 고객사','담당 상담사','사전진단 상태',
+  const columns=['내담자 이름',...(companyScoped?[]:['입력 소속기업']),'공식 고객사',...(showProjects?['프로젝트']:[]),'담당 상담사','사전진단 상태',
     ...(showDate?['최종 제출일 (한국시간)']:[]),...(canAssign?['관리']:[]),'개인 결과물'];
   const tiles=`<div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr))">
    <div class="tile" data-dir-kpi="participants"><span>등록 참여자</span><b>${t.participants}</b></div>
@@ -168,6 +206,7 @@ export function adminDirectoryView({data,loading=false,message='',editorNotice='
     <label for="dir-name">내담자 이름 <input type="search" class="in" id="dir-name" data-directory-filter="name" value="${esc(filter.name)}"></label>
     ${companyScoped?'':`<label for="dir-company">입력 소속기업 <select class="in" id="dir-company" data-directory-filter="company">${option('all','전체',filter.company)}${data.companies.map((c,i)=>option(String(i),companyLabel(c.name),filter.company)).join('')}</select></label>`}
     ${canAssign?`<label>공식 고객사 <select class="in" data-directory-filter="officialCompany">${option('all','전체',filter.officialCompany)}${assignmentChoices([...officialCompanies.values()]).map(c=>option(c.id,c.label,filter.officialCompany)).join('')}</select></label>`:''}
+    ${showProjects?`<label>프로젝트 <select class="in" data-directory-filter="project">${option('all','전체',filter.project)}${option('unclassified','프로젝트 미분류',filter.project)}${directoryProjects(data,filter.officialCompany).map(p=>option(p.id,projectLabel(p),filter.project)).join('')}</select></label>`:''}
     <label for="dir-counselor">담당 상담사 <select class="in" id="dir-counselor" data-directory-filter="counselor">${option('all','전체',filter.counselor)}${data.counselors.map(c=>option(c.id,c.name+(c.loginId?' ('+c.loginId+')':''),filter.counselor)).join('')}${option('unassigned','미배정',filter.counselor)}${t.unknownCounselor?option('unknown','담당 확인 필요',filter.counselor):''}</select></label>
     <label for="dir-status">사전진단 <select class="in" id="dir-status" data-directory-filter="status">${option('all','전체',filter.status)}${STATES.map(s=>option(s,STATE_LABEL[s],filter.status)).join('')}</select></label>
     ${companyScoped?'':`<label>업무 상태 <select class="in" data-directory-filter="work">${Object.entries(WORK_LABELS).map(([key,label])=>option(key,label,filter.work)).join('')}</select></label>`}
@@ -182,6 +221,7 @@ export function adminDirectoryView({data,loading=false,message='',editorNotice='
       <tbody>${ordered.map(p=>`<tr tabindex="-1" data-dir-participant="${esc(p.id)}">
         <td><strong>${esc(p.name||'-')}</strong></td>${companyScoped?'':`<td>${esc(companyLabel(p.companyName))}</td>`}
         <td>${!companyScoped&&isUnclassified(p)?'<span class="admin-status-chip needs-action">미분류</span>':esc(companyScoped?data.organizationName:officialCompanyLabel(p))}</td>
+        ${showProjects?`<td>${esc(projectName(p))}</td>`:''}
         <td>${p.assignment==='assigned'?esc(assignmentLabel(p,byId)):`<span class="admin-status-chip ${p.assignment==='unassigned'?'needs-action':'needs-review'}">${esc(assignmentLabel(p,byId))}</span>`}</td>
         <td><span class="badge-s s-${p.preStatus==='submitted'?'pre':p.preStatus==='draft'?'prog':'new'}">${STATE_LABEL[p.preStatus]}</span></td>
         ${showDate?`<td class="admin-submitted-date">${submittedDate(p.submittedAt)}</td>`:''}

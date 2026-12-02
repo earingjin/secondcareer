@@ -43,7 +43,7 @@ export async function handleAdminDirectory(req: Request) {
     const {data:organization, error:orgError} = await admin.from('organizations').select('name').eq('id', org).maybeSingle();
     if (orgError || !organization) throw new APIError('ORGANIZATION_QUERY_FAILED', 503);
     const participants = await readAll(() => {
-      const query=admin.from('participants').select(selectedCompany?'id,display_name,counselor_user_id,auth_user_id':'id,display_name,company_name,counselor_user_id,auth_user_id'+(extended?',company_id':'')).eq('organization_id',org);
+      const query=admin.from('participants').select(selectedCompany?'id,display_name,counselor_user_id,auth_user_id':'id,display_name,company_name,counselor_user_id,auth_user_id'+(extended?',company_id,project_id':'')).eq('organization_id',org);
       return selectedCompany?query.eq('company_id',selectedCompany.id):query;
     }, 'id');
     const assignedIds=new Set(participants.map(p=>p.counselor_user_id).filter(Boolean));
@@ -51,6 +51,10 @@ export async function handleAdminDirectory(req: Request) {
     const pre = await phaseRows(admin, participants.map(p => p.id), 'pre',extended?'submitted_at':'');
     const masters = extended ? await readAll(() => admin.from('client_companies').select('id,name,status').eq('organization_id',org),'id') : [];
     const mastersById = new Map(masters.map(c=>[c.id,c.name]));
+    const activeCompanies = new Set(masters.filter(c=>c.status==='active').map(c=>c.id));
+    const projects = extended ? await readAll(() => admin.from('client_projects')
+      .select('id,company_id,name,status,project_type,start_date,end_date').eq('organization_id',org),'id') : [];
+    const projectsById = new Map(projects.map(p=>[p.id,p]));
     const logins = await loginIds(admin, [...new Set([...counselorRows.map(c => c.user_id), ...participants.map(p => p.auth_user_id).filter(Boolean)])]);
 
     const counselors = new Map<string, {id: string, name: string, loginId: string | null, assigned: number}>();
@@ -69,9 +73,11 @@ export async function handleAdminDirectory(req: Request) {
       else if (assignment === 'unassigned') unassigned++; else unknownCounselor++;
       // `id` lets the admin screen ask for this participant's report. It is a lookup key
       // only: secondcareer-admin-report re-checks the organization on every request.
+      const project=projectsById.get(p.project_id);
       return {id:p.id, name:p.display_name || '', loginId:(p.auth_user_id && logins.get(p.auth_user_id)) || null, companyName,
         counselorId:counselor ? counselor.id : null, assignment, preStatus:pre.get(p.id)?.status || 'notStarted',
         ...(extended?{companyId:p.company_id??null,officialCompanyName:mastersById.get(p.company_id)??null,
+          projectId:p.project_id??null,projectName:project?.company_id===p.company_id?project?.name??null:null,
           submittedAt:pre.get(p.id)?.submitted_at??null,reportAvailable:pre.get(p.id)?.status==='submitted'}:{})};
     });
     list.sort((a, b) => byCompany({name:a.companyName}, {name:b.companyName}) || collator.compare(a.name, b.name) || collator.compare(a.loginId || '', b.loginId || ''));
@@ -80,7 +86,9 @@ export async function handleAdminDirectory(req: Request) {
       totals:{participants:list.length, counselors:counselors.size, unassigned, unknownCounselor},
       counselors:[...counselors.values()].sort((a, b) => collator.compare(a.name, b.name) || collator.compare(a.loginId || '', b.loginId || '')),
       ...(!selectedCompany?{companies:[...companies.values()].sort(byCompany).map(c => ({name:c.name, total:c.total, counselors:c.counselors.size}))}:{}),
-      ...(extended?{assignmentCompanies:masters.filter(c=>c.status==='active').map(c=>({id:c.id,name:c.name}))}:{}),
+      ...(extended?{assignmentCompanies:masters.filter(c=>activeCompanies.has(c.id)).map(c=>({id:c.id,name:c.name})),
+        assignmentProjects:projects.filter(p=>p.status==='active'&&activeCompanies.has(p.company_id))
+          .map(p=>({id:p.id,companyId:p.company_id,name:p.name,projectType:p.project_type,startDate:p.start_date,endDate:p.end_date}))}:{}),
       participants:list
     });
   } catch (error) { return failure(error); }
