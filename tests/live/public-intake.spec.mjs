@@ -33,14 +33,13 @@ test('optional link expiry migration recognizes the original RPC and changes onl
  expect(migration.match(/alter table [^;]+;/gi)).toEqual(['alter table public.public_intake_links alter column expires_at drop not null;']);
 });
 
-test('public protocol forwards only hashed capability and RPC result; no report or identity leakage',async()=>{
+for(const expiresAt of [null,'2035-01-08T00:00:00Z'])test('public protocol forwards only hashed capability and RPC result; no report or identity leakage (expiry: '+expiresAt+')',async()=>{
  let captured;
- const expiresAt='2035-01-08T00:00:00Z';
  const h=makeHandler({rpc:async(name,p)=>{captured={name,p};return {data:{status:'draft',version:0,expiresAt,participantId:'secret',result:{raw:[1]}}}}},()=>true);
  const b=request(),r=await call(h,b);
  expect(r.status).toBe(200);expect(captured.p.p_hash).toMatch(/^[0-9a-f]{64}$/);expect(JSON.stringify(captured)).not.toContain(b.accessToken);
  expect(r.data.expiresAt).toBe(expiresAt);
- expect(r.data).not.toHaveProperty('result');expect(r.data).not.toHaveProperty('participantId');
+ expect(r.data).toEqual({intakeId:b.intakeId,status:'draft',version:0,expiresAt});
 });
 test('reuse complete validation except A2 and compute with the existing engine',async()=>{
  let saved;

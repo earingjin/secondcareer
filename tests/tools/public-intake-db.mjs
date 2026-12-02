@@ -30,9 +30,8 @@ const fixture=JSON.parse(fs.readFileSync('tests/snapshot/fixture.json','utf8')).
 const answers=Object.fromEntries(['reg','goal','expect','done','pre'].map(k=>[k,fixture[k]]));
 const startRequest=(linkId=link)=>({action:'start',linkId,intakeId:randomUUID(),accessToken:randomBytes(32).toString('base64url'),requestId:randomUUID()});
 const b=startRequest();
-const earliest=Date.now();
-const started=await call(b),expiry=Date.parse(started.data.expiresAt),week=7*24*60*60*1000;
-check(started.status===200&&expiry>=earliest+week-1000&&expiry<=Date.now()+week+1000,'open link issues a seven-day intake');
+const started=await call(b);
+check(started.status===200&&started.data.expiresAt===null,'open link issues an intake with no independent expiry');
 for(const requestId of [b.requestId,randomUUID()]){
  const retry=await call({...b,requestId});
  check(retry.status===200&&retry.data.expiresAt===started.data.expiresAt,'start replay cannot change expiry');
@@ -48,7 +47,7 @@ check((await call({...b,action:'read',intakeId:randomUUID()})).status===403,'unk
 const linkExpiry=new Date(Date.now()+3600000).toISOString();
 const link2=await createLink(linkExpiry);
 const finite=startRequest(link2),bounded=await call(finite);
-check(bounded.status===200&&Date.parse(bounded.data.expiresAt)===Date.parse(linkExpiry),'finite link caps intake expiry');
+check(bounded.status===200&&bounded.data.expiresAt===null,'finite link does not give the intake a separate expiry');
 check((await call({...b,linkId:link2,action:'read'})).status===403,'cross link scope');
 await rest('public_intake_links?id=eq.'+link2,'PATCH',{expires_at:new Date(Date.now()-1000).toISOString()});
 check((await call(startRequest(link2))).status===403,'expired finite link rejects start');
@@ -58,8 +57,8 @@ const otherSubmit={...submit,requestId:randomUUID()};
 const parallel=await Promise.all([call(submit),call(otherSubmit)]);
 check(parallel.filter(r=>r.status===200).length===1&&parallel.filter(r=>r.status===409).length===1,'concurrent submit');
 check((await rows()).length===1,'single participant');
-const stored=await rest('participants?select=id,auth_user_id,company_id,counselor_user_id&organization_id=eq.'+org);
-check(['auth_user_id','company_id','counselor_user_id'].every(k=>stored[0][k]===null),'unassigned/authless');
+const stored=await rest('participants?select=id,auth_user_id,company_id,project_id,counselor_user_id&organization_id=eq.'+org);
+check(['auth_user_id','company_id','project_id','counselor_user_id'].every(k=>stored[0][k]===null),'open link remains unclassified, unassigned and authless');
 const assessment=await rest('assessments?select=id,result,answers&participant_id=eq.'+stored[0].id);
 check(assessment.length===1&&assessment[0].result.raw.length>0,'linked server result');
 const winning=parallel[0].status===200?submit:otherSubmit;
@@ -74,6 +73,11 @@ const failedResult=await rest('rpc/secondcareer_public_intake_v1','POST',{
 check(failedResult.error==='STORAGE_UNAVAILABLE','DB constraint failure');
 check((await rows()).length===1,'atomic rollback');
 check((await call({...failed,action:'status'})).data.version===0,'state rollback');
+// Simulate a legacy intake with an independent finite expiry.
+const legacyExpiry=new Date(Date.now()+3600000).toISOString();
+await rest('public_intakes?id=eq.'+failed.intakeId,'PATCH',{expires_at:legacyExpiry});
+const legacy=await call({...failed,action:'status'});
+check(legacy.status===200&&Date.parse(legacy.data.expiresAt)===Date.parse(legacyExpiry),'valid legacy expiry remains in force');
 await rest('public_intakes?id=eq.'+failed.intakeId,'PATCH',{expires_at:new Date(Date.now()-1000).toISOString()});
 for(const action of ['read','draft','submit','status','start']){
  const request={...failed,action,requestId:randomUUID(),...(['draft','submit'].includes(action)?{version:0,answers}:{})};
