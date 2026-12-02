@@ -11,7 +11,7 @@ function harness(){
   const tables={user_profiles:profiles,organizations:[{id:ids.org,name:'테스트 기업'}],server_login_lookup:profiles.map(p=>({user_id:p.user_id,login_id:loginIds[p.user_id],internal_email:users[p.user_id].email})),participant_registration_requests:[],participants:[{id:'existing-participant',auth_user_id:ids.participant,counselor_user_id:ids.counselor,organization_id:ids.org,display_name:'기존참여자',company_name:'테스트기업'}],assessments:[],assessment_history:[]};
   // pageSize caps each read like the Data API row limit; reads/failReadsOf record and fail reads per table.
   tables.counselor_registration_requests=[];tables.client_companies=[];tables.client_company_counselors=[];tables.company_manager_accounts=[];tables.company_manager_access=[];tables.company_manager_registration_requests=[];tables.participant_company_link_events=[];
-  tables.public_intake_links=[];
+  tables.public_intake_links=[];tables.client_projects=[];
   const state={tables,users,created:[],updated:[],enabled:true,postEnabled:false,managerEnabled:false,pageSize:Infinity,reads:[],writes:[],failWritesOf:null,failReadsOf:null,failCreate:false,failComplete:false,failProfile:false,failUpdate:false,companyClock:0};
   const db={from(name){
     let filters=[],insert=null,update=null,columns=null,order=null,limit=Infinity,range=null,orders=[],selectOptions={},deleting=false;
@@ -61,7 +61,7 @@ function harness(){
         const data=rows.map(r=>Object.fromEntries(columns.split(',').map(k=>[k,r[k]])));
         return {data:single?(data[0]||null):data,error:null};
       }
-      if(name==='client_companies'){
+      if(name==='client_companies'||name==='client_projects'){
         // Protocol model only: pagination, projection, scoped writes, DB unique-name race.
         const nameKey=s=>s.trim().replace(/\s+/g,' ').replace(/[A-Z]/g,c=>c.toLowerCase());
         const like=(s,pattern)=>{let source='';for(let i=0;i<pattern.length;i++){let c=pattern[i];if(c==='\\'&&i+1<pattern.length){c=pattern[++i];source+=c.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}else source+=c==='%'?'.*':c==='_'?'.':c.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}return new RegExp('^'+source+'$','iu').test(s)};
@@ -72,10 +72,10 @@ function harness(){
         let rows=tables[name].filter(matches);
         const nextTime=()=>new Date(Date.UTC(2026,10,6,0,0,0,++state.companyClock)).toISOString();
         if(insert){
-          if(tables[name].some(r=>r.organization_id===insert.organization_id&&nameKey(r.name)===nameKey(insert.name)))return {error:{code:'23505'},data:null};
+          if(name==='client_companies'&&tables[name].some(r=>r.organization_id===insert.organization_id&&nameKey(r.name)===nameKey(insert.name)))return {error:{code:'23505'},data:null};
           const t=nextTime(),row={...insert,id:webcrypto.randomUUID(),status:'active',created_at:t,updated_at:t};tables[name].push(row);rows=[row];
         }else if(update){
-          if(rows.some(row=>tables[name].some(r=>r.id!==row.id&&r.organization_id===row.organization_id&&nameKey(r.name)===nameKey(update.name??row.name))))return {error:{code:'23505'},data:null};
+          if(name==='client_companies'&&rows.some(row=>tables[name].some(r=>r.id!==row.id&&r.organization_id===row.organization_id&&nameKey(r.name)===nameKey(update.name??row.name))))return {error:{code:'23505'},data:null};
           rows.forEach(row=>Object.assign(row,update,{updated_at:nextTime()}));
         }
         const count=rows.length;
@@ -123,6 +123,22 @@ function harness(){
       state.updated.push({id,...input});credentials.set(id,input.password);users[id].app_metadata={...input.app_metadata};return {data:{user:users[id]},error:null};
     }
   }},async rpc(name,args){
+    if(name==='secondcareer_create_company_first_project_v1'){
+      (state.companyProjectCalls??=[]).push(args);
+      if(!tables.user_profiles.some(p=>p.user_id===args.p_actor&&p.organization_id===args.p_org&&p.role==='admin'))return {error:{code:'42501'}};
+      if(state.failWritesOf==='client_companies')return {error:{code:'QUERY_ERROR'}};
+      const nameKey=s=>s.trim().replace(/\s+/g,' ').replace(/[A-Z]/g,c=>c.toLowerCase());
+      if(tables.client_companies.some(c=>c.organization_id===args.p_org&&nameKey(c.name)===nameKey(args.p_company_name)))return {error:{code:'23505'}};
+      const timestamp=new Date(Date.UTC(2026,10,6,0,0,0,++state.companyClock)).toISOString();
+      const shared={organization_id:args.p_org,start_date:args.p_start_date,end_date:args.p_end_date,
+        pm_name:args.p_pm_name,pm_email:args.p_pm_email,pm_phone:args.p_pm_phone,status:'active',created_at:timestamp,updated_at:timestamp};
+      const company={...shared,id:webcrypto.randomUUID(),name:args.p_company_name};
+      // A mock failure leaves both rows absent. Runtime transaction semantics need a real DB test.
+      if(state.failWritesOf==='client_projects')return {error:{code:'PROJECT_WRITE_FAILED'}};
+      tables.client_companies.push(company);
+      tables.client_projects.push({...shared,id:webcrypto.randomUUID(),company_id:company.id,name:args.p_project_name,project_type:args.p_project_type});
+      return state.loseCompanyProjectResponse?{error:{code:'LOST_RESPONSE'}}:{data:company,error:null};
+    }
     if(name==='secondcareer_write_v1'&&state.testAssessmentWrite)return state.testAssessmentWrite(args);
     if(name==='secondcareer_link_unlinked_participant'){
       const {actor_id,actor_org,target_participant_id,target_company_id,operation_id}=args;
@@ -241,6 +257,7 @@ function harness(){
   const adminReport=load(path.join(root,'secondcareer-admin-report/index.ts'));
   const aggregate=load(path.join(root,'secondcareer-admin-aggregate/index.ts'));
   const companies=load(path.join(root,'secondcareer-admin-companies/index.ts'));
+  const projects=load(path.join(root,'secondcareer-admin-projects/index.ts'));
   const counselors=load(path.join(root,'secondcareer-admin-counselors/index.ts'));
   const managers=load(path.join(root,'secondcareer-admin-company-managers/index.ts'));
   const manager=load(path.join(root,'secondcareer-company-manager/index.ts'));
@@ -268,6 +285,6 @@ function harness(){
     const user=mapping&&Object.values(users).find(u=>u.email===mapping.internal_email);
     return user&&user.id===mapping.user_id&&credentials.get(user.id)===password?user:null;
   }
-  return {state,assignment,db,ids,login,registration,account,access,progress,directory,publicIntakeLinks,unlinked,unlinkedLink,adminReport,aggregate,companies,counselors,managers,manager,managerProgress,assessment,call,signIn,completeCounselor:args=>db.rpc('secondcareer_complete_counselor_registration',args),recoverCompany:args=>db.rpc('secondcareer_recover_company_registration',args)};
+  return {state,assignment,db,ids,login,registration,account,access,progress,directory,publicIntakeLinks,unlinked,unlinkedLink,adminReport,aggregate,companies,projects,counselors,managers,manager,managerProgress,assessment,call,signIn,completeCounselor:args=>db.rpc('secondcareer_complete_counselor_registration',args),recoverCompany:args=>db.rpc('secondcareer_recover_company_registration',args)};
 }
 module.exports={harness,ids};

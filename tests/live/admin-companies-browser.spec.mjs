@@ -40,6 +40,7 @@ async function open(page,h,options={}){
       if(options.hold)await options.hold;
       r=options.companyStatus?{status:options.companyStatus,data:{error:options.companyStatus===403?'FORBIDDEN':'COMPANY_QUERY_FAILED'}}:await h.call(h.companies.handleAdminCompanies,token,body,req.method(),url);
     }
+    else if(u.pathname.endsWith('/secondcareer-admin-projects'))r=await h.call(h.projects.handleAdminProjects,token,body,req.method(),url);
     else if(u.pathname.endsWith('/secondcareer-assessment'))r=await h.call(h.assessment,token,body,req.method(),url);
     else if(u.pathname==='/auth/v1/logout')return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':'*'}});
     else throw Error('Unexpected path '+u.pathname);
@@ -49,8 +50,57 @@ async function open(page,h,options={}){
 }
 async function login(page,id='admin01'){await page.locator('#lg-id').fill(id);await page.locator('#lg-pw').fill('Fixture-password-123!');await page.getByRole('button',{name:'로그인',exact:true}).click();await expect(page.getByRole('button',{name:'로그아웃',exact:true})).toBeVisible()}
 const openCompanies=page=>page.locator('.admin-sidebar a[href="#admin-companies"]').click();
-async function fill(page,name){for(const [k,v] of Object.entries({name,start_date:'2026-11-01',end_date:'2027-01-31',pm_name:'가상 PM',pm_email:'pm@example.invalid',pm_phone:'010-0000-0000'}))await field(page,k).fill(v)}
+async function fill(page,name){
+  for(const [k,v] of Object.entries({name,start_date:'2026-11-01',end_date:'2027-01-31',pm_name:'가상 PM',pm_email:'pm@example.invalid',pm_phone:'010-0000-0000'}))await field(page,k).fill(v);
+  await sec(page).getByLabel('최초 프로젝트명').fill(name+' 최초 프로젝트');
+  await sec(page).getByLabel('최초 프로젝트 유형').selectOption('reemployment');
+}
 const companyCalls=calls=>calls.filter(c=>c.path.endsWith('admin-companies'));
+
+test('company settings create, edit and change project status independently and reset when the company changes',async({page})=>{
+  const h=harness(),[a,b]=await seedAssignmentCompanies(h);
+  await open(page,h);await login(page);await openCompanies(page);
+  const settings=id=>sec(page).locator('[data-company-id="'+id+'"]').getByRole('button',{name:'고객사 설정'});
+  const projects=sec(page).locator('[data-project-host]');
+  await settings(a.id).click();
+  await projects.getByRole('button',{name:'프로젝트 등록',exact:true}).click();
+  for(const [label,value] of Object.entries({'프로젝트명':'독립 프로젝트','사업 시작일':'2027-01-01','사업 종료일':'2027-02-28','PM 이름':'프로젝트 PM','PM 이메일':'project@example.invalid','PM 연락처':'010-1111-2222'})){
+    await projects.getByLabel(label,{exact:false}).fill(value);
+  }
+  await projects.getByLabel('프로젝트 유형').selectOption('outplacement');
+  await projects.getByRole('button',{name:'프로젝트 저장'}).click();
+  await expect(projects.locator('[data-project-message]')).toHaveText('프로젝트를 저장했습니다.');
+  expect(h.state.tables.client_projects[0]).toMatchObject({company_id:a.id,project_type:'outplacement',pm_name:'프로젝트 PM'});
+  await projects.getByRole('button',{name:'프로젝트 목록으로'}).click();
+  await expect(projects.getByRole('row',{name:/독립 프로젝트/})).toContainText('전직지원서비스');
+  await projects.getByRole('button',{name:'프로젝트 설정',exact:true}).click();
+  await projects.getByLabel('PM 이름').fill('수정 프로젝트 PM');
+  await projects.getByRole('button',{name:'프로젝트 저장'}).click();
+  await expect(projects.locator('[data-project-message]')).toHaveText('프로젝트를 저장했습니다.');
+  expect(a.pm_name).toBe('합성 PM');
+  page.once('dialog',dialog=>dialog.accept());
+  await projects.getByRole('button',{name:'프로젝트 비활성화'}).click();
+  await expect(projects.getByRole('button',{name:'프로젝트 재활성화'})).toBeEnabled();
+  await projects.getByRole('button',{name:'프로젝트 재활성화'}).click();
+  await expect(projects.getByRole('button',{name:'프로젝트 비활성화'})).toBeEnabled();
+  await sec(page).getByRole('button',{name:'고객사 목록으로'}).click();
+  await settings(b.id).click();
+  await expect(projects.locator('[data-project-list]')).toContainText('조건에 맞는 프로젝트가 없습니다.');
+  await expect(projects.locator('[data-project-form]')).toHaveCount(0);
+});
+
+test('an unconfirmed company and first-project registration is not resubmitted while the list is refreshed',async({page})=>{
+  const h=harness();h.state.loseCompanyProjectResponse=true;
+  const calls=await open(page,h);await login(page);await openCompanies(page);
+  await sec(page).getByRole('button',{name:'고객사 등록',exact:true}).click();await fill(page,'응답 유실 고객사');
+  const submit=sec(page).getByRole('button',{name:'고객사 저장',exact:true});
+  await submit.click();
+  await expect(current(page)).toContainText('고객사 목록을 다시 조회');await expect(submit).toBeDisabled();
+  await sec(page).getByRole('button',{name:'고객사 목록으로'}).click();
+  await expect(sec(page).locator('[data-company-list]')).toContainText('응답 유실 고객사');
+  expect(companyCalls(calls).filter(c=>c.method==='POST')).toHaveLength(1);
+  expect(h.state.tables.client_projects).toHaveLength(1);
+});
 
 async function seedAssignmentCompanies(h){
   const companies=[];
@@ -254,7 +304,7 @@ test('loading is guarded, failed writes never claim success and expired sessions
   await openCompanies(page);
   await sec(page).getByRole('button',{name:'고객사 등록',exact:true}).click();await fill(page,'실패 합성');options.hold=held;h.state.failWritesOf='client_companies';
   await sec(page).getByRole('button',{name:'고객사 저장',exact:true}).click();await expect(sec(page).getByRole('button',{name:'고객사 저장',exact:true})).toBeDisabled();release();options.hold=null;
-  await expect(current(page)).toContainText('처리하지 못했습니다');expect(h.state.tables.client_companies).toHaveLength(0);
+  await expect(current(page)).toContainText('고객사 목록을 다시 조회');expect(h.state.tables.client_companies).toHaveLength(0);
   await sec(page).getByRole('button',{name:'고객사 목록으로'}).click();options.companyStatus=401;await sec(page).getByRole('button',{name:'고객사 목록 조회'}).click();await expect(page.locator('#lg-id')).toBeVisible();await expect(page.locator('#admin-companies')).toHaveCount(0);
   options.companyStatus=null;await login(page,'consult01');await expect(page.locator('#admin-companies')).toHaveCount(0);
 });

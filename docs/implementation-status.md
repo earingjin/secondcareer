@@ -1,5 +1,16 @@
 # 요구사항별 구현 현황 점검
 
+## 2026-12-02 STEP 3-A 고객사·프로젝트 관리
+
+기준 d40d85b 위에서 REQ-A-001의 고객사 설정에 복수 프로젝트 조회·추가·수정·상태 변경을 연결했다. 기존 고객사 API의 계약을 유지하면서 최초 프로젝트가 있는 등록은 A-04 서비스 전용 RPC를 한 번 호출한다. 근거는 secondcareer-admin-projects/index.ts, secondcareer-admin-companies/index.ts, supabase/proposals/a04-company-first-project.sql, src/live/admin-companies.js와 admin-projects.js다.
+
+선별 검증은 고객사·프로젝트 모의 서버 13/13, 모의 HTTP Chromium 핵심 화면 8/8 통과(각 종료 0)다. 조직 밖 접근, 수정 충돌, 비활성 고객사 제한, 고객사·프로젝트 독립 변경, 등록 결과 미확인 후 목록 재조회와 기존 고객사 기능을 확인했다. A-04 실제 적용, PostgreSQL 원자성·권한 및 배포된 Edge·브라우저 경로는 미검증이다. 프로젝트 생성·재활성화에는 부모 고객사 상태 조회와 저장 사이 경합이 남는다. 과거 44건 기준선은 그대로 둔다.
+
+### 전달된 A-01~A-03 적용·검증 이력
+
+- 테스트용 Supabase 적용 기록은 20261202055655 / a01_client_projects, 20261202055724 / a02_participant_classification, 20261202060356 / a03_public_intake_project_links이다. 사용자 전달 결과로 적용 구조와 권한을 확인했고 A-03 공용·고객사·프로젝트 분류, NULL 만료, 중복 제출, 접근 차단을 검증한 뒤 검증 트랜잭션을 롤백했다.
+- 실제 Edge 경유 및 전체 브라우저 검증, A-02 업무 호출, 백업 복원은 미검증이다. 2026-12-02 예외적 main 병합은 d40d85b523d936a5588302ba2a8c604350c7887e이며 전달된 Vercel 상태는 READY다. 기존 주소와 개발 브랜치는 유지됐다.
+
 ## STEP 2-7-4 A-03 설문 링크·자동 분류·무기한 접수 (2026-12-02)
 
 기준 8ba2a9c 위에서 REQ-A-001·004, REQ-P-001·005·006 및 REQ-N-002 관련 적용 대기 SQL supabase/proposals/a03-public-intake-project-links.sql을 작성했다. 사전 링크의 조직·고객사·프로젝트 제약 및 발급 대상 변경 금지, 비활성 대상 신규 시작·제출 차단, 지정 링크 자동 분류와 신규 접수 NULL 만료를 정의했다. 기존 유한 만료·토큰·요청 영수증 및 상담사·Auth 미배정 계약을 보존한다. 사후 링크는 비활성으로 제한한다.

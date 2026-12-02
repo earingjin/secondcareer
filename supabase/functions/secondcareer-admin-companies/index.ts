@@ -27,7 +27,7 @@ export async function handleAdminCompanies(req: Request) {
   if (req.method === 'OPTIONS') return new Response(null, {status:204, headers:cors});
   if (!['GET','POST','PATCH'].includes(req.method)) return reply({error:'METHOD_NOT_ALLOWED'}, 405);
   try {
-    const {profile, admin, params} = await authenticateAdmin(req, ['id','search','status','page','pageSize','section']);
+    const {user, profile, admin, params} = await authenticateAdmin(req, ['id','search','status','page','pageSize','section']);
     const org = profile.organization_id, id = params.get('id');
     if (params.get('section') === 'counselors') return reply({error:'COMPANY_COUNSELOR_ASSIGNMENT_RETIRED'},410);
     if (params.has('section')) throw new APIError('INVALID_REQUEST');
@@ -48,8 +48,29 @@ export async function handleAdminCompanies(req: Request) {
     if (req.method === 'POST') {
       if (params.size) throw new APIError('INVALID_REQUEST');
       const body = await readBody(req);
-      if (Object.keys(body).some(k => !FIELDS.includes(k as any))) throw new APIError('INVALID_REQUEST');
+      if (Object.keys(body).some(k => k !== 'firstProject' && !FIELDS.includes(k as any))) throw new APIError('INVALID_REQUEST');
       const fields = clean(body);
+      if ('firstProject' in body) {
+        const project = body.firstProject;
+        if (!project || typeof project !== 'object' || Array.isArray(project) ||
+            Object.keys(project).some(k => k !== 'name' && k !== 'project_type') ||
+            !['reemployment','outplacement','corporate_consulting'].includes(project.project_type)) {
+          throw new APIError('INVALID_REQUEST');
+        }
+        const {data, error} = await admin.rpc('secondcareer_create_company_first_project_v1', {
+          p_actor:user.id, p_org:org, p_company_name:fields.name,
+          p_project_name:text(project.name, 200), p_project_type:project.project_type,
+          p_start_date:fields.start_date, p_end_date:fields.end_date,
+          p_pm_name:fields.pm_name, p_pm_email:fields.pm_email, p_pm_phone:fields.pm_phone
+        });
+        if (error?.code === '23505') throw new APIError('COMPANY_NAME_UNAVAILABLE', 409);
+        if (error?.code === '42501') throw new APIError('FORBIDDEN', 403);
+        if (error || !data || typeof data.id !== 'string' || !UUID.test(data.id) || data.status !== 'active' ||
+            DETAIL.split(',').some(k => typeof data[k] !== 'string')) {
+          throw new APIError('COMPANY_REGISTRATION_UNCONFIRMED', 503);
+        }
+        return reply({company:Object.fromEntries(DETAIL.split(',').map(k => [k, data[k]]))}, 201);
+      }
       const {data, error} = await admin.from('client_companies').insert({...fields, organization_id:org}).select(DETAIL).single();
       dbError(error); if (!data) throw new APIError('COMPANY_QUERY_FAILED', 503);
       return reply({company:data}, 201);

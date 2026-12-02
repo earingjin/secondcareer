@@ -81,7 +81,11 @@ export function createAPI(onExpired,env=runtimeEnv()){
       }
       if(path.startsWith('/functions/v1/secondcareer-admin-companies')&&response.status!==401){
         const errors={INVALID_REQUEST:'필수값·날짜·이메일·연락처와 조회 조건을 확인해 주세요.',COMPANY_NAME_UNAVAILABLE:'같은 이름의 고객사가 이미 등록되어 있습니다. 비활성 고객사도 확인해 주세요.',COMPANY_CONFLICT:'다른 변경이 먼저 저장되었습니다. 상세를 다시 조회한 뒤 수정해 주세요.',FORBIDDEN:'이 고객사에 접근할 권한이 없습니다.'};
-        throw Error(errors[data?.error]||'고객사 요청을 처리하지 못했습니다. 저장 여부를 조회한 뒤 다시 시도해 주세요.');
+        throw Object.assign(Error(errors[data?.error]||'고객사 요청을 처리하지 못했습니다. 저장 여부를 조회한 뒤 다시 시도해 주세요.'),{code:data?.error});
+      }
+      if(path.startsWith('/functions/v1/secondcareer-admin-projects')&&response.status!==401){
+        const errors={INVALID_REQUEST:'프로젝트 필수값·날짜·이메일·연락처와 조회 조건을 확인해 주세요.',PROJECT_CONFLICT:'다른 변경이 먼저 저장되었습니다. 프로젝트 상세를 다시 조회해 주세요.',PROJECT_COMPANY_INACTIVE:'비활성 고객사의 프로젝트는 새로 등록하거나 재활성화할 수 없습니다.',FORBIDDEN:'이 프로젝트에 접근할 권한이 없습니다.'};
+        throw Error(errors[data?.error]||'프로젝트 요청을 처리하지 못했습니다. 목록을 다시 조회해 주세요.');
       }
       if(path.startsWith('/functions/v1/secondcareer-company-manager-progress?')&&response.status!==401){
         const errors={PASSWORD_CHANGE_REQUIRED:'먼저 임시 비밀번호를 변경해 주세요.',FORBIDDEN:'이 고객사 현황을 조회할 권한이 없습니다.',MANAGER_NOT_CONFIGURED:'고객사 현황 기능을 사용할 수 없습니다.',INVALID_REQUEST:'고객사 선택을 확인해 주세요.'};
@@ -167,6 +171,9 @@ export function createAPI(onExpired,env=runtimeEnv()){
     companies:({search='',status='all',page=1,pageSize=20}={})=>request('/functions/v1/secondcareer-admin-companies?'+new URLSearchParams({search,status,page:String(page),pageSize:String(pageSize)})),
     company:id=>request('/functions/v1/secondcareer-admin-companies?id='+encodeURIComponent(id)),
     saveCompany:(id,body)=>request('/functions/v1/secondcareer-admin-companies'+(id?'?id='+encodeURIComponent(id):''),{body,method:id?'PATCH':'POST'}),
+    projects:(companyId,{search='',status='all',page=1,pageSize=20}={})=>request('/functions/v1/secondcareer-admin-projects?'+new URLSearchParams({companyId,search,status,page:String(page),pageSize:String(pageSize)})),
+    project:id=>request('/functions/v1/secondcareer-admin-projects?id='+encodeURIComponent(id)),
+    saveProject:(id,body)=>request('/functions/v1/secondcareer-admin-projects'+(id?'?id='+encodeURIComponent(id):''),{body,method:id?'PATCH':'POST'}),
     adminCounselors:()=>request('/functions/v1/secondcareer-admin-counselors'),
     issueCounselor:body=>request('/functions/v1/secondcareer-admin-counselors',{body}),
     companyManagers:id=>request('/functions/v1/secondcareer-admin-company-managers?companyId='+encodeURIComponent(id)),
