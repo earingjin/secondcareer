@@ -103,3 +103,43 @@ test('disabled feature lists counselors without offering creation; failed/malfor
   await page.getByRole('button',{name:'상담사 목록 조회',exact:true}).click();
   await issueForm(page);await expect(page.getByRole('button',{name:'상담사 계정 등록',exact:true})).toBeDisabled();await expect(page.locator('[data-counselor-issued]')).toHaveCount(0);
 });
+
+// STEP 3-B-2 (A-05): status management UI and counselor-side revocation.
+test('admin suspends and deletes a counselor; deleted accounts leave the default list and keep reassignment marks',async({page})=>{
+  const {h,calls}=await setup(page);h.state.lifecycleEnabled=true;await login(page);
+  const section=page.locator('#admin-counselors'),row=()=>section.locator('tbody tr').filter({hasText:'consult01'});
+  await section.getByRole('button',{name:'상담사 목록 조회',exact:true}).click();
+  await expect(row()).toContainText('활성');
+  await row().getByRole('button',{name:'비활성화'}).click();
+  await expect(section.getByRole('status')).toContainText('상담사 계정 상태를 변경했습니다.');
+  await expect(row()).toContainText('비활성');await expect(row().getByRole('button',{name:'재활성화'})).toBeVisible();
+  let prompt='';page.once('dialog',d=>{prompt=d.message();d.dismiss()});
+  await row().getByRole('button',{name:'삭제'}).click();
+  await expect.poll(()=>prompt).toContain('영구 사용 중지');expect(h.state.tables.counselor_access_events).toHaveLength(1);
+  page.once('dialog',d=>d.accept());await row().getByRole('button',{name:'삭제'}).click();
+  await expect(section.getByRole('status')).toContainText('상담사 계정 상태를 변경했습니다.');await expect(row()).toHaveCount(0);
+  await section.locator('[data-counselor-filter]').selectOption('deleted');
+  await expect(row()).toContainText('삭제');await expect(row().getByRole('button',{name:/활성화|삭제/})).toHaveCount(0);
+  await row().getByRole('button',{name:'변경 이력'}).click();
+  await expect(section.locator('section h3')).toContainText('최근 변경 이력');
+  await expect(section.locator('section li')).toHaveText([/비활성 → 삭제/,/활성 → 비활성/]);
+  const patches=calls.filter(c=>c.path.endsWith('secondcareer-admin-counselors')&&c.body?.status);
+  expect(patches.map(c=>c.body.status)).toEqual(['suspended','deleted']);
+  await page.getByRole('link',{name:'내담자 관리',exact:true}).click();
+  await expect(page.locator('#admin-directory')).toContainText('(재배정 필요)');
+  await page.getByRole('button',{name:'관리',exact:true}).first().click();
+  const select=page.getByLabel('상담사 선택');
+  await expect(select.locator('option',{hasText:'(재배정 필요)'})).toHaveAttribute('disabled','');
+  await expect(select.locator('option:not([disabled])')).toHaveText(['미배정']);
+  expect(h.state.tables.participants.find(p=>p.id==='existing-participant').counselor_user_id).toBe(ids.counselor);
+});
+
+test('a revoked counselor session is cleared from the screen with a revocation message',async({page})=>{
+  const {h}=await setup(page);h.state.lifecycleEnabled=true;await login(page,'consult01');
+  await expect(page.getByRole('heading',{name:/내담자/}).first()).toBeVisible();
+  const expected=h.state.tables.user_profiles.find(p=>p.user_id===ids.counselor).counselor_status_updated_at;
+  expect((await h.call(h.counselors.handleAdminCounselors,ids.admin,{counselorId:ids.counselor,status:'suspended',expectedUpdatedAt:expected,requestId:randomUUID()},'PATCH')).status).toBe(200);
+  await page.reload();
+  await expect(page.getByText('상담사 접근권한이 종료되었습니다')).toBeVisible();
+  await expect(page.locator('#lg-id')).toBeVisible();await expect(page.getByText('기존참여자')).toHaveCount(0);
+});

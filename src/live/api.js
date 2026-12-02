@@ -57,6 +57,10 @@ export function createAPI(onExpired,env=runtimeEnv()){
     let data;try{data=await response.json()}catch{if(accountRead&&(response.status===404||response.status>=500))throw unavailable();if(response.status===403&&(accountRead||path.startsWith('/functions/v1/secondcareer-assessment')))throw Object.assign(Error('접근 권한을 확인할 수 없습니다.'),{status:403});throw Error('처리 결과를 확인할 수 없습니다.')}
     if(epoch!==generation)throw Error('세션이 변경되어 요청을 취소했습니다.');
     if(!response.ok){
+      if(!anonymous&&response.status===403&&data?.error==='COUNSELOR_ACCESS_REVOKED'){
+        clear();onExpired('상담사 접근권한이 종료되었습니다. 관리자에게 문의하거나 다시 로그인해 주세요.');
+        throw Object.assign(Error('상담사 접근권한이 종료되었습니다.'),{status:403,code:data.error});
+      }
       if(response.status===401&&!anonymous){clear();onExpired()}
       if(accountRead&&(response.status===404||response.status>=500))throw unavailable();
       if(path===publicIntakeLinksPath&&response.status===403){
@@ -93,7 +97,8 @@ export function createAPI(onExpired,env=runtimeEnv()){
       }
       if(path.startsWith('/functions/v1/secondcareer-admin-counselors')&&response.status!==401){
         const errors={LOGIN_ID_UNAVAILABLE:'이미 사용 중인 로그인 아이디입니다.',COUNSELOR_ALREADY_REQUESTED:'이미 발급 요청되었습니다. 요청 ID로 처리 결과를 확인하세요.',COUNSELOR_NOT_CONFIGURED:'상담사 발급은 서버 설정과 DB 검증 후 사용할 수 있습니다.',INVALID_REQUEST:'상담사 이름과 로그인 아이디를 확인해 주세요.',FORBIDDEN:'상담사 계정을 관리할 권한이 없습니다.'};
-        throw Object.assign(Error(errors[data?.error]||'상담사 처리 결과를 확인하지 못했습니다. 다시 발급하지 말고 서버 기록을 확인하세요.'),{code:data?.error});
+        const lifecycle={COUNSELOR_LIFECYCLE_DISABLED:'계정 상태 관리는 배포 검증 후 활성화됩니다.',COUNSELOR_STATUS_CONFLICT:'다른 변경이 먼저 반영됐습니다. 목록을 다시 조회해 주세요.',COUNSELOR_STATUS_DENIED:'해당 계정 상태로 변경할 수 없습니다.',COUNSELOR_STATUS_UNCONFIRMED:'상태 변경 결과를 확인하지 못했습니다. 같은 변경을 다시 요청해 확인해 주세요.'};
+        throw Object.assign(Error(lifecycle[data?.error]||errors[data?.error]||'상담사 처리 결과를 확인하지 못했습니다. 다시 발급하지 말고 서버 기록을 확인하세요.'),{code:data?.error});
       }
       if(path.startsWith('/functions/v1/secondcareer-admin-company-managers')&&response.status!==401){
         const errors={MANAGER_ALREADY_REQUESTED:'이미 발급 요청된 이메일입니다. 재발급하지 말고 처리 결과를 확인해 주세요.',MANAGER_NOT_CONFIGURED:'담당자 계정 연동 검증 전에는 사용할 수 없습니다.',INVALID_REQUEST:'담당자 이름·이메일·연락처를 확인해 주세요.',FORBIDDEN:'고객사 담당자를 관리할 권한이 없습니다.'};
@@ -174,7 +179,9 @@ export function createAPI(onExpired,env=runtimeEnv()){
     projects:(companyId,{search='',status='all',page=1,pageSize=20}={})=>request('/functions/v1/secondcareer-admin-projects?'+new URLSearchParams({companyId,search,status,page:String(page),pageSize:String(pageSize)})),
     project:id=>request('/functions/v1/secondcareer-admin-projects?id='+encodeURIComponent(id)),
     saveProject:(id,body)=>request('/functions/v1/secondcareer-admin-projects'+(id?'?id='+encodeURIComponent(id):''),{body,method:id?'PATCH':'POST'}),
-    adminCounselors:()=>request('/functions/v1/secondcareer-admin-counselors'),
+    adminCounselors:(status='current')=>request('/functions/v1/secondcareer-admin-counselors'+(status==='current'?'':'?status='+encodeURIComponent(status))),
+    counselorHistory:id=>request('/functions/v1/secondcareer-admin-counselors?counselorId='+encodeURIComponent(id)),
+    changeCounselorStatus:body=>request('/functions/v1/secondcareer-admin-counselors',{method:'PATCH',body}),
     issueCounselor:body=>request('/functions/v1/secondcareer-admin-counselors',{body}),
     companyManagers:id=>request('/functions/v1/secondcareer-admin-company-managers?companyId='+encodeURIComponent(id)),
     availableCompanyManagers:id=>request('/functions/v1/secondcareer-admin-company-managers?companyId='+encodeURIComponent(id)+'&view=available'),

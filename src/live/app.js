@@ -61,7 +61,7 @@ async function enterPostFromLink(){
   // Server refusals (no submitted pre, no permission, feature off) keep the existing checks; only the message is added.
   if(profile&&S.view!=='post'){clearPostEntry();S.err='사후진단을 시작하지 못했습니다. '+(S.err||'')+' 문제가 계속되면 담당 상담사에게 문의해 주세요.';render()}
 }
-const api=createAPI(()=>{clearStoredCompany();reset();S.err='세션이 만료되었습니다. 다시 로그인해 주세요.';render()});
+const api=createAPI(message=>{clearStoredCompany();reset();S.err=message||'세션이 만료되었습니다. 다시 로그인해 주세요.';render()});
 const counselorAccounts=createAdminCounselors({api,canUse:()=>profile?.role==='admin'&&!mustChangePassword,onIssued:loadDirectory});
 window.addEventListener('pagehide',()=>counselorAccounts.reset());
 let selectedAdminCompany=null,adminCompanyTab='progress';
@@ -432,7 +432,7 @@ $('#app').addEventListener('submit',async event=>{
     editor.drafts[kind]={companyId:companyId??'',projectId:projectId??''};
   }else{
     const targetId=form.elements.target.value||null,expectedId=participant.counselorId;
-    if(targetId===expectedId)return;
+    if(targetId===expectedId||(targetId&&!directory.data.counselors.some(c=>c.id===targetId&&c.accountStatus==='active')))return;
     payload={participantId,kind,targetId,expectedId};
     editor.drafts[kind]=targetId??'';
   }
@@ -1077,7 +1077,7 @@ window.addEventListener('beforeunload',e=>{if(postDirty||postSaving){e.preventDe
 reset();render();
 (async()=>{
   try{const data=await api.restore();if(data){openAccount(data);await restoreCompany()}else clearStoredCompany()}
-  catch{clearStoredCompany();api.clear();reset();S.err='세션을 확인하지 못했습니다. 다시 로그인해 주세요.'}
+  catch(error){clearStoredCompany();api.clear();reset();S.err=error?.code==='COUNSELOR_ACCESS_REVOKED'?'상담사 접근권한이 종료되었습니다. 관리자에게 문의하거나 다시 로그인해 주세요.':'세션을 확인하지 못했습니다. 다시 로그인해 주세요.'}
   finally{restoring=false;render()}
   await enterPostFromLink();
 })();

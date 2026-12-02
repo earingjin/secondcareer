@@ -11,7 +11,9 @@ test('retired administrator APIs enforce role and stop before Auth creation, rea
   t.user_profiles.push({user_id:manager,role:'company_manager',organization_id:ids.org});
   h.state.users[manager]={id:manager,app_metadata:{}};
   const before=structuredClone(t);
-  h.db.rpc=async()=>{throw Error('Retired endpoint reached RPC')};
+  // A-05: counselor session checks stay on the harness model while business RPCs are stubbed.
+  const sessionRpc=h.db.rpc,keepSession=f=>async(name,args)=>name==='secondcareer_counselor_session_v1'?sessionRpc(name,args):f(name,args);
+  h.db.rpc=keepSession(async()=>{throw Error('Retired endpoint reached RPC')});
   const companyUrl='https://fixture.invalid/?section=counselors&id='+company;
   const requests=[
     [h.registration.handleRegistration,{displayName:'Fixture',phone:'01012345678',companyId:company},'POST',undefined,'PARTICIPANT_REGISTRATION_RETIRED'],

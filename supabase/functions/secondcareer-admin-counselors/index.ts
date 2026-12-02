@@ -2,15 +2,53 @@ import {APIError,failure,headers,readBody,secretDigest} from '../_shared/registr
 import {authenticateAdmin,chunks,readOrganizationCounselors} from '../_shared/admin-access.ts';
 import {generateTemporaryPassword} from '../_shared/temporary-password.ts';
 
-const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers});
+const cors={...headers,'Access-Control-Allow-Methods':'GET, POST, PATCH, OPTIONS'};
+const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:cors});
 const uuid=(v:unknown)=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+const statuses=['active','suspended','deleted'];
+const timestamp=(v:unknown)=>typeof v==='string'&&v.length<=40&&
+  /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(v)&&Number.isFinite(Date.parse(v));
 export async function handleAdminCounselors(req:Request){
-  if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
-  if(!['GET','POST'].includes(req.method))return reply({error:'METHOD_NOT_ALLOWED'},405);
+  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:cors});
+  if(!['GET','POST','PATCH'].includes(req.method))return reply({error:'METHOD_NOT_ALLOWED'},405);
   try{
-    const {admin,profile,user}=await authenticateAdmin(req);
+    const {admin,profile,user,params}=await authenticateAdmin(req,req.method==='GET'?['status','counselorId']:[]);
+    const lifecycleAvailable=Deno.env.get('SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED')==='true';
+    if(req.method==='PATCH'){
+      if(!lifecycleAvailable)throw new APIError('COUNSELOR_LIFECYCLE_DISABLED',503);
+      const b=await readBody(req);
+      if(Object.keys(b).length!==4||!uuid(b.counselorId)||!uuid(b.requestId)||!statuses.includes(b.status)||
+         !timestamp(b.expectedUpdatedAt))throw new APIError('INVALID_REQUEST');
+      const {data,error}=await admin.rpc('secondcareer_change_counselor_status_v1',{
+        p_actor:user.id,p_org:profile.organization_id,p_counselor:b.counselorId,p_status:b.status,
+        p_expected:b.expectedUpdatedAt,p_request:b.requestId
+      });
+      if(error?.code==='42501')throw new APIError('FORBIDDEN',403);
+      if(error?.code==='40001'||error?.code==='23505')throw new APIError('COUNSELOR_STATUS_CONFLICT',409);
+      if(error?.code==='22023')throw new APIError('COUNSELOR_STATUS_DENIED',400);
+      if(error||data?.requestId!==b.requestId.toLowerCase()||data.counselorId!==b.counselorId.toLowerCase()||
+         data.status!==b.status||!timestamp(data.updatedAt))throw new APIError('COUNSELOR_STATUS_UNCONFIRMED',503);
+      return reply({requestId:data.requestId,counselorId:data.counselorId,status:data.status,updatedAt:data.updatedAt});
+    }
     if(req.method==='GET'){
-      const profiles=await readOrganizationCounselors(admin,profile.organization_id);
+      if(params.has('counselorId')){
+        const id=params.get('counselorId');
+        if(!uuid(id)||params.size!==1)throw new APIError('INVALID_REQUEST');
+        const {data:target,error:targetError}=await admin.from('user_profiles').select('user_id').eq('user_id',id)
+          .eq('organization_id',profile.organization_id).eq('role','counselor').maybeSingle();
+        if(targetError)throw new APIError('COUNSELOR_QUERY_FAILED',503);
+        if(!target)throw new APIError('FORBIDDEN',403);
+        const {data,error}=await admin.from('counselor_access_events').select('request_id,before_status,after_status,changed_at')
+          .eq('organization_id',profile.organization_id).eq('counselor_id',id)
+          .order('changed_at',{ascending:false}).order('request_id',{ascending:false}).limit(50);
+        if(error||!Array.isArray(data))throw new APIError('COUNSELOR_QUERY_FAILED',503);
+        return reply({counselorId:target.user_id,history:data});
+      }
+      const filter=params.get('status')??'current';
+      if(!['current',...statuses].includes(filter))throw new APIError('INVALID_REQUEST');
+      const all=await readOrganizationCounselors(admin,profile.organization_id,'user_id,display_name,counselor_status,counselor_status_updated_at');
+      if(!all.every(p=>statuses.includes(p.counselor_status)&&timestamp(p.counselor_status_updated_at)))throw new APIError('COUNSELOR_QUERY_FAILED',503);
+      const profiles=all.filter(p=>filter==='current'?p.counselor_status!=='deleted':p.counselor_status===filter);
       const mappings=new Map<string,string>(),loginIds=new Set<string>();
       for(const ids of chunks(profiles.map(p=>p.user_id),100)){
         const allowed=new Set(ids);let offset=0;
@@ -29,8 +67,9 @@ export async function handleAdminCounselors(req:Request){
           offset+=data.length;
         }
       }
-      const counselors=profiles.map(p=>({id:p.user_id,name:p.display_name||p.user_id,loginId:mappings.get(p.user_id)||null}));
-      return reply({counselors,registrationAvailable:Deno.env.get('SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED')==='true'});
+      const counselors=profiles.map(p=>({id:p.user_id,name:p.display_name||p.user_id,loginId:mappings.get(p.user_id)||null,
+        status:p.counselor_status,updatedAt:p.counselor_status_updated_at}));
+      return reply({counselors,lifecycleAvailable,registrationAvailable:Deno.env.get('SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED')==='true'});
     }
     // Enable only after the proposal, password gates, RPC permissions and Auth
     // hooks have been verified. Never fall back to non-atomic profile inserts.
@@ -64,6 +103,6 @@ export async function handleAdminCounselors(req:Request){
       if(!valid(result))throw Error();
       return reply({counselorId:args.new_user_id,name,loginId,temporaryPassword:password},201);
     }catch{throw new APIError('COUNSELOR_OUTCOME_UNKNOWN',503)}
-  }catch(error){return failure(error)}
+  }catch(error){const response=failure(error);return new Response(response.body,{status:response.status,headers:cors})}
 }
 Deno.serve(handleAdminCounselors);

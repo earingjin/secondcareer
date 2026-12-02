@@ -70,7 +70,7 @@ test('issue, first password gate, change and existing many-company assignment pr
     expect((await h.call(handler,ids.admin,{...body,action:'unassign'},'PATCH',url)).status).toBe(410);
   }
   expect(JSON.stringify([h.state.tables.participants,h.state.tables.assessments,h.state.tables.assessment_history])).toBe(before);
-  const list=await h.call(h.counselors.handleAdminCounselors,ids.admin);expect(list.data.counselors).toContainEqual({id,name:'합성 상담사',loginId:'new_counselor'});
+  const list=await h.call(h.counselors.handleAdminCounselors,ids.admin);expect(list.data.counselors).toContainEqual({id,name:'합성 상담사',loginId:'new_counselor',status:'active',updatedAt:'2026-01-01T00:00:00.000Z'});
   expect(JSON.stringify(list.data)).not.toMatch(/password|internal_email|digest/);
   expect(JSON.stringify(h.state.tables)).not.toContain(pw);
 });
@@ -162,7 +162,9 @@ test('existing roles and passwords remain usable; SQL is explicitly blocked pend
 
 test('unchanged login handler accepts new counselor and all existing roles under the same Auth mapping contract',async()=>{
   const h=setup(),r=await issue(h),pw=r.data.temporaryPassword;
-  expect((await h.call(h.login,null,{loginId:'NEW_COUNSELOR',password:pw})).data.access_token).toBe(r.data.counselorId);
+  // A-05: counselor logins return an Auth session token whose subject is the counselor.
+  const token=(await h.call(h.login,null,{loginId:'NEW_COUNSELOR',password:pw})).data.access_token;
+  expect(JSON.parse(Buffer.from(token.split('.')[1],'base64url').toString()).sub).toBe(r.data.counselorId);
   for(const loginId of ['admin01','consult01','client01'])expect((await h.call(h.login,null,{loginId,password:'Fixture-password-123!'})).status).toBe(200);
   const companyId=randomUUID(),email='manager@example.invalid';h.state.managerEnabled=true;
   h.state.tables.client_companies.push({id:companyId,organization_id:ids.org,name:'합성 고객사',status:'active'});

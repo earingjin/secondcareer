@@ -1,5 +1,12 @@
 # 요구사항별 구현 현황 점검
 
+## 2026-12-02 STEP 3-B-2 상담사 계정 상태와 접근권한 회수
+
+기준 2aa9655 위 작업본. REQ-A-002의 상담사 계정 상태 관리(활성·비활성·논리적 삭제), 상태별 목록·변경 이력, 신규 배정 후보 제한과 재배정 필요 표시를 구현했다. 접근 차단은 `secondcareer-login`, 공통 `authenticate`(`secondcareer-account` 등), `secondcareer-assessment`와 A-05 제안 SQL의 restrictive RLS·쓰기 RPC 가드·배정 RPC 조건에 적용했다. 구현 상태(REQ-A-002 부분 구현)와 역할별·전체 집계는 변경하지 않는다.
+
+- 검증: 합성 데이터 모의 서버(A-05 RPC·`auth.sessions` 모델 포함) 신규 7건과 모의 HTTP Chromium 신규 2건을 포함한 선별 실행. 결과는 완료 보고에 기록한다. `admin-directory`의 화면 2건(열 수 8 기대, 고객사 저장 버튼)은 기준 커밋 2aa9655에서도 동일하게 실패하는 기존 결함으로 이번 범위에서 수정하지 않았다.
+- 미검증: A-05 SQL 실행(정적 작성만), 실제 `auth.sessions`·JWT `session_id`, RLS·RPC 잠금 경합, 배포된 Edge와 실제 브라우저, 구형 `secondcareer-read` v7·`secondcareer-save-draft` v7 경로.
+
 ## 2026-12-02 STEP 3-B 내담자 분류와 상담사 후보 갱신
 
 기준 cd60924 위에서 REQ-A-001·002의 조직 내담자 프로젝트 표시·필터, 고객사·프로젝트 동시 분류·해제, 별도 상담사 배정, 발급 성공 후 목록·후보 재조회를 연결했다. 선별 모의 서버 5건과 모의 HTTP Chromium 6건이 통과했다(종료 0). 최초 실행의 기대 열·모의 경로 불일치 2건은 수정 후 재실행했다. DB 호출과 실제 배포·브라우저 통합, 실제 발급 및 최초 로그인은 미검증이다. 사용자 전달로 발급 Edge v3, 완료 RPC 및 DB RLS가 확인됐으며 기존 SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED 설정과 44건 기준선은 유지한다.

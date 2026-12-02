@@ -1,5 +1,14 @@
 # 결정 기록
 
+## 2026-12-02 STEP 3-B-2 상담사 계정 상태와 접근권한 회수
+
+- 기존 STEP 3-B-2 계약기간 관리 지시서는 폐기한다. 계약기간 입력·표시·자동 만료·스케줄러는 구현하지 않는다(사용자 결정).
+- 상담사 계정 상태는 active·suspended·deleted다. 삭제는 논리적 삭제로 복구할 수 없으며 Auth 계정·프로필·로그인 ID 매핑·배정·진단·상담 이력을 보존한다. 따라서 삭제된 로그인 ID는 재사용되지 않는다.
+- 세션 차단 기준은 `auth.sessions`의 세션 ID와 저장된 생성 시각이다. `user_profiles.counselor_sessions_revoked_at`보다 늦게 생성된 세션만 유효하며 JWT 발급 시각만으로 판단하지 않는다. 비활성화·재활성화·삭제 모두 기준 시각을 갱신한다.
+- 서비스 로그인 차단(`secondcareer-login`)과 Supabase Auth 자체 토큰 발급을 구분한다. Auth 토큰 발급 자체는 막지 않고, Edge 공통 인증·DB restrictive RLS·상담사 쓰기 RPC에서 보호 데이터 접근을 차단한다.
+- 관리자 상태 변경(PATCH)은 `SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED=true`일 때만 동작한다. 구형 `secondcareer-read` v7·`secondcareer-save-draft` v7을 포함한 모든 접근 경로의 보호를 STEP 3-D에서 확인하기 전에는 설정하지 않는다.
+- A-05 SQL(`supabase/proposals/a05-counselor-access-lifecycle.sql`)은 제안 상태다. 실제 DB 적용, Edge 배포, 설정 변경은 별도 승인 대상이다.
+
 ## 2026-12-02 STEP 3-B 분류와 상담사 개별 발급
 
 기존 관리 창에서 고객사·프로젝트 분류와 상담사 배정을 서로 독립적으로 저장한다. A-02 분류 RPC를 사용하고 기존 고객사·상담사 배정 API 계약은 호환용으로 유지한다. 상담사 발급은 기존 기능 플래그와 발급 절차를 그대로 사용한다. 실제 활성화, 발급과 최초 로그인 검증은 별도 단계다.

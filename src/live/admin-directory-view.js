@@ -14,7 +14,8 @@ export function validDirectory(d){
   if(!d||typeof d!=='object'||d.scope!=='organization'||!text(d.organizationName)||!text(d.generatedAt)||!Number.isFinite(Date.parse(d.generatedAt)))return false;
   const t=d.totals;
   if(!t||![t.participants,t.counselors,t.unassigned,t.unknownCounselor].every(count)||![d.counselors,d.companies,d.participants].every(Array.isArray))return false;
-  if(!d.counselors.every(c=>c&&label(c.id)&&label(c.name)&&(c.loginId===null||label(c.loginId))&&count(c.assigned)))return false;
+  if(!d.counselors.every(c=>c&&label(c.id)&&label(c.name)&&(c.loginId===null||label(c.loginId))&&count(c.assigned)&&
+    (c.accountStatus===undefined||['active','suspended','deleted'].includes(c.accountStatus))))return false;
   if(!d.companies.every(c=>c&&(c.name===null||label(c.name))&&count(c.total)&&c.total>0&&count(c.counselors)&&c.counselors<=c.total))return false;
   const ids=new Set(d.counselors.map(c=>c.id));
   if(ids.size!==d.counselors.length||new Set(d.companies.map(c=>c.name)).size!==d.companies.length)return false;
@@ -101,7 +102,11 @@ const reportCell=p=>p.preStatus==='submitted'
   ?`<details class="admin-report-menu"><summary class="btn ghost sm">결과물 조회</summary><div class="admin-report-actions">${Object.entries(ADMIN_REPORT_LABELS).map(([kind,name])=>
     `<button type="button" class="btn ghost sm" data-admin-report="${esc(p.id)}" data-kind="${kind}">${name} (${ADMIN_REPORT_PAGES[kind]}페이지)</button>`).join('')}</div></details>`
   :`<span class="hintline">${p.preStatus==='draft'?'임시저장 상태':'미시작'} · 최종 제출 후 조회 가능</span>`;
-const assignmentLabel=(p,byId)=>p.assignment==='assigned'?byId.get(p.counselorId)?.name||'-':p.assignment==='unassigned'?'미배정':'담당 확인 필요';
+const assignmentLabel=(p,byId)=>{
+  if(p.assignment!=='assigned')return p.assignment==='unassigned'?'미배정':'담당 확인 필요';
+  const c=byId.get(p.counselorId);
+  return (c?.name||'-')+(['suspended','deleted'].includes(c?.accountStatus)?' (재배정 필요)':'');
+};
 
 function assignmentChoices(items){
   const names=new Map();
@@ -114,12 +119,14 @@ function assignmentChoices(items){
   });
 }
 
-function counselorForm(p,options,disabled,draft){
+function counselorForm(p,options,disabled,draft,currentName){
   const current=p.counselorId;
   const selected=draft===''||options.some(item=>item.id===draft)?draft:(current??'');
   const choices=options.map(item=>option(item.id,item.label,selected)).join('');
+  const unavailable=current&&!options.some(item=>item.id===current)
+    ?`<option value="${esc(current)}" ${selected===current?'selected':''} disabled>${esc(currentName)}</option>`:'';
   return `<form data-participant-assignment="counselor" data-participant-id="${esc(p.id)}">
-    <label>상담사 선택 <select class="in" name="target" ${disabled?'disabled':''}>${option('','미배정',selected)}${choices}</select></label>
+    <label>상담사 선택 <select class="in" name="target" ${disabled?'disabled':''}>${option('','미배정',selected)}${unavailable}${choices}</select></label>
     <button class="btn sm" ${disabled||selected===(current??'')?'disabled':''}>상담사 저장</button>
   </form>`;
 }
@@ -163,7 +170,7 @@ export function directoryEditorView({data,editor,loading,assignmentBusy}){
   </dl>
   <div class="admin-editor-forms">
     ${Array.isArray(data.assignmentProjects)?classificationForm(p,data,disabled||editor.blocked?.classification,editor.drafts.classification):''}
-    ${p.assignment==='unknown'?'<p class="hintline">담당 계정을 먼저 확인해 주세요.</p>':counselorForm(p,assignmentChoices(data.counselors),disabled||editor.blocked?.counselor,editor.drafts.counselor)}
+    ${p.assignment==='unknown'?'<p class="hintline">담당 계정을 먼저 확인해 주세요.</p>':counselorForm(p,assignmentChoices(data.counselors.filter(c=>c.accountStatus==='active')),disabled||editor.blocked?.counselor,editor.drafts.counselor,assignmentLabel(p,counselorNames))}
   </div>
   <p role="status" data-assignment-status>${esc(editor.message)}</p>`;
 }

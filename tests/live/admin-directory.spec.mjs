@@ -47,7 +47,8 @@ test('classification endpoint forwards both expected values, rejects invalid sha
   const h=seed(),calls=[];
   const b={participantId:companyId,kind:'classification',companyId,projectId,expectedCompanyId:null,expectedProjectId:null,requestId:projectId};
   let code=null;
-  h.db.rpc=async(name,args)=>{calls.push([name,args]);return code?{error:{code}}:{data:{requestId:args.p_request}}};
+  const sessionRpc=h.db.rpc;// A-05 counselor session checks stay on the harness model
+  h.db.rpc=async(name,args)=>{if(name==='secondcareer_counselor_session_v1')return sessionRpc(name,args);calls.push([name,args]);return code?{error:{code}}:{data:{requestId:args.p_request}}};
   const issue=(body,token=ids.admin)=>h.call(h.assignment.handleParticipantAssignment,token,body);
   expect((await issue({...b,companyId:null})).status).toBe(400);
   expect((await issue({...b,expectedProjectId:undefined})).status).toBe(400);
@@ -77,7 +78,8 @@ test('assignment endpoint authenticates, derives organization, and maps RPC erro
   const h=seed(),calls=[];
   const body={participantId:'40000000-0000-4000-8000-000000000001',kind:'company',targetId:companyId,expectedId:null,requestId:companyId};
   let error=null;
-  h.db.rpc=async(name,args)=>{calls.push({name,args});return {error,data:{requestId:args.p_request}}};
+  const sessionRpc=h.db.rpc;// A-05 counselor session checks stay on the harness model
+  h.db.rpc=async(name,args)=>{if(name==='secondcareer_counselor_session_v1')return sessionRpc(name,args);calls.push({name,args});return {error,data:{requestId:args.p_request}}};
   const issue=(token,b=body)=>h.call(h.assignment.handleParticipantAssignment,token,b);
   for(const token of [null,ids.participant,ids.counselor,ids.other])expect((await issue(token)).status).toBe(token?403:401);
   expect((await issue(ids.admin,{...body,organizationId:'other-org'})).status).toBe(400);

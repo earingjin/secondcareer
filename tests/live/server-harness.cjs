@@ -11,8 +11,32 @@ function harness(){
   const tables={user_profiles:profiles,organizations:[{id:ids.org,name:'테스트 기업'}],server_login_lookup:profiles.map(p=>({user_id:p.user_id,login_id:loginIds[p.user_id],internal_email:users[p.user_id].email})),participant_registration_requests:[],participants:[{id:'existing-participant',auth_user_id:ids.participant,counselor_user_id:ids.counselor,organization_id:ids.org,display_name:'기존참여자',company_name:'테스트기업'}],assessments:[],assessment_history:[]};
   // pageSize caps each read like the Data API row limit; reads/failReadsOf record and fail reads per table.
   tables.counselor_registration_requests=[];tables.client_companies=[];tables.client_company_counselors=[];tables.company_manager_accounts=[];tables.company_manager_access=[];tables.company_manager_registration_requests=[];tables.participant_company_link_events=[];
-  tables.public_intake_links=[];tables.client_projects=[];
-  const state={tables,users,created:[],updated:[],enabled:true,postEnabled:false,managerEnabled:false,pageSize:Infinity,reads:[],writes:[],failWritesOf:null,failReadsOf:null,failCreate:false,failComplete:false,failProfile:false,failUpdate:false,companyClock:0};
+  tables.public_intake_links=[];tables.client_projects=[];tables.counselor_access_events=[];
+  const state={tables,users,sessions:[],created:[],updated:[],enabled:true,lifecycleEnabled:false,postEnabled:false,managerEnabled:false,pageSize:Infinity,reads:[],writes:[],failWritesOf:null,failReadsOf:null,failCreate:false,failComplete:false,failProfile:false,failUpdate:false,companyClock:0};
+  // A-05 model: user_profiles column defaults, and counselor tokens as Auth session JWTs
+  // (session rows mirror auth.sessions id/user_id/created_at). Bare user-ID tokens passed to
+  // call() are mapped to one long-lived session per counselor so existing tests keep working.
+  const LIFECYCLE_EPOCH='2026-01-01T00:00:00.000Z';
+  const profileDefaults=()=>{for(const p of tables.user_profiles){p.counselor_status??='active';p.counselor_status_updated_at??=LIFECYCLE_EPOCH;p.counselor_sessions_revoked_at??=null}};
+  profileDefaults();
+  // Rows added later by tests are not mutated on read; reads see the DB column defaults instead.
+  const lifecycleOf=p=>({counselor_status:'active',counselor_status_updated_at:LIFECYCLE_EPOCH,counselor_sessions_revoked_at:null,...p});
+  const isCounselor=id=>tables.user_profiles.some(p=>p.user_id===id&&p.role==='counselor');
+  function issueSession(userId,createdAt=new Date().toISOString()){
+    const id=webcrypto.randomUUID();state.sessions.push({id,user_id:userId,created_at:createdAt});
+    return 'fixture.'+Buffer.from(JSON.stringify({sub:userId,session_id:id})).toString('base64url')+'.signature';
+  }
+  function userOf(token){
+    if(typeof token!=='string')return null;
+    const parts=token.split('.');if(parts.length!==3)return users[token]||null;
+    try{const c=JSON.parse(Buffer.from(parts[1],'base64url').toString());return state.sessions.some(s=>s.id===c.session_id&&s.user_id===c.sub)?users[c.sub]||null:null}catch{return null}
+  }
+  const defaultTokens=new Map();
+  function tokenFor(token){
+    if(!users[token]||!isCounselor(token))return token;
+    if(!defaultTokens.has(token))defaultTokens.set(token,issueSession(token,LIFECYCLE_EPOCH));
+    return defaultTokens.get(token);
+  }
   const db={from(name){
     let filters=[],insert=null,update=null,columns=null,order=null,limit=Infinity,range=null,orders=[],selectOptions={},deleting=false;
     const q={delete(){deleting=true;return q},select(c,o={}){columns=c;selectOptions=o;return q},is(k,v){filters.push([k,v,'is']);return q},eq(k,v){filters.push([k,v,'eq']);return q},in(k,v){filters.push([k,[...v],'in']);return q},gt(k,v){filters.push([k,v,'gt']);return q},ilike(k,v){filters.push([k,v,'ilike']);return q},order(k,o){order=k;orders.push([k,o?.ascending!==false]);return q},limit(n){limit=n;return q},range(a,b){range=[a,b];return q},insert(row){insert=row;return q},update(row){update=row;return q},async single(){const result=await run(true);return result.data?result:{...result,error:result.error||{code:'PGRST116'}}},async maybeSingle(){return run(true)},then(resolve,reject){return run(false).then(resolve,reject)}};
@@ -94,17 +118,18 @@ function harness(){
       const count=rows.length;
       if(update)rows.forEach(row=>Object.assign(row,update));
       if(single&&rows.length>1)return {data:null,error:{code:'MULTIPLE_ROWS'}};
-      if(order)rows=[...rows].sort((a,b)=>a[order]<b[order]?-1:a[order]>b[order]?1:0);
+      if(name==='counselor_access_events')for(const [key,ascending] of [...orders].reverse())rows=[...rows].sort((a,b)=>(a[key]<b[key]?-1:a[key]>b[key]?1:0)*(ascending?1:-1));
+      else if(order)rows=[...rows].sort((a,b)=>a[order]<b[order]?-1:a[order]>b[order]?1:0);
       if(!single&&!update){if(range)rows=rows.slice(range[0],range[0]+Math.min(range[1]-range[0]+1,state.pageSize));else rows=rows.slice(0,Math.min(limit,state.pageSize));}
       // A real select returns only the requested columns.
       // Also models PostgREST JSON paths: 'alias:column->key(->key...)' returns {alias: column[key]...}
       // (missing parts give null, as a JSON path does).
       const pick=(r,spec)=>{const m=/^(?:(\w+):)?(\w+)((?:->\w+)+)$/.exec(spec);if(!m)return [spec,r[spec]];const keys=m[3].slice(2).split('->');return [m[1]||keys[keys.length-1],keys.reduce((v,k)=>v?.[k],r[m[2]])??null]};
-      if(columns&&!update)rows=rows.map(r=>Object.fromEntries(columns.split(',').map(k=>pick(r,k))));
+      if(columns&&!update)rows=rows.map(r=>Object.fromEntries(columns.split(',').map(k=>pick(name==='user_profiles'?lifecycleOf(r):r,k))));
       return {data:selectOptions.head?null:single?(rows[0]||null):rows,error:null,...(selectOptions.count?{count}:{})};
     }
     return q;
-  },auth:{getUser:async token=>({data:{user:users[token]||null},error:null}),admin:{
+  },auth:{getUser:async token=>({data:{user:userOf(token)},error:null}),admin:{
     async createUser(input){
       if(state.failCreate)return {data:{user:null},error:{message:'private upstream error'}};
       if(Object.values(users).some(u=>u.email===input.email))return {data:{user:null},error:{message:'Email already exists'}};
@@ -123,6 +148,43 @@ function harness(){
       state.updated.push({id,...input});credentials.set(id,input.password);users[id].app_metadata={...input.app_metadata};return {data:{user:users[id]},error:null};
     }
   }},async rpc(name,args){
+    // A-05 models. Status changes take the same order of checks as the SQL function.
+    if(name==='secondcareer_counselor_session_v1'){
+      (state.sessionChecks??=[]).push(args);
+      if(state.failSessionCheck)return {data:null,error:{code:'QUERY_ERROR'}};
+      const found=tables.user_profiles.find(p=>p.user_id===args.p_user&&p.role==='counselor'),p=found&&lifecycleOf(found);
+      const s=state.sessions.find(s=>s.id===args.p_session&&s.user_id===args.p_user);
+      return {data:!!(p&&p.counselor_status==='active'&&s&&(!p.counselor_sessions_revoked_at||Date.parse(s.created_at)>Date.parse(p.counselor_sessions_revoked_at))),error:null};
+    }
+    if(name==='secondcareer_change_counselor_status_v1'){
+      (state.statusCalls??=[]).push(args);
+      const {p_actor,p_org,p_counselor,p_status,p_expected,p_request}=args;
+      if(state.failStatusChange)return {data:null,error:{code:'QUERY_ERROR'}};
+      if(!tables.user_profiles.some(p=>p.user_id===p_actor&&p.organization_id===p_org&&p.role==='admin'))return {data:null,error:{code:'42501',message:'FORBIDDEN'}};
+      const row=tables.user_profiles.find(p=>p.user_id===p_counselor&&p.organization_id===p_org&&p.role==='counselor'),t=row&&lifecycleOf(row);
+      if(!t)return {data:null,error:{code:'42501',message:'FORBIDDEN'}};
+      const prior=tables.counselor_access_events.find(e=>e.request_id===p_request);
+      if(prior){
+        if(prior.organization_id===p_org&&prior.actor_id===p_actor&&prior.counselor_id===p_counselor&&prior.after_status===p_status&&Date.parse(prior.before_updated_at)===Date.parse(p_expected))
+          return {data:{requestId:p_request,counselorId:p_counselor,status:prior.after_status,updatedAt:prior.changed_at},error:null};
+        return {data:null,error:{code:'40001',message:'REQUEST_CONFLICT'}};
+      }
+      if(Date.parse(t.counselor_status_updated_at)!==Date.parse(p_expected))return {data:null,error:{code:'40001',message:'STATUS_CONFLICT'}};
+      if(t.counselor_status==='deleted'||t.counselor_status===p_status)return {data:null,error:{code:'22023',message:'STATUS_TRANSITION_DENIED'}};
+      const changed=new Date(Math.max(Date.now(),Date.parse(t.counselor_status_updated_at)+1)).toISOString();
+      tables.counselor_access_events.push({request_id:p_request,organization_id:p_org,counselor_id:p_counselor,actor_id:p_actor,before_status:t.counselor_status,after_status:p_status,before_updated_at:p_expected,changed_at:changed});
+      Object.assign(row,{counselor_status:p_status,counselor_status_updated_at:changed,counselor_sessions_revoked_at:changed});
+      if(state.loseStatusResponse){state.loseStatusResponse=false;return {data:null,error:{code:'RESPONSE_LOST'}}}
+      return {data:{requestId:p_request,counselorId:p_counselor,status:p_status,updatedAt:changed},error:null};
+    }
+    if(name==='secondcareer_counselor_operation_v1'){
+      (state.counselorOperations??=[]).push(args);
+      const valid=(await db.rpc('secondcareer_counselor_session_v1',{p_user:args.p_actor,p_session:args.p_session})).data;
+      if(!args.p_session||!valid)return {data:null,error:{code:'42501',message:'COUNSELOR_ACCESS_REVOKED'}};
+      if(args.p_operation==='post-approve')return db.rpc('secondcareer_post_approve_v1',{actor:args.p_actor,target:args.p_target});
+      if(args.p_operation==='edit')return db.rpc('secondcareer_write_v1',{actor:args.p_actor,target:args.p_target,operation:args.p_operation,payload:args.p_payload,calculated:args.p_calculated,expected_updated_at:args.p_expected});
+      return {data:null,error:{code:'22023',message:'INVALID_REQUEST'}};
+    }
     if(name==='secondcareer_create_company_first_project_v1'){
       (state.companyProjectCalls??=[]).push(args);
       if(!tables.user_profiles.some(p=>p.user_id===args.p_actor&&p.organization_id===args.p_org&&p.role==='admin'))return {error:{code:'42501'}};
@@ -232,10 +294,10 @@ function harness(){
   };
   db.auth.signInWithPassword=async({email,password})=>{
     const u=Object.values(users).find(u=>u.email===email&&credentials.get(u.id)===password);
-    return u?{data:{user:u,session:{access_token:u.id,refresh_token:'refresh-'+u.id,expires_at:Math.floor(Date.now()/1000)+3600}},error:null}:{data:{},error:{code:'INVALID'}};
+    return u?{data:{user:u,session:{access_token:isCounselor(u.id)?issueSession(u.id):u.id,refresh_token:'refresh-'+u.id,expires_at:Math.floor(Date.now()/1000)+3600}},error:null}:{data:{},error:{code:'INVALID'}};
   };
   const cache=new Map(),root=path.resolve('supabase/functions');
-  const context=vm.createContext({Request,Response,URL,TextEncoder,TextDecoder,Uint8Array,btoa,crypto:webcrypto,Deno:{env:{get:key=>key==='SECONDCAREER_PUBLIC_INTAKE_ALLOWED_ORIGINS'?state.publicIntakeAllowedOrigins:key==='SECONDCAREER_PUBLIC_INTAKE_ENABLED'?(state.publicIntakeEnabled?'true':'false'):key==='SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED'?(state.counselorEnabled?'true':'false'):key==='SECONDCAREER_COMPANY_MANAGER_ENABLED'?(state.managerEnabled?'true':'false'):key==='SECONDCAREER_REGISTRATION_ENABLED'?(state.enabled?'true':'false'):key==='SECONDCAREER_POST_DRAFT_ENABLED'?(state.postEnabled?'true':'false'):'fixture'},serve:f=>{served=f}}});
+  const context=vm.createContext({Request,Response,URL,TextEncoder,TextDecoder,Uint8Array,btoa,atob,crypto:webcrypto,Deno:{env:{get:key=>key==='SECONDCAREER_PUBLIC_INTAKE_ALLOWED_ORIGINS'?state.publicIntakeAllowedOrigins:key==='SECONDCAREER_PUBLIC_INTAKE_ENABLED'?(state.publicIntakeEnabled?'true':'false'):key==='SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED'?(state.lifecycleEnabled?'true':'false'):key==='SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED'?(state.counselorEnabled?'true':'false'):key==='SECONDCAREER_COMPANY_MANAGER_ENABLED'?(state.managerEnabled?'true':'false'):key==='SECONDCAREER_REGISTRATION_ENABLED'?(state.enabled?'true':'false'):key==='SECONDCAREER_POST_DRAFT_ENABLED'?(state.postEnabled?'true':'false'):'fixture'},serve:f=>{served=f}}});
   let served=null;
   function load(filename){
     filename=path.resolve(filename);if(cache.has(filename))return cache.get(filename).exports;
@@ -266,7 +328,7 @@ function harness(){
   // The counselor assessment function has no exported handler; take the one it passes to Deno.serve.
   load(path.join(root,'secondcareer-assessment/index.ts'));const assessment=served;
   async function call(handler,token,body,method=body?'POST':'GET',url='https://fixture.invalid/'){
-    const response=await handler(new Request(url,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})}));
+    const response=await handler(new Request(url,{method,headers:{...(token?{authorization:'Bearer '+tokenFor(token)}:{}),'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})}));
     return {status:response.status,headers:response.headers,data:await response.json()};
   }
   function signIn(loginId,password){
@@ -285,6 +347,6 @@ function harness(){
     const user=mapping&&Object.values(users).find(u=>u.email===mapping.internal_email);
     return user&&user.id===mapping.user_id&&credentials.get(user.id)===password?user:null;
   }
-  return {state,assignment,db,ids,login,registration,account,access,progress,directory,publicIntakeLinks,unlinked,unlinkedLink,adminReport,aggregate,companies,projects,counselors,managers,manager,managerProgress,assessment,call,signIn,completeCounselor:args=>db.rpc('secondcareer_complete_counselor_registration',args),recoverCompany:args=>db.rpc('secondcareer_recover_company_registration',args)};
+  return {state,issueSession,tokenFor,assignment,db,ids,login,registration,account,access,progress,directory,publicIntakeLinks,unlinked,unlinkedLink,adminReport,aggregate,companies,projects,counselors,managers,manager,managerProgress,assessment,call,signIn,completeCounselor:args=>db.rpc('secondcareer_complete_counselor_registration',args),recoverCompany:args=>db.rpc('secondcareer_recover_company_registration',args)};
 }
 module.exports={harness,ids};

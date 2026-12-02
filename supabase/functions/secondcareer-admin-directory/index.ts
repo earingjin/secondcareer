@@ -47,7 +47,8 @@ export async function handleAdminDirectory(req: Request) {
       return selectedCompany?query.eq('company_id',selectedCompany.id):query;
     }, 'id');
     const assignedIds=new Set(participants.map(p=>p.counselor_user_id).filter(Boolean));
-    const counselorRows = (await readOrganizationCounselors(admin,org)).filter(c=>!selectedCompany||assignedIds.has(c.user_id));
+    const counselorRows = (await readOrganizationCounselors(admin,org,extended?'user_id,display_name,counselor_status':undefined))
+      .filter(c=>!selectedCompany||assignedIds.has(c.user_id));
     const pre = await phaseRows(admin, participants.map(p => p.id), 'pre',extended?'submitted_at':'');
     const masters = extended ? await readAll(() => admin.from('client_companies').select('id,name,status').eq('organization_id',org),'id') : [];
     const mastersById = new Map(masters.map(c=>[c.id,c.name]));
@@ -57,8 +58,8 @@ export async function handleAdminDirectory(req: Request) {
     const projectsById = new Map(projects.map(p=>[p.id,p]));
     const logins = await loginIds(admin, [...new Set([...counselorRows.map(c => c.user_id), ...participants.map(p => p.auth_user_id).filter(Boolean)])]);
 
-    const counselors = new Map<string, {id: string, name: string, loginId: string | null, assigned: number}>();
-    for (const c of counselorRows) counselors.set(c.user_id, {id:c.user_id, name:typeof c.display_name === 'string' && c.display_name.trim() ? c.display_name.trim() : '이름 미등록', loginId:logins.get(c.user_id) ?? null, assigned:0});
+    const counselors = new Map<string, {id: string, name: string, loginId: string | null, assigned: number, accountStatus?:string}>();
+    for (const c of counselorRows) counselors.set(c.user_id, {id:c.user_id, name:typeof c.display_name === 'string' && c.display_name.trim() ? c.display_name.trim() : '이름 미등록', loginId:logins.get(c.user_id) ?? null, assigned:0,...(extended?{accountStatus:c.counselor_status}:{})});
     const companies = new Map<string, {name: string | null, total: number, counselors: Set<string>}>();
     let unassigned = 0, unknownCounselor = 0;
     const list = participants.map(p => {
