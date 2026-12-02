@@ -256,7 +256,7 @@ SQL 제안 `company-manager-accounts.sql`은 역할 CHECK의 검토된 실제 �
 
 공식 기술 참고: [RLS](https://supabase.com/docs/guides/database/postgres/row-level-security), [서버 함수 인증](https://supabase.com/docs/guides/functions/auth), [API 키](https://supabase.com/docs/guides/getting-started/api-keys), [변경 이력](https://supabase.com/changelog). 구현 단계에서 당시 공식 문서·지원 버전을 다시 확인한다.
 
-### STEP 3-B-2 상담사 접근권한 회수 (A-05, 2026-12-02, 미적용·미배포)
+### STEP 3-B-2 상담사 접근권한 회수 (A-05, 2026-12-02, DB 적용 완료·Edge 미배포)
 
 **차단 지점.** 상담사 상태는 `user_profiles.counselor_status`이며 세션 유효성은 `auth.sessions`(id·user_id·created_at)를 `counselor_sessions_revoked_at`과 비교한다.
 
@@ -291,3 +291,11 @@ SQL 제안 `company-manager-accounts.sql`은 역할 CHECK의 검토된 실제 �
 **활성화 차단 조건(STEP 3-D).** 구형 `secondcareer-read` v7·`secondcareer-save-draft` v7이 보호되거나 제거 승인되기 전에는 상태 관리 설정을 켜지 않는다. 이 조건은 이번 보완으로 해제되지 않았다.
 
 **미해결·미검증 경로.** 구형 v7 서버 두 개, Supabase Auth 토큰 갱신(갱신은 되지만 보호 데이터 접근은 차단), 8개 외 테이블·Storage·Realtime의 직접 접근 여부, 실제 DB의 잠금 경합과 `session_id` 클레임은 실제 환경에서 확인하지 않았다.
+
+**A-05 적용 이력.** `20261202081435 / a05_counselor_access_lifecycle`, 기준 커밋 `f119f0e`. 신규 컬럼 3개, restrictive RLS 8개, 기존 RLS 15개 유지, 기존 RPC 가드 3개를 반영했다. 실제 PostgreSQL에서 합성 세션으로 상태 전이, 만료·이전 세션 차단, RLS, 배정 제한, 감사 이력, 멱등성·충돌, 역할·조직 경계를 검증했고 검증 데이터는 롤백했다. 실제 로그인·JWT 발급·갱신, Auth 계정 정지·삭제 조건, 잠금 경합, 백업 복원은 미검증이다. 위 적용 순서 중 Edge 재배포와 기능 설정은 STEP 3-D 예정이며 구형 v7 서버 보호·제거 전에는 활성화하지 않는다.
+
+### STEP 3-C 설문 링크 관리 경계 (2026-12-02)
+
+- 링크 관리 API는 `authenticateAdmin`으로 확인한 관리자의 조직만 사용한다. 요청은 조직·진단 유형 변경 필드를 받지 않으며 대상 고객사·프로젝트는 같은 조직·소속 관계·활성 상태를 서버가 확인한다. 응답은 링크 메타데이터와 같은 조직의 활성 후보 이름뿐이며 접수 토큰·응답 원문·개인정보를 포함하지 않는다.
+- 사후 링크는 서버와 A-03 DB 제약이 모두 활성화를 거부하며 화면은 URL을 만들지 않는다. 이 제한은 STEP 4의 사후 인증·권한 검증 이후에 해제한다.
+- **경합:** 활성화 시 연결 대상 상태를 읽고 저장하는 사이에 대상이 비활성화될 수 있다. 접수 시작·제출을 처리하는 A-03 RPC가 매번 활성 대상을 다시 확인하므로 접수 보호는 DB 쪽에서 유지된다. 이 경합은 막지 않고 문서화한다.

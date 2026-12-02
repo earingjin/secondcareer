@@ -66,6 +66,10 @@ RPC는 링크의 조직을 확정하고 접수 행을 잠가 버전·멱등성·
 
 DB 자체를 복구하려면 모든 NULL 링크를 먼저 승인된 방식으로 처리한다. 한 트랜잭션에서 원본 마이그레이션의 함수 정의를 `CREATE OR REPLACE FUNCTION`으로 복원하고 링크 `expires_at`의 NOT NULL을 재설정한다. 기존 RPC의 소유자·ACL·RLS 및 개별 접수 날짜를 보존한다. 공용 링크에 더 이른 기존 만료일을 복원하면, 이후 접근은 그 시각부터 차단되며 이미 발급된 개별 만료일 자체는 유지된다.
 
+## 링크 관리 (STEP 3-C, 2026-12-02)
+
+관리자 API `secondcareer-admin-public-intake-links`는 `GET`(무인자: 공용 사전 링크 호환 응답, `?view=management`: 이름·진단 유형·연결 대상·수정 시각·활성 후보 포함), `POST`(링크 ID를 클라이언트가 한 번 생성하는 INSERT 전용, 항상 비활성), `PATCH`(이름·활성 여부·만료 시각, 기대 수정 시각 필수)를 제공한다. 조직·유형·고객사·프로젝트·ID 변경과 삭제는 허용하지 않는다. 사전 링크 URL은 기존 `entry=pre&linkId` 계약을 유지하고 사후 링크는 URL 생성·활성화를 제공하지 않는다. 연결 대상 확인과 저장 사이의 경합은 A-03 접수 RPC의 접수 시작·제출 시 활성 대상 재확인으로 보완한다.
+
 ## 검증 및 실행
 
 - 로컬 프로토콜 모의: `npx.cmd playwright test tests/live/public-intake.spec.mjs --global-timeout=60000`. RPC를 모의하며 실제 DB 잠금/롤백/RLS 검증은 아니다.

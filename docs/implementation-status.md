@@ -1,5 +1,22 @@
 # 요구사항별 구현 현황 점검
 
+## 2026-12-02 STEP 3-C 설문 링크 생성·관리
+
+기준 `f119f0e` 위 작업본. REQ-A-001·004 관련 공용·고객사별·프로젝트별 사전 링크 생성, 이름 수정, 무기한·한국시간 종료일, 활성·비활성, 상태별 목록과 복사·새 탭, 사후 링크 비활성 관리 구조를 구현했다. 서버(`secondcareer-admin-public-intake-links`), 화면(`admin-intake-link-manager.js`·`admin-public-intake-links.js`·`app.js`·`api.js`)이 근거다. 구현 상태와 역할별·전체 집계는 변경하지 않는다.
+
+- 검증(합성 데이터 모의 서버·모의 HTTP Chromium, 실제 DB·Edge 아님): `admin-public-intake-links.spec.mjs` 10건(기존 계약을 새 응답에 맞게 조정)과 신규 `admin-intake-link-management.spec.mjs` 13건 통과. 범위 생성·조직 및 대상 불일치·비활성 대상, 생성 재시도·충돌, 마이크로초 수정 시각 충돌, 대상 변경·삭제 거부, 사후 링크 활성화 차단, 무기한·만료·비활성 상태, 대시보드 공용 링크 호환, 입력·포커스 보존을 확인했다.
+- 영향 회귀(선별 18개 spec 파일): 위 2개 외 `admin-directory`·`counselor-registration-browser`·`counselor-lifecycle-server`·`admin-companies-browser`·`admin-progress-browser`·`public-intake`·`retired-workflows`·`login-fallback`와 집계·보고서·모바일·등록 화면 spec을 합쳐 176건 통과. `company-managers-browser` 3건은 이번 변경 전 기준 `f119f0e`에서도 같은 실패(모의 라우터에 `secondcareer-admin-projects` 경로 없음 등)라 이번 범위에서 수정하지 않았다.
+- 변경한 기존 테스트 기대: 호환 GET이 공용 사전 링크만 반환하고, 메서드 허용 목록이 `GET, POST, PATCH, OPTIONS`로 바뀌었으며, 설정 화면이 한 번의 관리 조회로 대시보드와 같은 데이터를 쓴다. 기존 접수·분류 로직과 44건 기준선은 변경하지 않았다.
+- 미검증: 실제 DB의 INSERT·조건부 UPDATE·트리거·마이크로초 비교, 배포된 Edge와 실제 브라우저, 연결 대상 비활성화와 저장 사이의 경합, 실제 URL 접수 흐름.
+- 갱신 판단: 구현 범위가 확장됐으므로 이 항목을 추가했다. REQ별 상태 판정은 실제 DB·서버 검증 전이라 유지한다.
+
+### A-05 실제 적용 이력 (사용자 전달)
+
+- **A-05 실제 적용 이력:** 마이그레이션 `20261202081435 / a05_counselor_access_lifecycle`, 기준 커밋 `f119f0e`. 신규 컬럼 3개, restrictive RLS 8개를 추가했고 기존 RLS 15개는 유지했으며 기존 RPC 가드 3개를 반영했다. 실제 PostgreSQL에서 합성 세션으로 활성·비활성·재활성화·논리적 삭제, 만료·이전 세션 차단, RLS, 배정 제한, 감사 이력, 멱등성·충돌, 역할·조직 경계를 검증했다. 검증 데이터는 롤백했고 기존 데이터 건수는 유지했으며 실제 Auth 계정은 변경하지 않았다.
+- **A-05 미검증:** 실제 로그인·JWT 발급·갱신, Auth 계정 정지·삭제 조건, 잠금 경합, 백업 복원. 실제 Edge 배포와 기능 설정은 STEP 3-D에서 수행한다.
+- **활성화 금지 조건:** 구형 `secondcareer-read` v7과 `secondcareer-save-draft` v7을 보호하거나 제거하기 전에는 상담사 상태 관리 기능(`SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED`)을 활성화하지 않는다.
+- 위 STEP 3-B-2의 "A-05 SQL 실행 미검증"은 최초 작성 시점의 기록이며 실제 적용·검증 범위는 이 절을 따른다.
+
 ## 2026-12-02 STEP 3-B-2 상담사 계정 상태와 접근권한 회수
 
 기준 2aa9655 위 작업본. REQ-A-002의 상담사 계정 상태 관리(활성·비활성·논리적 삭제), 상태별 목록·변경 이력, 신규 배정 후보 제한과 재배정 필요 표시를 구현했다. 접근 차단은 `secondcareer-login`, 공통 `authenticate`(`secondcareer-account` 등), `secondcareer-assessment`와 A-05 제안 SQL의 restrictive RLS·쓰기 RPC 가드·배정 RPC 조건에 적용했다. 구현 상태(REQ-A-002 부분 구현)와 역할별·전체 집계는 변경하지 않는다.

@@ -12,7 +12,8 @@ const updatedUrl='https://updated.example.invalid/assessment';
 const fixtureLink=(overrides={})=>({
   id:randomUUID(),organization_id:ids.org,enabled:true,
   expires_at:new Date(Date.now()+3600_000).toISOString(),
-  created_at:'2026-01-01T03:00:00Z',...overrides
+  created_at:'2026-01-01T03:00:00Z',name:'사전진단 링크',phase:'pre',company_id:null,project_id:null,
+  updated_at:'2026-01-01T03:00:00.000001+00:00',...overrides
 });
 function fixture(...links){
   const h=harness();
@@ -28,7 +29,9 @@ const read=(h,token=ids.admin,query='',method='GET')=>h.call(
 test('admin endpoint reads scoped columns only, pages all rows and does not write',async()=>{
   const own=[fixtureLink({expires_at:null,token_hash:'mock-private-hash'}),fixtureLink()];
   const foreign=fixtureLink({organization_id:'other-org'});
-  const h=fixture(...own,foreign);
+  // Scoped and post-assessment links never appear in the compatible organization-wide response.
+  const scoped=[fixtureLink({company_id:randomUUID()}),fixtureLink({company_id:randomUUID(),project_id:randomUUID()}),fixtureLink({phase:'post',enabled:false})];
+  const h=fixture(...own,foreign,...scoped);
   h.state.tables.organizations.push({id:'other-org',assessment_url:'https://other.example.invalid'});
   h.state.tables.user_profiles.find(profile=>profile.user_id===ids.other).role='admin';
   h.state.pageSize=1;
@@ -66,12 +69,12 @@ test('protects access, query and method boundaries with safe no-store responses'
   for(const query of ['?organization_id=other-org','?linkId=x&linkId=y','?unknown=1']){
     expect((await read(h,ids.admin,query)).data).toEqual({error:'INVALID_REQUEST'});
   }
-  const post=await read(h,ids.admin,'','POST');
+  const post=await read(h,ids.admin,'','DELETE');
   expect(post.status).toBe(405);
-  expect(post.headers.get('allow')).toBe('GET, OPTIONS');
+  expect(post.headers.get('allow')).toBe('GET, POST, PATCH, OPTIONS');
   const options=await h.publicIntakeLinks.handleAdminPublicIntakeLinks(new Request('https://fixture.invalid'+apiPath,{method:'OPTIONS'}));
   expect(options.status).toBe(204);
-  expect(options.headers.get('access-control-allow-methods')).toBe('GET, OPTIONS');
+  expect(options.headers.get('access-control-allow-methods')).toBe('GET, POST, PATCH, OPTIONS');
   expect(options.headers.get('cache-control')).toBe('no-store');
   expect(h.state.reads.every(read=>read.table==='user_profiles')).toBe(true);
 });
@@ -155,7 +158,7 @@ test.describe('admin link screens',()=>{
     await page.route('**/functions/v1/**',async route=>{
       const request=route.request(),url=new URL(request.url()),body=request.postDataJSON();
       const token=request.headers().authorization?.replace(/^Bearer /,'');
-      const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,apikey,content-type','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
+      const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,apikey,content-type','Access-Control-Allow-Methods':'GET,POST,PATCH,OPTIONS'};
       if(request.method()==='OPTIONS')return route.fulfill({status:204,headers});
       calls.push(url.pathname);
       const common=[
@@ -170,7 +173,7 @@ test.describe('admin link screens',()=>{
         const user=h.signIn(body.loginId,body.password);
         result=user?{status:200,data:{access_token:user.id,refresh_token:'refresh-'+user.id,expires_in:3600}}:{status:401,data:{error:'FIXTURE'}};
       }else if(url.pathname===apiPath){
-        result=await read(h,token);
+        result=await h.call(h.publicIntakeLinks.handleAdminPublicIntakeLinks,token,body,request.method(),'https://fixture.invalid'+apiPath+url.search);
         if(options.override)result=await options.override(result);
       }else{
         const handler=common.find(([suffix])=>url.pathname.endsWith(suffix))?.[1];
@@ -201,11 +204,10 @@ test.describe('admin link screens',()=>{
     await manage(page);
     await expect(settings(page)).toContainText('실제 임시 접수 기록이 생성될 수 있습니다.');
     await expect(settings(page)).toContainText('조회 시각 (한국시간)');
-    await expect(settings(page)).not.toContainText('유효기간');
     await page.evaluate(()=>window.rejectClipboard=true);
     await settings(page).getByRole('button',{name:'복사',exact:true}).click();
     await expect(settings(page).getByRole('status')).toContainText('직접 복사');
-    const input=settings(page).getByLabel('공용 설문 URL');
+    const input=settings(page).getByLabel('설문 URL',{exact:true});
     await expect(input).toBeFocused();
     await expect(input).toHaveAttribute('type','text');
     await expect(input).toHaveAttribute('readonly','');
@@ -252,7 +254,7 @@ test.describe('admin link screens',()=>{
     await page.clock.fastForward(40_000);
     await expect(expiredRow).toContainText('만료');
     await expect(expiredRow.locator('[data-intake-copy],[data-intake-open]')).toHaveCount(0);
-    await expect(settings(page).getByLabel('공용 설문 URL')).toHaveValue(`${baseUrl}?entry=pre&linkId=${stable.id}`);
+    await expect(settings(page).getByLabel('설문 URL',{exact:true})).toHaveValue(`${baseUrl}?entry=pre&linkId=${stable.id}`);
     expect(calls.filter(path=>path===apiPath)).toHaveLength(1);
     options.override=result=>({...result,data:{
       ...result.data,serverTime:new Date(Date.parse(result.data.serverTime)+40_000).toISOString()
@@ -260,7 +262,7 @@ test.describe('admin link screens',()=>{
     const next=updatedUrl;
     await page.locator('#assessment-url').fill(next);
     await page.getByRole('button',{name:'주소 저장'}).click();
-    await expect(settings(page).getByLabel('공용 설문 URL')).toHaveValue(`${next}?entry=pre&linkId=${stable.id}`);
+    await expect(settings(page).getByLabel('설문 URL',{exact:true})).toHaveValue(`${next}?entry=pre&linkId=${stable.id}`);
     await expect(expiredRow).toContainText('만료');
     expect(calls.filter(path=>path===apiPath)).toHaveLength(2);
     expect(calls.filter(path=>path.endsWith('secondcareer-admin-directory'))).toHaveLength(1);
@@ -277,7 +279,7 @@ test.describe('admin link screens',()=>{
     await page.getByRole('link',{name:'진단 링크 관리',exact:true}).click();
     const retry=settings(page).getByRole('button',{name:'다시 조회'});
     options.override=null;await retry.click();
-    await expect(settings(page).getByLabel('공용 설문 URL')).toBeVisible();
+    await expect(settings(page).getByLabel('설문 URL',{exact:true})).toBeVisible();
     options.override=result=>({...result,data:{...result.data,baseUrl:'javascript:alert(1)'}});
     await retry.click();
     await expect(settings(page)).toContainText('불러오지 못했습니다.');
@@ -299,7 +301,7 @@ test.describe('admin link screens',()=>{
     await expect(settings(page).locator('[data-intake-link]')).toContainText('기준 주소 오류');
     await expect(settings(page).locator('[data-intake-copy],[data-intake-open]')).toHaveCount(0);
     h.state.tables.public_intake_links=[];await retry.click();
-    await expect(settings(page)).toContainText('등록된 공용 링크가 없습니다.');
+    await expect(settings(page)).toContainText('등록된 링크가 없습니다.');
   });
 
   test('a link gateway 401 leaves a valid admin session and permits a scoped retry',async({page})=>{
@@ -314,13 +316,13 @@ test.describe('admin link screens',()=>{
     options.override=null;
     await page.getByRole('link',{name:'진단 링크 관리',exact:true}).click();
     await settings(page).getByRole('button',{name:'다시 조회'}).click();
-    await expect(settings(page).getByLabel('공용 설문 URL')).toBeVisible();
+    await expect(settings(page).getByLabel('설문 URL',{exact:true})).toBeVisible();
   });
 
   test('a link 401 confirmed by the account endpoint clears an invalid admin session',async({page})=>{
     const h=fixture(fixtureLink());
     const calls=await open(page,h);await login(page);await manage(page);
-    await expect(settings(page).getByLabel('공용 설문 URL')).toBeVisible();
+    await expect(settings(page).getByLabel('설문 URL',{exact:true})).toBeVisible();
     delete h.state.users[ids.admin];
     await settings(page).getByRole('button',{name:'다시 조회'}).click();
     await expect(page.locator('#lg-id')).toBeVisible();
@@ -347,7 +349,7 @@ test.describe('admin link screens',()=>{
     await login(page,'other01');
     const newUrl=`${otherUrl}?entry=pre&linkId=${other.id}`;
     await expect(dashboard(page).getByLabel('공용 설문 URL')).toHaveValue(newUrl);
-    const delayed=page.waitForResponse(response=>response.url().endsWith(apiPath)&&response.request().headers().authorization==='Bearer '+ids.admin);
+    const delayed=page.waitForResponse(response=>response.url().includes(apiPath)&&response.request().headers().authorization==='Bearer '+ids.admin);
     release();await delayed;
     await expect(dashboard(page).getByLabel('공용 설문 URL')).toHaveValue(newUrl);
     await expect(page.locator('#app')).not.toContainText(row.id);

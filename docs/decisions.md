@@ -1,5 +1,15 @@
 # 결정 기록
 
+## 2026-12-02 STEP 3-C 설문 링크 관리와 A-05 적용 이력
+
+- **A-05 실제 적용 이력:** 마이그레이션 `20261202081435 / a05_counselor_access_lifecycle`, 기준 커밋 `f119f0e`. 신규 컬럼 3개, restrictive RLS 8개를 추가했고 기존 RLS 15개는 유지했으며 기존 RPC 가드 3개를 반영했다. 실제 PostgreSQL에서 합성 세션으로 활성·비활성·재활성화·논리적 삭제, 만료·이전 세션 차단, RLS, 배정 제한, 감사 이력, 멱등성·충돌, 역할·조직 경계를 검증했다. 검증 데이터는 롤백했고 기존 데이터 건수는 유지했으며 실제 Auth 계정은 변경하지 않았다.
+- **A-05 미검증:** 실제 로그인·JWT 발급·갱신, Auth 계정 정지·삭제 조건, 잠금 경합, 백업 복원. 실제 Edge 배포와 기능 설정은 STEP 3-D에서 수행한다.
+- **활성화 금지 조건:** 구형 `secondcareer-read` v7과 `secondcareer-save-draft` v7을 보호하거나 제거하기 전에는 상담사 상태 관리 기능(`SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED`)을 활성화하지 않는다.
+- 신규 SQL 없이 기존 A-03 스키마(`public_intake_links`의 이름·진단 유형·고객사·프로젝트·수정 시각, 조직 범위 FK, 사후 링크 비활성 제약, 범위 변경 방지 트리거)를 사용한다.
+- 링크 생성은 클라이언트가 한 번 만든 UUIDv4를 ID로 쓰는 INSERT 전용이다. 같은 조직의 같은 내용이면 기존 결과를 확인하고 그 외에는 충돌로 처리하며 다른 조직 행의 존재는 알리지 않는다. 수정은 조직·ID·기대 수정 시각 조건부 UPDATE이고 수정 시각은 데이터베이스 원문(마이크로초)을 그대로 쓴다.
+- 연결 대상 상태 확인과 저장 사이에 대상이 비활성화되는 경합은 막지 않는다. 기존 A-03 접수 RPC가 접수 시작·제출마다 활성 대상을 다시 확인하므로 오래된 활성 링크로 접수되지 않는다.
+- 사후 링크 활성화와 URL 생성은 STEP 4의 인증·권한 검증 이후로 미룬다. 서버 설정값과 접수 정책은 새로 만들지 않는다.
+
 ## 2026-12-02 STEP 3-B-2 상담사 계정 상태와 접근권한 회수
 
 - 기존 STEP 3-B-2 계약기간 관리 지시서는 폐기한다. 계약기간 입력·표시·자동 만료·스케줄러는 구현하지 않는다(사용자 결정).
@@ -7,7 +17,7 @@
 - 세션 차단 기준은 `auth.sessions`의 세션 ID와 저장된 생성 시각이다. `user_profiles.counselor_sessions_revoked_at`보다 늦게 생성된 세션만 유효하며 JWT 발급 시각만으로 판단하지 않는다. 비활성화·재활성화·삭제 모두 기준 시각을 갱신한다.
 - 서비스 로그인 차단(`secondcareer-login`)과 Supabase Auth 자체 토큰 발급을 구분한다. Auth 토큰 발급 자체는 막지 않고, Edge 공통 인증·DB restrictive RLS·상담사 쓰기 RPC에서 보호 데이터 접근을 차단한다.
 - 관리자 상태 변경(PATCH)은 `SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED=true`일 때만 동작한다. 구형 `secondcareer-read` v7·`secondcareer-save-draft` v7을 포함한 모든 접근 경로의 보호를 STEP 3-D에서 확인하기 전에는 설정하지 않는다.
-- A-05 SQL(`supabase/proposals/a05-counselor-access-lifecycle.sql`)은 제안 상태다. 실제 DB 적용, Edge 배포, 설정 변경은 별도 승인 대상이다.
+- A-05 SQL(`supabase/proposals/a05-counselor-access-lifecycle.sql`)은 이 결정 시점에는 제안 상태였고 이후 실제 DB에 적용됐다(아래 STEP 3-C 항목의 적용 이력). Edge 배포와 설정 변경은 별도 승인 대상이다.
 
 ## 2026-12-02 STEP 3-B 분류와 상담사 개별 발급
 

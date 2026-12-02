@@ -14,7 +14,8 @@ import {postTestGate} from './post-test-gate.js';
 import {adminProgressView,validProgress,adminCompanyProgressView,validCompanyProgress} from './admin-progress-view.js';
 import {adminDirectoryView,validDirectory,adminCompanyDirectoryView,validCompanyDirectory,ADMIN_REPORT_LABELS,NO_FILTER,directoryEditorView,directoryProjects,filterParticipants,isPending} from './admin-directory-view.js';
 import {adminDashboardView} from './admin-dashboard-view.js';
-import {validPublicIntakeLinks,publicIntakeUrl,publicIntakeView} from './admin-public-intake-links.js';
+import {validManagedLinks,publicIntakeUrl,publicIntakeView} from './admin-public-intake-links.js';
+import {createIntakeLinkManager} from './admin-intake-link-manager.js';
 import {createAdminCounselors} from './admin-counselors.js';
 import {createAdminCompanies} from './admin-companies.js';
 import {adminAggregateView,adminAggregatePrintView,validAggregate,validCompanyAggregate} from './admin-aggregate-view.js';
@@ -64,6 +65,8 @@ async function enterPostFromLink(){
 const api=createAPI(message=>{clearStoredCompany();reset();S.err=message||'세션이 만료되었습니다. 다시 로그인해 주세요.';render()});
 const counselorAccounts=createAdminCounselors({api,canUse:()=>profile?.role==='admin'&&!mustChangePassword,onIssued:loadDirectory});
 window.addEventListener('pagehide',()=>counselorAccounts.reset());
+// Scoped link management owns the settings slot; its input state survives repaints and timers.
+const intakeManager=createIntakeLinkManager({api,canUse:()=>profile?.role==='admin'&&!mustChangePassword,ctx:()=>publicIntakeLinks,reload:options=>loadPublicIntakeLinks(options)});
 let selectedAdminCompany=null,adminCompanyTab='progress';
 const companyTabs=[['progress','진단 진행 현황'],['operations','내담자 관리'],['aggregate','통합 분석보고서']];
 let adminScope='organization',adminMenu='admin-dashboard';
@@ -336,7 +339,7 @@ function paintDashboard(){
   if(busy)el.querySelectorAll('button').forEach(button=>button.disabled=true);
 }
 function clearPublicIntakeLinks(){
-  clearTimeout(publicIntakeTimer);publicIntakeTimer=null;publicIntakeRun++;
+  clearTimeout(publicIntakeTimer);publicIntakeTimer=null;publicIntakeRun++;intakeManager.reset();
   publicIntakeLinks={data:null,loading:false,error:'',feedback:''};
 }
 function publicIntakeNow(){
@@ -344,19 +347,22 @@ function publicIntakeNow(){
   if(!data)return 0;
   return Date.parse(data.serverTime)+Math.max(0,performance.now()-startedAt,Date.now()-wallStart);
 }
+// The dashboard shows the organization-wide pre-assessment links only (the previous contract).
+const publicOnly=state=>state.data?{...state,data:{...state.data,links:state.data.links.filter(link=>link.phase==='pre'&&!link.companyId&&!link.projectId)}}:state;
 function paintPublicIntakeLinks(){
-  for(const [selector,dashboard] of [['[data-intake-dashboard]',true],['[data-intake-settings]',false]]){
-    const slot=$(selector);if(!slot)continue;
+  const slot=$('[data-intake-dashboard]');
+  if(slot){
     const focused=slot.contains(document.activeElement)?document.activeElement:null;
     const id=focused?.closest('[data-intake-link]')?.dataset.intakeLink;
     const action=['data-intake-copy','data-intake-open','data-intake-url','data-intake-refresh','data-admin-menu'].find(attr=>focused?.hasAttribute(attr));
-    slot.innerHTML=publicIntakeView(publicIntakeLinks,publicIntakeNow(),{dashboard});
+    slot.innerHTML=publicIntakeView(publicOnly(publicIntakeLinks),publicIntakeNow(),{dashboard:true});
     if(busy)slot.querySelectorAll('button').forEach(button=>button.disabled=true);
     if(action){
       const row=id?slot.querySelector(`[data-intake-link="${id}"]`):slot;
       (row?.querySelector(`[${action}]`)||slot.querySelector('[data-intake-refresh],[data-admin-menu]'))?.focus({preventScroll:true});
     }
   }
+  intakeManager.paint($('[data-intake-settings]'));
 }
 function schedulePublicIntakeExpiry(){
   clearTimeout(publicIntakeTimer);publicIntakeTimer=null;
@@ -375,21 +381,23 @@ function schedulePublicIntakeExpiry(){
     schedulePublicIntakeExpiry();
   },Math.min(2147483647,Math.max(1,Math.ceil(next-now))));
 }
-async function loadPublicIntakeLinks({supersede=false}={}){
+async function loadPublicIntakeLinks({supersede=false,quiet=false}={}){
   if(profile?.role!=='admin'||mustChangePassword||(publicIntakeLinks.loading&&!supersede))return;
-  const run=++publicIntakeRun,accountEpoch=epoch;
+  const run=++publicIntakeRun,accountEpoch=epoch,previous=publicIntakeLinks;
   clearTimeout(publicIntakeTimer);
-  publicIntakeLinks={data:null,loading:true,error:'',feedback:''};paintPublicIntakeLinks();
+  // A quiet reload (after a save) keeps the current list visible instead of blanking the forms.
+  const keep=quiet&&!!previous.data;
+  publicIntakeLinks=keep?{...previous,loading:false,error:''}:{data:null,loading:true,error:'',feedback:''};paintPublicIntakeLinks();
   const startedAt=performance.now(),wallStart=Date.now();
   try{
-    const data=await api.adminPublicIntakeLinks();
+    const data=await api.adminPublicIntakeLinks({management:true});
     if(run!==publicIntakeRun||accountEpoch!==epoch)return;
-    if(!validPublicIntakeLinks(data))throw Error('공용 링크 응답을 확인하지 못했습니다.');
+    if(!validManagedLinks(data))throw Error('공용 링크 응답을 확인하지 못했습니다.');
     publicIntakeLinks={data,startedAt,wallStart,loading:false,error:'',feedback:''};
   }catch(error){
     if(run!==publicIntakeRun||accountEpoch!==epoch)return;
     const message=error.forbidden?'공용 사전진단 링크를 조회할 권한이 없습니다.':'공용 사전진단 링크를 불러오지 못했습니다. 다시 조회해 주세요.';
-    publicIntakeLinks={data:null,loading:false,error:message,feedback:''};
+    publicIntakeLinks=keep?{...previous,loading:false,error:'링크 목록을 다시 불러오지 못했습니다. 다시 조회해 주세요.'}:{data:null,loading:false,error:message,feedback:''};
   }
   paintPublicIntakeLinks();schedulePublicIntakeExpiry();
 }
@@ -924,7 +932,7 @@ $('#app').addEventListener('click',event=>{
 });
 $('#app').addEventListener('click',async event=>{
   const control=event.target.closest('[data-intake-refresh],[data-intake-copy],[data-intake-open]');
-  if(!control)return;
+  if(!control||control.closest('[data-intake-settings]'))return;
   if(profile?.role!=='admin'||mustChangePassword||busy){event.preventDefault();return}
   if(control.hasAttribute('data-intake-refresh')){void loadPublicIntakeLinks();return}
   const id=control.closest('[data-intake-link]')?.dataset.intakeLink;

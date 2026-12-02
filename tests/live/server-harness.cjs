@@ -37,6 +37,8 @@ function harness(){
     if(!defaultTokens.has(token))defaultTokens.set(token,issueSession(token,LIFECYCLE_EPOCH));
     return defaultTokens.get(token);
   }
+  let microCounter=0;
+  const microStamp=()=>new Date().toISOString().replace('Z','')+String(++microCounter%1000).padStart(3,'0')+'+00:00';
   const db={from(name){
     let filters=[],insert=null,update=null,columns=null,order=null,limit=Infinity,range=null,orders=[],selectOptions={},deleting=false;
     const q={delete(){deleting=true;return q},select(c,o={}){columns=c;selectOptions=o;return q},is(k,v){filters.push([k,v,'is']);return q},eq(k,v){filters.push([k,v,'eq']);return q},in(k,v){filters.push([k,[...v],'in']);return q},gt(k,v){filters.push([k,v,'gt']);return q},ilike(k,v){filters.push([k,v,'ilike']);return q},order(k,o){order=k;orders.push([k,o?.ascending!==false]);return q},limit(n){limit=n;return q},range(a,b){range=[a,b];return q},insert(row){insert=row;return q},update(row){update=row;return q},async single(){const result=await run(true);return result.data?result:{...result,error:result.error||{code:'PGRST116'}}},async maybeSingle(){return run(true)},then(resolve,reject){return run(false).then(resolve,reject)}};
@@ -108,6 +110,14 @@ function harness(){
         const data=rows.map(r=>Object.fromEntries(columns.split(',').map(k=>[k,r[k]])));
         return {error:null,data:state.companyNoReturn&&(insert||update)?null:single?(data[0]||null):data,count};
       }
+      if(name==='public_intake_links'&&insert){
+        // Models the table defaults and primary key; text timestamps carry microseconds like PostgREST.
+        if(tables[name].some(r=>r.id===insert.id))return {error:{code:'23505'},data:null};
+        const stamp=microStamp(),row={created_at:stamp,updated_at:stamp,...insert};tables[name].push(row);
+        (state.linkWrites??=[]).push({operation:'insert',row:{...row}});
+        if(state.failLinkInsert)return {error:{code:'QUERY_ERROR'},data:null};
+        return {error:null,data:columns?(single?row:[row]):null};
+      }
       if(insert){
         if(name==='participant_registration_requests'&&tables[name].some(r=>r.id===insert.id||r.login_id===insert.login_id))return {error:{code:'23505'}};
         tables[name].push({...insert});return {error:null,data:null};
@@ -116,7 +126,8 @@ function harness(){
       if(!update&&state.failReadsOf===name)return {data:null,error:{code:'QUERY_ERROR'}};
       let rows=tables[name].filter(r=>filters.every(f=>match(r,f)));
       const count=rows.length;
-      if(update)rows.forEach(row=>Object.assign(row,update));
+      if(update&&name==='public_intake_links'&&state.failLinkUpdate)return {error:{code:'QUERY_ERROR'},data:null};
+      if(update)rows.forEach(row=>{Object.assign(row,update,name==='public_intake_links'?{updated_at:microStamp()}:{});if(name==='public_intake_links')(state.linkWrites??=[]).push({operation:'update',row:{...row},update:{...update}})});
       if(single&&rows.length>1)return {data:null,error:{code:'MULTIPLE_ROWS'}};
       if(name==='counselor_access_events')for(const [key,ascending] of [...orders].reverse())rows=[...rows].sort((a,b)=>(a[key]<b[key]?-1:a[key]>b[key]?1:0)*(ascending?1:-1));
       else if(order)rows=[...rows].sort((a,b)=>a[order]<b[order]?-1:a[order]>b[order]?1:0);

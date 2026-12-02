@@ -1,5 +1,9 @@
 # 2027-01 프로젝트 데이터 설계
 
+## STEP 3-C 기준 적용 이력 (A-05)
+
+A-05 `20261202081435 / a05_counselor_access_lifecycle`(기준 `f119f0e`)이 실제 DB에 적용됐다. `user_profiles`에 상담사 계정 상태·상태 수정 시각·세션 차단 기준 시각 열 3개, 감사 이력 테이블과 restrictive RLS 8개, 기존 RPC 가드 3개를 추가했으며 기존 RLS 15개는 유지했다. STEP 3-C는 신규 SQL 없이 A-03의 `public_intake_links` 스키마를 그대로 사용한다. 실제 검증 범위와 미검증 항목은 `implementation-status.md`를 따른다.
+
 ## STEP 3-A A-04 고객사·최초 프로젝트 등록
 
 A-01의 고객사·프로젝트 스키마와 권한을 사용한다. 적용 대기 SQL supabase/proposals/a04-company-first-project.sql은 서버에서 확인한 관리자·조직을 다시 검증하는 서비스 역할 전용 SECURITY INVOKER RPC를 정의한다. 기존 고객사 필수 컬럼과 유일 제약 및 양쪽 자동 ID를 유지한다. 최초 프로젝트의 기간·PM을 양쪽에 저장하며 두 INSERT는 같은 DB 트랜잭션에서 실행한다. 프로젝트 INSERT가 실패하면 예외를 전파해 고객사 INSERT도 롤백한다. 기존 테이블 권한을 확대하지 않는다.

@@ -1,5 +1,11 @@
 # 2026-11-25 추가 요구사항 개발 계획
 
+## 2026-12-02 STEP 3-C 설문 링크 생성·관리
+
+기준 `f119f0e`. 기존 `secondcareer-admin-public-intake-links`를 확장(GET `?view=management`, POST, PATCH)하고 진단 링크 관리 메뉴에서 공용·고객사별·프로젝트별 사전 링크의 생성·이름·유효기간·활성 상태를 관리한다. 사후 링크는 비활성 관리 구조만 둔다. 신규 SQL·실제 DB 호출·Edge 배포·설정 변경은 없다.
+
+A-05는 `20261202081435 / a05_counselor_access_lifecycle`로 실제 DB에 적용됐다(기준 `f119f0e`). Edge 배포와 기능 설정은 STEP 3-D 예정이며 구형 `secondcareer-read` v7·`secondcareer-save-draft` v7 보호 또는 제거 전에는 상담사 상태 관리를 활성화하지 않는다.
+
 ## 2026-12-02 STEP 3-B-2 상담사 계정 상태 및 권한 관리
 
 STEP 3-B-2는 계약기간 관리를 대체해 상담사 계정의 활성화·비활성화·논리적 삭제와 접근권한 회수를 구현한다. 코드·A-05 제안 SQL·선별 모의 테스트까지 수행하며 실제 DB 적용과 Edge 배포는 하지 않는다. 적용 순서는 A-05 DB 적용 → 공통 모듈을 쓰는 Edge 일괄 재배포 → STEP 3-D 구형 서버 보호 확인 → 상태 관리 설정 활성화이며 세부 절차와 복구 방안은 `security-architecture.md`의 STEP 3-B-2 절을 따른다.
