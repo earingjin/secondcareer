@@ -1,5 +1,16 @@
 # 요구사항별 구현 현황 점검
 
+## 2026-11-25 추가 요구사항: 기준 코드 분석 근거 (STEP 0-2)
+
+기준 커밋 7e74e71a27d547c3ef2473443baa1f24151535eb에 대해 사용자가 제공한 ChatGPT GitHub 정적 분석 결과다. 이번 문서 작업에서 코드를 재분석하거나 테스트·브라우저·서버·DB를 검증하지 않았다. 다음은 재사용·변경 후보이며 구현 완료나 운영 검증을 뜻하지 않는다. 기존 요구사항별 판정과 최초 조사 44건 집계는 변경하지 않는다.
+
+- 링크: src/main.js는 entry=pre만 무로그인 진입한다. src/live/admin-public-intake-links.js의 조회·상태·복사 재사용 후보와 secondcareer-admin-public-intake-links/index.ts의 GET 전용 범위를 확인해야 한다. 20261123000000_public_assessment_intake.sql은 신규 사전 제출을 고객사·상담사 미지정으로 저장한다.
+- 운영: admin-directory-view.js의 isPending, isUnclassified, latestSubmissions, filterParticipants, admin-counselors.js의 api.issueCounselor, secondcareer-admin-companies/index.ts의 등록·수정이 재사용·확장 후보다.
+- 사후: survey-view.js, sat-defs.js의 화면·문항과 secondcareer-assessment/index.ts의 cleanSat, cleanAnswers 및 저장 로직이 재사용 후보다. 현재 compare 경로는 상담사에게 결과를 반환하므로 권한 변경이 필요하다. compare-view.js의 관리자 화면 재사용을 검토하고 현재 ID·비밀번호 기반 assessment-notice.js 안내를 변경해야 한다.
+- 분석·출력: src/js/00-question-defs.js에 A9 업종 정의가 있다. _shared/admin-aggregate.ts의 loadPairedPopulation 확장과 기존 분석 함수 9종 보존을 검토한다. admin-aggregate-print.css는 현재 A4 세로 기준이다.
+- proposals 하위 post-submit.sql 등은 운영 적용 여부가 미검증이다. 실제 서버·DB·권한·출력 검증과 미확정 정책 결정은 후속 승인 단계에서 필요하다.
+
+
 **2026-11-25 STEP 4-1 최종 보완:** 기준 `714b079` 위 로컬 작업. 고객등록신청서의 희망분야 행을 경력목표로 표시하고 제출일을 저장된 시각의 Asia/Seoul 날짜로 변환한다. 합성 데이터 모의 서버·Chromium 직접 관련 5건 통과(종료 0): 자정 전후·공란·비재취업 목표, 관리자·상담사 신청서 본문 일치 및 권한, 실제 PDF 1·3·5쪽. 빌드 통과. 실제 서버·DB·인쇄 장치는 미검증이며 기존 구현 판정과 집계는 유지한다.
 
 **2026-11-25 STEP 4-1 개인 결과물 출력:** 기준 `ee77994` 위 로컬 작업. REQ-C-005·006, REQ-A-005 관련 서버 신청서를 원본 참조 양식으로 구성하고 저장된 제출일·현재 담당자와 응답값을 사용한다. 서버·로컬 상담사용 4쪽에 기본정보를 복원했으며 고객용 본문과 기존 권한 경로는 유지한다. 합성 데이터 모의 서버·Chromium에서 `admin-report` 17건, `reports` 23건, 담당 범위·수정 재계산 2건 통과(각 명령 종료 0); 최초 관리자 실행은 이전 상담사 메뉴 선택자 1건 실패 후 수정해 전체 재실행 통과했다. 실제 PDF 출력은 신청서 1쪽·고객용 3쪽·상담사용 5쪽이며 긴 입력의 표 경계와 상담사용 4쪽을 확인했다. 빌드 통과. 실제 서버·DB·RLS·인쇄 장치와 운영 배포는 미검증이다. 기존 구현 상태와 집계는 유지하며 최초 조사 기준은 변경하지 않는다.
