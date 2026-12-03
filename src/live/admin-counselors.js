@@ -63,19 +63,29 @@ export function createAdminCounselors({api,canUse,onIssued}){
       if(!current(run))return;
       // Only explicit pre-Auth rejections permit another request. Network,
       // malformed responses and all unknown outcomes retain the reservation ID.
-      if(['INVALID_REQUEST','LOGIN_ID_UNAVAILABLE','FORBIDDEN','COUNSELOR_NOT_CONFIGURED'].includes(e.code))pending=null;
+      if(['INVALID_REQUEST','LOGIN_ID_UNAVAILABLE','COUNSELOR_DELETED_LOGIN_ID','FORBIDDEN','COUNSELOR_NOT_CONFIGURED'].includes(e.code))pending=null;
       message=pending?'발급 결과가 불명확하거나 이미 요청되었습니다. 다시 발급하지 말고 요청 ID로 서버 기록을 확인하세요.':e.message;
     }finally{if(current(run)){busy=false;draw()}}
   }
   async function changeStatus(id,status){
     const c=data?.counselors.find(row=>row.id===id);
     if(busy||!canUse()||!data?.lifecycleAvailable||!c||c.status==='deleted'||c.status===status||!validStatus(status))return;
-    if(status==='deleted'&&!window.confirm(c.name+' 계정을 영구 사용 중지합니다. 로그인 ID와 기존 배정·이력은 보존되며 계정을 복구할 수 없습니다. 계속할까요?'))return;
     const run=generation,key=JSON.stringify([id,status,c.updatedAt]);
-    const requestId=statusRetries.get(key)||crypto.randomUUID();
-    statusRetries.set(key,requestId);
-    busy=true;message='계정 상태를 변경하고 있습니다.';draw();
+    busy=true;message=status==='deleted'?'배정된 내담자를 확인하고 있습니다.':'계정 상태를 변경하고 있습니다.';draw();
     try{
+      if(status==='deleted'){
+        let count;
+        try{count=await api.counselorAssignmentCount(id)}
+        catch{throw Error('배정 인원을 확인하지 못했습니다. 다시 조회해 주세요.')}
+        if(!current(run))return;
+        if(count?.counselorId!==id||!Number.isSafeInteger(count.assignedCount)||count.assignedCount<0)throw Error('배정 인원을 확인하지 못했습니다. 다시 조회해 주세요.');
+        const notice=count.assignedCount
+          ? `해당 상담사에게 배정된 내담자가 ${count.assignedCount}명 있습니다.\n\n상담사 계정을 삭제하면 접근권한이 영구적으로 회수되며 기존 내담자 배정 및 상담·진단 이력은 유지됩니다. 삭제한 계정은 복구할 수 없으며 로그인 아이디도 재사용할 수 없습니다.\n\n업무 공백이 발생하지 않도록 내담자를 다른 상담사에게 재배정해 주세요.`
+          : '현재 배정된 내담자가 없습니다.\n\n상담사 계정을 삭제하면 접근권한이 영구적으로 회수됩니다. 기존 이력은 유지되며 삭제한 계정은 복구할 수 없고 로그인 아이디도 재사용할 수 없습니다.';
+        if(!window.confirm(notice+'\n\n상담사 계정을 삭제하시겠습니까?'))return;
+      }
+      const requestId=statusRetries.get(key)||crypto.randomUUID();
+      statusRetries.set(key,requestId);
       const result=await api.changeCounselorStatus({counselorId:id,status,expectedUpdatedAt:c.updatedAt,requestId});
       if(!current(run))return;
       if(result?.requestId!==requestId||result.counselorId!==id||result.status!==status||!date(result.updatedAt))throw Error('변경 결과를 확인하지 못했습니다. 같은 변경을 다시 요청해 확인해 주세요.');

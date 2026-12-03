@@ -115,7 +115,7 @@ test('admin suspends and deletes a counselor; deleted accounts leave the default
   await expect(row()).toContainText('비활성');await expect(row().getByRole('button',{name:'재활성화'})).toBeVisible();
   let prompt='';page.once('dialog',d=>{prompt=d.message();d.dismiss()});
   await row().getByRole('button',{name:'삭제'}).click();
-  await expect.poll(()=>prompt).toContain('영구 사용 중지');expect(h.state.tables.counselor_access_events).toHaveLength(1);
+  await expect.poll(()=>prompt).toContain('배정된 내담자가 1명');expect(prompt).toContain('다른 상담사에게 재배정');expect(h.state.tables.counselor_access_events).toHaveLength(1);
   page.once('dialog',d=>d.accept());await row().getByRole('button',{name:'삭제'}).click();
   await expect(section.getByRole('status')).toContainText('상담사 계정 상태를 변경했습니다.');await expect(row()).toHaveCount(0);
   await section.locator('[data-counselor-filter]').selectOption('deleted');
@@ -132,6 +132,22 @@ test('admin suspends and deletes a counselor; deleted accounts leave the default
   await expect(select.locator('option',{hasText:'(재배정 필요)'})).toHaveAttribute('disabled','');
   await expect(select.locator('option:not([disabled])')).toHaveText(['미배정']);
   expect(h.state.tables.participants.find(p=>p.id==='existing-participant').counselor_user_id).toBe(ids.counselor);
+});
+
+test('deletion checks zero assignments and blocks deletion if the count cannot be read',async({page})=>{
+  const {h,calls}=await setup(page);h.state.lifecycleEnabled=true;
+  h.state.tables.participants[0].counselor_user_id=null;
+  await login(page);
+  const section=page.locator('#admin-counselors'),row=section.locator('tbody tr').filter({hasText:'consult01'});
+  await section.getByRole('button',{name:'상담사 목록 조회',exact:true}).click();
+  let prompt='';page.once('dialog',d=>{prompt=d.message();d.dismiss()});
+  await row.getByRole('button',{name:'삭제'}).click();
+  await expect.poll(()=>prompt).toContain('현재 배정된 내담자가 없습니다');
+  expect(calls.filter(c=>c.body?.status==='deleted')).toHaveLength(0);
+  h.state.failReadsOf='participants';
+  await row.getByRole('button',{name:'삭제'}).click();
+  await expect(section.getByRole('status')).not.toBeEmpty();
+  expect(calls.filter(c=>c.body?.status==='deleted')).toHaveLength(0);
 });
 
 test('a revoked counselor session is cleared from the screen with a revocation message',async({page})=>{

@@ -102,7 +102,7 @@ export function createAPI(onExpired,env=runtimeEnv()){
         throw Object.assign(Error(errors[data?.error]||'고객사 현황을 불러오지 못했습니다. 잠시 후 새로고침해 주세요.'),{forbidden:response.status===403});
       }
       if(path.startsWith('/functions/v1/secondcareer-admin-counselors')&&response.status!==401){
-        const errors={LOGIN_ID_UNAVAILABLE:'이미 사용 중인 로그인 아이디입니다.',COUNSELOR_ALREADY_REQUESTED:'이미 발급 요청되었습니다. 요청 ID로 처리 결과를 확인하세요.',COUNSELOR_NOT_CONFIGURED:'상담사 발급은 서버 설정과 DB 검증 후 사용할 수 있습니다.',INVALID_REQUEST:'상담사 이름과 로그인 아이디를 확인해 주세요.',FORBIDDEN:'상담사 계정을 관리할 권한이 없습니다.'};
+        const errors={LOGIN_ID_UNAVAILABLE:'이미 사용 중인 로그인 아이디입니다.',COUNSELOR_DELETED_LOGIN_ID:'이전에 삭제된 상담사 계정의 아이디입니다. 기존 업무 이력 보존을 위해 해당 아이디는 재사용할 수 없습니다. 새로운 로그인 아이디를 입력해 주세요.',COUNSELOR_ALREADY_REQUESTED:'이미 발급 요청되었습니다. 요청 ID로 처리 결과를 확인하세요.',COUNSELOR_NOT_CONFIGURED:'상담사 발급은 서버 설정과 DB 검증 후 사용할 수 있습니다.',INVALID_REQUEST:'상담사 이름과 로그인 아이디를 확인해 주세요.',FORBIDDEN:'상담사 계정을 관리할 권한이 없습니다.'};
         const lifecycle={COUNSELOR_LIFECYCLE_DISABLED:'계정 상태 관리는 배포 검증 후 활성화됩니다.',COUNSELOR_STATUS_CONFLICT:'다른 변경이 먼저 반영됐습니다. 목록을 다시 조회해 주세요.',COUNSELOR_STATUS_DENIED:'해당 계정 상태로 변경할 수 없습니다.',COUNSELOR_STATUS_UNCONFIRMED:'상태 변경 결과를 확인하지 못했습니다. 같은 변경을 다시 요청해 확인해 주세요.'};
         throw Object.assign(Error(lifecycle[data?.error]||errors[data?.error]||'상담사 처리 결과를 확인하지 못했습니다. 다시 발급하지 말고 서버 기록을 확인하세요.'),{code:data?.error});
       }
@@ -189,6 +189,7 @@ export function createAPI(onExpired,env=runtimeEnv()){
     saveProject:(id,body)=>request('/functions/v1/secondcareer-admin-projects'+(id?'?id='+encodeURIComponent(id):''),{body,method:id?'PATCH':'POST'}),
     adminCounselors:(status='current')=>request('/functions/v1/secondcareer-admin-counselors'+(status==='current'?'':'?status='+encodeURIComponent(status))),
     counselorHistory:id=>request('/functions/v1/secondcareer-admin-counselors?counselorId='+encodeURIComponent(id)),
+    counselorAssignmentCount:id=>request('/functions/v1/secondcareer-admin-counselors?counselorId='+encodeURIComponent(id)+'&view=assignment-count'),
     changeCounselorStatus:body=>request('/functions/v1/secondcareer-admin-counselors',{method:'PATCH',body}),
     issueCounselor:body=>request('/functions/v1/secondcareer-admin-counselors',{body}),
     companyManagers:id=>request('/functions/v1/secondcareer-admin-company-managers?companyId='+encodeURIComponent(id)),

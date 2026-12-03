@@ -1,5 +1,5 @@
 import {APIError,failure,headers,readBody,secretDigest} from '../_shared/registration-http.ts';
-import {authenticateAdmin,chunks,readOrganizationCounselors} from '../_shared/admin-access.ts';
+import {authenticateAdmin,chunks,readAll,readOrganizationCounselors} from '../_shared/admin-access.ts';
 import {generateTemporaryPassword} from '../_shared/temporary-password.ts';
 
 const cors={...headers,'Access-Control-Allow-Methods':'GET, POST, PATCH, OPTIONS'};
@@ -12,7 +12,7 @@ export async function handleAdminCounselors(req:Request){
   if(req.method==='OPTIONS')return new Response(null,{status:204,headers:cors});
   if(!['GET','POST','PATCH'].includes(req.method))return reply({error:'METHOD_NOT_ALLOWED'},405);
   try{
-    const {admin,profile,user,params}=await authenticateAdmin(req,req.method==='GET'?['status','counselorId']:[]);
+    const {admin,profile,user,params}=await authenticateAdmin(req,req.method==='GET'?['status','counselorId','view']:[]);
     const lifecycleAvailable=Deno.env.get('SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED')==='true';
     if(req.method==='PATCH'){
       if(!lifecycleAvailable)throw new APIError('COUNSELOR_LIFECYCLE_DISABLED',503);
@@ -33,17 +33,22 @@ export async function handleAdminCounselors(req:Request){
     if(req.method==='GET'){
       if(params.has('counselorId')){
         const id=params.get('counselorId');
-        if(!uuid(id)||params.size!==1)throw new APIError('INVALID_REQUEST');
+        if(!uuid(id)||(params.size!==1&&!(params.size===2&&params.get('view')==='assignment-count')))throw new APIError('INVALID_REQUEST');
         const {data:target,error:targetError}=await admin.from('user_profiles').select('user_id').eq('user_id',id)
           .eq('organization_id',profile.organization_id).eq('role','counselor').maybeSingle();
         if(targetError)throw new APIError('COUNSELOR_QUERY_FAILED',503);
         if(!target)throw new APIError('FORBIDDEN',403);
+        if(params.get('view')==='assignment-count'){
+          const rows=await readAll(()=>admin.from('participants').select('id').eq('organization_id',profile.organization_id).eq('counselor_user_id',id),'id');
+          return reply({counselorId:target.user_id,assignedCount:rows.length});
+        }
         const {data,error}=await admin.from('counselor_access_events').select('request_id,before_status,after_status,changed_at')
           .eq('organization_id',profile.organization_id).eq('counselor_id',id)
           .order('changed_at',{ascending:false}).order('request_id',{ascending:false}).limit(50);
         if(error||!Array.isArray(data))throw new APIError('COUNSELOR_QUERY_FAILED',503);
         return reply({counselorId:target.user_id,history:data});
       }
+      if(params.has('view'))throw new APIError('INVALID_REQUEST');
       const filter=params.get('status')??'current';
       if(!['current',...statuses].includes(filter))throw new APIError('INVALID_REQUEST');
       const all=await readOrganizationCounselors(admin,profile.organization_id,'user_id,display_name,counselor_status,counselor_status_updated_at');
@@ -78,7 +83,14 @@ export async function handleAdminCounselors(req:Request){
     if(Object.keys(b).some(k=>!['name','loginId','requestId'].includes(k))||!uuid(b.requestId)||!name||name.length>100||!/^\S(?:[\s\S]*\S)?$/.test(name)||/[\u0000-\u001f\u007f]/.test(name)||!/^[a-z0-9][a-z0-9_-]{5,31}$/.test(loginId))throw new APIError('INVALID_REQUEST');
     const {data:existing,error:lookupError}=await admin.from('server_login_lookup').select('user_id').eq('login_id',loginId).maybeSingle();
     if(lookupError)throw new APIError('COUNSELOR_QUERY_FAILED',503);
-    if(existing)throw new APIError('LOGIN_ID_UNAVAILABLE',409);
+    if(existing){
+      const {data:existingProfile,error:profileError}=await admin.from('user_profiles')
+        .select('organization_id,role,counselor_status').eq('user_id',existing.user_id).maybeSingle();
+      if(profileError||!existingProfile)throw new APIError('COUNSELOR_QUERY_FAILED',503);
+      if(existingProfile.organization_id===profile.organization_id&&existingProfile.role==='counselor'&&existingProfile.counselor_status==='deleted')
+        throw new APIError('COUNSELOR_DELETED_LOGIN_ID',409);
+      throw new APIError('LOGIN_ID_UNAVAILABLE',409);
+    }
     const requestId=b.requestId.toLowerCase();
     const {error:reserveError}=await admin.from('counselor_registration_requests').insert({id:requestId,actor_user_id:user.id,organization_id:profile.organization_id,login_id:loginId,display_name:name});
     if(reserveError)throw new APIError(reserveError.code==='23505'?'COUNSELOR_ALREADY_REQUESTED':'COUNSELOR_NOT_CONFIGURED',reserveError.code==='23505'?409:503);

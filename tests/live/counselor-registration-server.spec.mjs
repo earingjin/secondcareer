@@ -7,6 +7,37 @@ const setup=()=>{const h=harness();h.state.counselorEnabled=true;return h};
 const input=()=>({name:'합성 상담사',loginId:'new_counselor',requestId:randomUUID()});
 const issue=(h,b=input(),token=ids.admin)=>h.call(h.counselors.handleAdminCounselors,token,b);
 
+test('duplicate IDs disclose deleted status only for a counselor in the administrator organization',async()=>{
+  for(const [role,org,status,expected] of [
+    ['counselor',ids.org,'active','LOGIN_ID_UNAVAILABLE'],
+    ['counselor',ids.org,'suspended','LOGIN_ID_UNAVAILABLE'],
+    ['counselor',ids.org,'deleted','COUNSELOR_DELETED_LOGIN_ID'],
+    ['counselor','other-org','deleted','LOGIN_ID_UNAVAILABLE'],
+    ['participant',ids.org,'deleted','LOGIN_ID_UNAVAILABLE'],
+  ]){
+    const h=setup(),p=h.state.tables.user_profiles.find(x=>x.user_id===ids.counselor);
+    Object.assign(p,{role,organization_id:org,counselor_status:status});
+    const r=await issue(h,{...input(),loginId:'consult01'});
+    expect(r.status).toBe(409);expect(r.data.error).toBe(expected);
+    expect(h.state.created).toHaveLength(0);expect(h.state.tables.counselor_registration_requests).toHaveLength(0);
+  }
+  const h=setup();h.state.failProfile=true;
+  expect((await issue(h,{...input(),loginId:'consult01'})).status).toBe(503);
+});
+
+test('assignment count is scoped, paginated and fails closed',async()=>{
+  const h=setup(),handler=h.counselors.handleAdminCounselors;
+  const url='https://fixture.invalid/?counselorId='+ids.counselor+'&view=assignment-count';
+  h.state.pageSize=1;
+  h.state.tables.participants.push({id:randomUUID(),organization_id:ids.org,counselor_user_id:ids.counselor},{id:randomUUID(),organization_id:'other-org',counselor_user_id:ids.counselor});
+  const result=await h.call(handler,ids.admin,null,'GET',url);
+  expect(result.status).toBe(200);expect(result.data).toEqual({counselorId:ids.counselor,assignedCount:2});
+  expect((await h.call(handler,ids.counselor,null,'GET',url)).status).toBe(403);
+  expect((await h.call(handler,ids.admin,null,'GET','https://fixture.invalid/?counselorId='+ids.other+'&view=assignment-count')).status).toBe(403);
+  h.state.failReadsOf='participants';
+  expect((await h.call(handler,ids.admin,null,'GET',url)).status).toBe(503);
+});
+
 test('counselor list batches only scoped IDs and handles a low row limit and missing mappings',async()=>{
   const h=setup();h.state.pageSize=17;
   for(let i=0;i<250;i++){
