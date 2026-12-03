@@ -1,7 +1,89 @@
 import {test,expect} from '@playwright/test';
 import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {transformSync} from 'esbuild';
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
+
+const retiredMethods = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'HEAD'];
+const corsHeaders = ['authorization', 'apikey', 'content-type', 'x-client-info'];
+const tokenCases = [
+  ['unauthenticated', null],
+  ...['participant', 'counselor', 'admin', 'company_manager'].map(role => [
+    role, 'fixture.' + Buffer.from(JSON.stringify({role})).toString('base64url') + '.signature',
+  ]),
+  ['invalid token', 'invalid-token'],
+];
+
+for (const endpoint of ['secondcareer-read', 'secondcareer-save-draft']) {
+  test(`${endpoint} retires all requests without reading request data or accessing services`, async () => {
+    const forbidden = [];
+    const deny = operation => {
+      forbidden.push(operation);
+      throw new Error(`Unexpected access: ${operation}`);
+    };
+    const filename = `supabase/functions/${endpoint}/index.ts`;
+    const {code} = transformSync(readFileSync(filename, 'utf8'), {loader: 'ts', format: 'cjs'});
+    let handler;
+    runInNewContext(code, {
+      Deno: new Proxy({serve: callback => { handler = callback; }}, {
+        get: (target, key) => key === 'serve' ? target.serve : deny(`Deno.${String(key)}`),
+      }),
+      Response,
+      require: () => deny('module load'),
+      get fetch() { return deny('network'); },
+      get console() { return deny('logging'); },
+    }, {
+      filename,
+      importModuleDynamically: () => deny('dynamic module load'),
+    });
+    expect(typeof handler).toBe('function');
+
+    const call = async (request, status) => {
+      const response = await handler(new Proxy(request, {
+        get: (target, key) => key === 'method' ? target.method : deny(`request.${String(key)}`),
+      }));
+      expect(response.status).toBe(status);
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
+      expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*');
+      expect(response.headers.get('Access-Control-Allow-Headers').split(', ')).toEqual(corsHeaders);
+      expect(response.headers.get('Access-Control-Allow-Methods').split(', ')).toEqual([...retiredMethods, 'OPTIONS']);
+      expect(response.headers.has('Location')).toBe(false);
+      if (status === 410) {
+        expect(response.headers.get('Content-Type')).toBe('application/json');
+      }
+      if (request.method === 'HEAD' || status === 204) {
+        expect(response.body).toBeNull();
+      } else {
+        expect(await response.json()).toEqual({error: 'LEGACY_ENDPOINT_RETIRED'});
+      }
+      expect(request.bodyUsed).toBe(false);
+    };
+
+    const url = `https://fixture.invalid/functions/v1/${endpoint}`;
+    for (const [label, token] of tokenCases) {
+      for (const method of retiredMethods) {
+        await test.step(`${method} with ${label}`, async () => {
+          const headers = {'Content-Type': 'application/json'};
+          if (token) headers.Authorization = `Bearer ${token}`;
+          const body = method === 'GET' || method === 'HEAD' ? undefined : '{invalid';
+          await call(new Request(`${url}?unexpected=%ZZ`, {method, headers, body}), 410);
+        });
+      }
+    }
+    await call(new Request(url, {method: 'GET'}), 410);
+    await call(new Request(url, {method: 'PROPFIND'}), 410);
+    await call(new Request(url, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://app.fixture.invalid',
+        'Access-Control-Request-Method': 'PATCH',
+        'Access-Control-Request-Headers': corsHeaders.join(', '),
+      },
+    }), 204);
+    expect(forbidden).toEqual([]);
+  });
+}
 
 test('retired administrator APIs enforce role and stop before Auth creation, reads or writes to business data',async()=>{
   const h=harness(),t=h.state.tables, company='40000000-0000-4000-8000-000000000001';
