@@ -26,6 +26,26 @@ function fixture(...links){
 const read=(h,token=ids.admin,query='',method='GET')=>h.call(
   h.publicIntakeLinks.handleAdminPublicIntakeLinks,token,undefined,method,'https://fixture.invalid'+apiPath+query);
 
+test('preflight accepts query strings without accessing authentication or data',async()=>{
+  const h=fixture();
+  h.db.auth.getUser=()=>{throw Error('Unexpected Auth access')};
+  h.db.from=()=>{throw Error('Unexpected database access')};
+  h.db.rpc=()=>{throw Error('Unexpected RPC access')};
+  for(const query of ['', '?view=management', '?unexpected=1']){
+    const response=await h.publicIntakeLinks.handleAdminPublicIntakeLinks(new Request('https://fixture.invalid'+apiPath+query,{
+      method:'OPTIONS',headers:{Origin:'https://fixture.invalid','Access-Control-Request-Method':'GET','Access-Control-Request-Headers':'authorization, apikey'}
+    }));
+    expect(response.status).toBe(204);
+    expect(response.body).toBeNull();
+    expect(response.headers.get('access-control-allow-origin')).toBe('*');
+    expect(response.headers.get('access-control-allow-methods')).toBe('GET, POST, PATCH, OPTIONS');
+    expect(response.headers.get('access-control-allow-headers')).toBe('authorization, apikey, content-type');
+    expect(response.headers.get('cache-control')).toBe('no-store');
+  }
+  expect(h.state.reads).toEqual([]);
+  expect(h.state.writes).toEqual([]);
+});
+
 test('admin endpoint reads scoped columns only, pages all rows and does not write',async()=>{
   const own=[fixtureLink({expires_at:null,token_hash:'mock-private-hash'}),fixtureLink()];
   const foreign=fixtureLink({organization_id:'other-org'});

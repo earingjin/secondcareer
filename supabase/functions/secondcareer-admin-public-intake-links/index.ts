@@ -241,8 +241,7 @@ async function update(admin: any, organizationId: string, body: Record<string, u
 
 export async function handleAdminPublicIntakeLinks(req: Request) {
   if (req.method === 'OPTIONS') {
-    const status = new URL(req.url).searchParams.size ? 400 : 204;
-    return new Response(null, {status, headers:{...headers,'Access-Control-Allow-Methods':methods}});
+    return new Response(null, {status:204, headers:{...headers,'Access-Control-Allow-Methods':methods}});
   }
   let response: Response;
   try {

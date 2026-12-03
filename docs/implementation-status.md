@@ -1,5 +1,17 @@
 # 요구사항별 구현 현황 점검
 
+## 2026-12-03 STEP 3-D-3C CORS 수정 및 배포 이력
+
+기준 `232ce430746d75467471e87842d1c16c51f76613` 위 작업본. REQ-A-001·004 링크 관리에서 OPTIONS는 쿼리와 무관하게 본문 없는 204를 반환한다. 실제 요청의 인증·쿼리 검증은 유지한다. 실제 핸들러 사전 요청과 기존 관리 조회·권한·화면 회귀를 포함해 `admin-intake-link-management` 19건과 `admin-public-intake-links` 11건 통과(종료 0). 기존 44건 기준선과 상태 집계는 유지한다.
+
+사용자 전달 실제 Supabase 적용 이력(2026-12-03):
+
+- 3-D-2 원본 ZIP 백업 및 무결성 확인 완료.
+- 3-D-3A `read` v8, `save-draft` v8 배포. 실제 GET·POST 410, OPTIONS 204 확인.
+- 3-D-3B `login` v8, `account` v11, `assessment` v15 배포. 전체 23개 원본 일치, DB 12개 테이블 내용 해시 유지.
+- 3-D-3C `admin-projects` v1, `admin-companies` v6, `admin-participant-assignment` v4, `admin-directory` v7 배포. 전체 20개 원본 일치, DB 12개 테이블 내용 해시 유지.
+- `admin-public-intake-links` v2는 CORS 결함으로 신규 배포 보류. `admin-counselors` v3은 상담사 상태 관리 플래그 확인 전 배포 보류. 실제 로그인·관리자 화면·권한 회수 통합 검증 대기. 이번 수정 코드는 실제 배포하지 않았다.
+
 ## 2026-12-03 STEP 3-D-2 구형 Edge 경로 종료
 
 기준 `a696d594225f0f9e4f95765c9b07868acea2ec85` 위 작업본. REQ-C-008의 직접 API 경로와 관련된 보안 보완이다. 기존 44건 기준선과 요구사항별 판정·역할별 집계는 유지한다.
