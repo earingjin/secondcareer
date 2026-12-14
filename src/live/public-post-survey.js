@@ -18,15 +18,20 @@ const ERRORS={
   MATCH_FAILED:'입력하신 정보와 일치하는 사전진단 기록을 찾지 못했습니다. 사전진단 때 입력한 이름·휴대전화번호·생년월일을 확인해 주세요. 계속 연결되지 않으면 담당 상담사 또는 운영 담당자에게 문의해 주세요.',
   RATE_LIMITED:'시도 횟수가 많습니다. 잠시 후(약 1시간 뒤) 다시 시도해 주세요. 계속 연결되지 않으면 담당 상담사 또는 운영 담당자에게 문의해 주세요.',
   ALREADY_SUBMITTED:'이미 사후진단을 제출하셨습니다. 제출한 응답은 수정할 수 없습니다.',
-  NOT_FOUND:'링크가 만료되었거나 사용할 수 없는 상태입니다. 담당 상담사 또는 운영 담당자에게 문의해 주세요.',
-  CONFLICT:'다른 화면에서 응답이 변경되었습니다. 처음부터 본인 확인을 다시 진행하면 저장된 응답을 이어서 작성할 수 있습니다.',
+  NOT_FOUND:'링크가 만료되었거나 사용할 수 없는 상태입니다. 저장된 임시 응답은 삭제되지 않았습니다. 담당 상담사 또는 운영 담당자에게 문의해 주세요.',
+  CONFLICT:'다른 화면이나 기기에서 응답이 먼저 저장되었습니다. 어느 응답을 사용할지 선택해 주세요.',
   LOCKED:'이미 제출이 완료되어 응답을 수정할 수 없습니다.',
   REQUEST_REUSED:'요청을 처리하지 못했습니다. 화면을 새로 열어 다시 시도해 주세요.',
   NOT_CONFIGURED:'지금은 사후진단을 진행할 수 없습니다. 담당자에게 문의해 주세요.',
   ANSWERS_INCOMPLETE:'응답하지 않은 문항이 있습니다. 모든 문항에 응답해 주세요.'
 };
-// phase: loading | identity | items | sat | confirm | done | error
+// phase: loading | identity | items | sat | confirm | conflict | done | error
 let phase='loading',message='',capability=null,version=0,dirty=false,timer=null,saving=null,pending=null,submitting=false,matching=false,satIssues=[],formError='',identity={name:'',phone:'',birthDate:''};
+// saveFailed: the last draft save did not reach the server. It is cleared only by a confirmed save, so
+// "saved" is never shown for a failed save. conflict: { server, back } while the participant chooses.
+let saveFailed=false,conflict=null,autoRetries=0,unconfirmed=[];// unconfirmed: answers of saves sent but not confirmed since the last confirmed save
+const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
+const same=(a,b)=>JSON.stringify(stable(a))===JSON.stringify(stable(b));
 const view=createSurveyView({anonymous:true,missing:()=>[],pname:()=>''});
 const root=()=>document.getElementById('app');
 function persist(){sessionStorage.setItem(storageKey,JSON.stringify(capability))}
@@ -40,7 +45,7 @@ async function api(action,extra={}){
      (data.answers!==undefined&&(!validPost(data.answers?.post)||!validSat(data.answers?.sat))))throw Error('서버 응답을 확인하지 못했습니다.');
   return data;
 }
-function resetSession(){sessionStorage.removeItem(storageKey);capability=null;version=0;dirty=false;pending=null;clearTimeout(timer)}
+function resetSession(){sessionStorage.removeItem(storageKey);capability=null;version=0;dirty=false;pending=null;saveFailed=false;conflict=null;unconfirmed=[];clearTimeout(timer)}
 function identityForm(){
   const f=identity;
   return `<div class="narrow"><div class="card" id="post-identity"><h2>사후진단 본인 확인</h2>
@@ -53,7 +58,7 @@ function identityForm(){
   <div class="acts"><button class="btn" id="post-match" onclick="postMatch()" ${matching?'disabled':''}>${matching?'확인하고 있습니다…':'본인 확인하고 시작'}</button></div></div></div>`;
 }
 function confirmView(){
-  return `<div class="narrow mobile-survey" style="padding-top:20px"><div class="card"><h2>최종 제출 확인</h2><p>사후 진단 ${ITEM_COUNT}문항과 만족도 응답을 모두 확인했습니다. 제출하면 응답을 수정할 수 없습니다.</p><p id="post-save-status" class="hintline" role="status">${esc(message)}</p>${message&&phase==='confirm'&&!submitting&&formError?`<p role="alert" class="qerr">${esc(formError)}</p>`:''}<div class="acts"><button class="btn ghost" onclick="backPostConfirm()" ${submitting?'disabled':''}>이전</button><button class="btn mint" onclick="submitPost()" ${submitting?'disabled':''}>최종 제출</button></div></div></div>`;
+  return `<div class="narrow mobile-survey" style="padding-top:20px"><div class="card"><h2>최종 제출 확인</h2><p>사후 진단 ${ITEM_COUNT}문항과 만족도 응답을 모두 확인했습니다. 제출하면 응답을 수정할 수 없습니다.</p><p id="post-save-status" class="hintline" role="status">${esc(message)}</p>${phase==='confirm'&&!submitting&&formError?`<p role="alert" class="qerr">${esc(formError)}</p>`:''}<div class="acts"><button class="btn ghost" onclick="backPostConfirm()" ${submitting?'disabled':''}>이전</button><button class="btn mint" onclick="submitPost()" ${submitting?'disabled':''}>최종 제출</button></div></div></div>`;
 }
 const noDevNote=h=>h.replace(/<p class="hintline">개발용 화면입니다\.[^<]*<\/p>/,'');
 function render(){
@@ -63,23 +68,61 @@ function render(){
   else if(phase==='items')el.innerHTML=noDevNote(view.vPost(message));
   else if(phase==='sat')el.innerHTML=view.vSat(satIssues,message);
   else if(phase==='confirm')el.innerHTML=confirmView();
+  else if(phase==='conflict')el.innerHTML=conflictView();
   else el.innerHTML=`<div class="narrow"><div class="card"><p role="alert">${esc(message||'사후진단을 불러오고 있습니다.')}</p>${phase==='error'?'<button class="btn" onclick="postRetry()">다시 확인</button>':''}</div></div>`;
 }
-function badge(){const e=document.getElementById('post-save-status');if(e)e.textContent=message}
+function badge(){const e=document.getElementById('post-save-status');if(e){e.textContent=message;e.setAttribute('role',saveFailed?'alert':'status')}}
+function conflictView(){
+  return `<div class="narrow"><div class="card" id="post-conflict"><h2>저장된 응답이 다릅니다</h2><p role="alert">${esc(message)}</p><p class="hintline">다른 곳에서 저장한 응답을 불러오면 지금 화면에서 바꾼 내용은 사라집니다. 이 화면의 응답을 유지하면 다른 곳에서 저장한 응답이 이 화면의 응답으로 바뀝니다.</p><div class="acts"><button class="btn ghost" id="post-conflict-server" onclick="useServerAnswers()">저장된 응답 불러오기</button><button class="btn" id="post-conflict-local" onclick="keepLocalAnswers()">이 화면의 응답 유지</button></div></div></div>`;
+}
 const payload=()=>({post:[...S.user.post],...(Object.keys(S.user.sat||{}).length?{sat:structuredClone(S.user.sat)}:{})});
 function touch(){dirty=true;message='사후 응답 저장 대기 중';badge();clearTimeout(timer);timer=setTimeout(()=>flush().catch(()=>{}),700)}
+// A failed or unconfirmed save keeps the newest answers dirty. A retry sends the CURRENT answers; the old request id is
+// reused only when the answers are unchanged (so a lost response is not applied twice), never with stale answers.
 async function flush(){
   clearTimeout(timer);
   if(saving){await saving;if(dirty)return flush();return}
   if(!dirty||!capability)return;
-  if(!pending)pending={requestId:crypto.randomUUID(),version,answers:payload()};
-  const request=pending;dirty=false;message='사후 응답을 임시저장하고 있습니다…';badge();
+  const answers=payload();
+  if(!pending||pending.version!==version||!same(pending.answers,answers))pending={requestId:crypto.randomUUID(),version,answers};
+  const request=pending;if(!unconfirmed.some(a=>same(a,request.answers)))unconfirmed.push(request.answers);
+  dirty=false;saveFailed=false;message='사후 응답을 임시저장하고 있습니다…';badge();
   saving=(async()=>{
-    try{const d=await api('draft',request);if(d.status!=='draft')throw Error('임시저장 상태를 확인해 주세요.');version=d.version;pending=null;message=dirty?'새 사후 응답 저장 대기 중':'사후 응답 임시저장 완료';badge()}
-    catch(e){dirty=true;if(e.code==='CONFLICT'||e.code==='LOCKED'||e.code==='NOT_FOUND'){pending=null;dirty=false;phase=e.code==='LOCKED'?'done':'error';message=e.message;render()}else{message=e.message;badge()}throw e}
+    try{
+      const d=await api('draft',request);
+      if(d.status!=='draft')throw Error('임시저장 상태를 확인해 주세요.');
+      version=d.version;pending=null;unconfirmed=[];saveFailed=false;autoRetries=0;message=dirty?'새 사후 응답 저장 대기 중':'사후 응답 임시저장 완료';badge();
+    }catch(e){
+      dirty=true;
+      if(e.code==='LOCKED'){dirty=false;pending=null;phase='done';message=e.message;render()}
+      else if(e.code==='NOT_FOUND'){pending=null;saveFailed=true;phase='error';message=e.message;render()}
+      else if(e.code==='CONFLICT'||e.code==='REQUEST_REUSED'){await resolveConflict(e)}
+      else{saveFailed=true;message='임시저장하지 못했습니다. '+e.message+' 응답은 이 화면에 남아 있으며 다시 저장해야 서버에 보관됩니다.';badge()}
+      throw e;
+    }
     finally{saving=null}
   })();
   await saving;
+}
+// The saved version moved (another screen, another device, or a lost response). Read the server draft: if it is what this
+// screen already holds, just continue; otherwise let the participant choose which answers to keep. Nothing is overwritten silently.
+// A server draft equal to one of this screen's unconfirmed saves is its own earlier save whose response was lost, not someone else's change.
+async function resolveConflict(cause){
+  pending=null;
+  let d;
+  try{d=await api('read')}catch(e){saveFailed=true;message='저장된 응답을 확인하지 못했습니다. '+e.message;badge();return}
+  version=d.version;
+  if(d.status==='submitted'){dirty=false;phase='done';render();return}
+  const local=payload();
+  if(!d.answers||same(d.answers,local)||unconfirmed.some(a=>same(a,d.answers))){
+    // Nothing newer than this screen (typically a response lost on the way back): keep the current answers and save again.
+    dirty=true;
+    if(autoRetries<2){autoRetries++;saveFailed=false;message='저장 버전을 맞춰 다시 저장하고 있습니다…';badge();clearTimeout(timer);timer=setTimeout(()=>flush().catch(()=>{}),0)}
+    else{saveFailed=true;message='저장 버전을 맞췄습니다. 다시 저장해 주세요.';badge()}
+    return;
+  }
+  conflict={server:d.answers,back:phase==='conflict'?'items':phase};
+  phase='conflict';message=ERRORS[cause?.code==='REQUEST_REUSED'?'CONFLICT':cause?.code]||ERRORS.CONFLICT;render();
 }
 function enter(answers){
   S.user={post:answers?.post?[...answers.post]:Array(ITEM_COUNT).fill(null),sat:answers?.sat?structuredClone(answers.sat):{},status:'submitted'};
@@ -139,8 +182,20 @@ window.nextPost=()=>{
   if(left){message=`응답하지 않은 문항이 ${left}개 있습니다.`;render();return}
   S.user.sat||={};satIssues=[];phase='sat';S.pstep=2;render();window.scrollTo(0,0);
 };
-window.leavePost=()=>{void flush().catch(()=>{}).finally(()=>{message='임시저장되었습니다. 같은 링크에서 본인 확인 후 이어서 작성할 수 있습니다.';render()})};
+// "Saved" is shown only when the server confirmed the newest answers. A failed save stays visible and keeps the answers.
+window.leavePost=()=>{void (async()=>{
+  try{dirty=true;await flush()}catch{}
+  if(phase==='conflict'||phase==='done'||phase==='error')return;
+  message=!dirty&&!pending&&!saveFailed?'임시저장되었습니다. 같은 링크에서 본인 확인 후 이어서 작성할 수 있습니다.':'임시저장하지 못했습니다. 응답은 이 화면에 남아 있으니 연결을 확인한 뒤 다시 저장해 주세요.';
+  render();
+})()};
 window.savePost=async()=>{try{dirty=true;await flush()}catch{}};
+window.useServerAnswers=()=>{if(phase!=='conflict'||!conflict)return;const server=conflict.server;conflict=null;dirty=false;pending=null;unconfirmed=[];saveFailed=false;enter(server)};
+window.keepLocalAnswers=()=>{
+  if(phase!=='conflict'||!conflict)return;
+  phase=conflict.back;conflict=null;dirty=true;saveFailed=false;message='이 화면의 응답으로 저장하고 있습니다…';render();
+  void flush().catch(()=>{});
+};
 window.backPost=()=>{if(phase==='sat'){phase='items';S.pstep=1;render()}};
 window.backPostConfirm=()=>{if(phase==='confirm'&&!submitting){phase='sat';S.pstep=2;render()}};
 const SAT_SCORE_KEYS=['q1','q2','q3a','q3b','q3c','q5fit'],SAT_CHOICE_KEYS=['d32','d33','d34','d35','q7'];
@@ -171,10 +226,12 @@ window.submitPost=async()=>{
   try{
     dirty=true;await flush();
     const request={requestId:capability.submitRequestId||crypto.randomUUID(),version,answers:payload()};capability.submitRequestId=request.requestId;persist();
-    let d;try{d=await api('submit',request)}catch(e){try{d=await api('status')}catch{}if(d?.status!=='submitted')throw e}
+    let d;try{d=await api('submit',request)}catch(e){
+      if(e.code==='CONFLICT'){submitting=false;await resolveConflict(e);return}
+      try{d=await api('status')}catch{}if(d?.status!=='submitted')throw e}
     if(d.status!=='submitted')throw Error('제출 결과를 확인하지 못했습니다.');
     version=d.version;dirty=false;pending=null;phase='done';
-  }catch(e){message='';formError=e.message||'제출하지 못했습니다. 다시 시도해 주세요.'}
+  }catch(e){if(phase!=='conflict'){message='';formError=e.code==='CONFLICT'?'저장된 응답과 버전을 맞췄습니다. 내용을 확인한 뒤 다시 제출해 주세요.':e.message||'제출하지 못했습니다. 다시 시도해 주세요.'}}
   finally{submitting=false;render()}
 };
 void initialize();

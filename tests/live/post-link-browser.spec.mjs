@@ -12,7 +12,9 @@ const LINK=randomUUID();
 const ID={name:'김철수',phone:'010-1234-5678',birthDate:'1985-03-07'};
 
 async function setup(page,{match=true,existingDraft=null,submitted=false}={}){
-  const state={requests:[],version:0,answers:existingDraft,status:submitted?'submitted':'draft',sessions:new Map()};
+  // failDraft: network failures before the server sees a write. loseResponse: the server APPLIES a write but the response is lost.
+  // seen: request ids already applied (an exact retry replays the current state, like the real function).
+  const state={requests:[],version:0,answers:existingDraft,status:submitted?'submitted':'draft',sessions:new Map(),failDraft:0,loseResponse:0,notFound:false,seen:new Set()};
   const errors=[];page.on('pageerror',e=>errors.push(String(e)));
   await page.route('**/main.js',route=>route.fulfill({contentType:'text/javascript',body:"import './live/public-post-survey.js';"}));
   await page.route('https://tafrbtqjlrokdnhudswb.supabase.co/**',async route=>{
@@ -31,7 +33,12 @@ async function setup(page,{match=true,existingDraft=null,submitted=false}={}){
     if(state.sessions.get(b.sessionId)!==b.accessToken)return send(403,{error:'NOT_FOUND'});
     if(b.action==='read')return send(200,{sessionId:b.sessionId,status:state.status,version:state.version,expiresAt:'2030-01-01T00:00:00Z',...(state.status==='draft'&&state.answers?{answers:state.answers}:{})});
     if(b.action==='status')return send(200,{sessionId:b.sessionId,status:state.status,version:state.version,expiresAt:'2030-01-01T00:00:00Z',...(state.status==='submitted'?{submittedAt:'2030-01-01T00:00:00Z'}:{})});
+    if(state.notFound)return send(403,{error:'NOT_FOUND'});
+    if(state.failDraft>0){state.failDraft--;return route.abort()}
+    if(state.seen.has(b.requestId))return send(200,{sessionId:b.sessionId,status:state.status,version:state.version,expiresAt:null,...(state.status==='submitted'?{submittedAt:'2030-01-01T00:00:00Z'}:{})});
     if(b.version!==state.version)return send(409,{error:'CONFLICT'});
+    state.seen.add(b.requestId);
+    if(state.loseResponse>0){state.loseResponse--;state.answers=b.answers;state.version++;return route.abort()}
     state.answers=b.answers;state.version++;
     if(b.action==='submit'){state.status='submitted';return send(200,{sessionId:b.sessionId,status:'submitted',version:state.version,expiresAt:null,submittedAt:'2030-01-01T00:00:00Z'})}
     return send(200,{sessionId:b.sessionId,status:'draft',version:state.version,expiresAt:null});
@@ -132,4 +139,92 @@ test('the identity form fits a 375px screen',async({page})=>{
   await page.setViewportSize({width:375,height:800});await setup(page);
   await expect(page.getByRole('heading',{name:'사후진단 본인 확인'})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+});
+
+// --- STEP 4 follow-up: save failures, lost responses and version conflicts -----------------------------------------
+const answerOne=(page,i,score)=>page.locator('#post-q-'+i).getByRole('radio').nth(score-1).click();
+test('a failed draft save is never reported as saved, keeps the answers and succeeds on retry with the newest answers',async({page})=>{
+  const {state,errors}=await setup(page);
+  await fillIdentity(page);
+  state.failDraft=2;
+  await answerOne(page,0,4);
+  await expect(page.locator('#post-save-status')).toContainText('임시저장하지 못했습니다');
+  // "Later" must not claim a save that did not happen.
+  await page.getByRole('button',{name:'나중에 하기'}).click();
+  await expect(page.locator('#post-save-status')).toContainText('임시저장하지 못했습니다');
+  await expect(page.locator('body')).not.toContainText('임시저장되었습니다');
+  expect(state.answers).toBeNull();
+  // The participant keeps answering; the retry must carry BOTH answers, not the stale first request.
+  await answerOne(page,1,2);
+  await expect.poll(()=>state.answers?.post.slice(0,2)).toEqual([4,2]);
+  await expect(page.locator('#post-save-status')).toContainText('임시저장 완료');
+  const writes=state.requests.filter(r=>r.action==='draft');
+  expect(new Set(writes.map(r=>r.requestId)).size).toBeGreaterThan(1);
+  await page.getByRole('button',{name:'나중에 하기'}).click();
+  await expect(page.locator('#post-save-status')).toContainText('임시저장되었습니다');
+  expect(errors).toEqual([]);
+});
+test('a lost response is retried with the same request when nothing changed, and without a conflict screen when answers changed',async({page})=>{
+  const {state}=await setup(page);
+  await fillIdentity(page);
+  state.loseResponse=1;
+  await answerOne(page,0,5);
+  await expect(page.locator('#post-save-status')).toContainText('임시저장하지 못했습니다');
+  expect(state.answers.post[0]).toBe(5);const firstVersion=state.version;
+  // Unchanged answers: the exact retry replays the stored state (same request id), no second write.
+  await page.getByRole('button',{name:'지금 임시저장'}).click();
+  await expect(page.locator('#post-save-status')).toContainText('임시저장 완료');
+  const drafts=state.requests.filter(r=>r.action==='draft');
+  expect(drafts.at(-1).requestId).toBe(drafts.at(-2).requestId);expect(state.version).toBe(firstVersion);
+  // Lost response again, then a changed answer: the server holds this screen's own earlier save, so no conflict choice is shown.
+  state.loseResponse=1;await answerOne(page,1,3);
+  await expect(page.locator('#post-save-status')).toContainText('임시저장하지 못했습니다');
+  await answerOne(page,2,2);
+  await expect.poll(()=>state.answers?.post.slice(0,3)).toEqual([5,3,2]);
+  await expect(page.locator('#post-conflict')).toHaveCount(0);
+  await expect(page.locator('#post-save-status')).toContainText('임시저장 완료');
+});
+test('a change saved elsewhere asks which answers to keep; nothing is overwritten silently',async({page})=>{
+  const {state}=await setup(page);
+  await fillIdentity(page);
+  await answerOne(page,0,4);await expect.poll(()=>state.answers?.post[0]).toBe(4);
+  // Another screen saves a different draft behind this one.
+  state.answers={post:[1,1,...Array(13).fill(null)]};state.version++;
+  await answerOne(page,2,5);
+  await expect(page.locator('#post-conflict')).toBeVisible();
+  await expect(page.locator('#post-conflict')).toContainText('다른 곳에서 저장한 응답을 불러오면 지금 화면에서 바꾼 내용은 사라집니다');
+  expect(state.answers.post[2]).toBeNull();
+  // Choose the saved answers: this screen shows them and the other draft is untouched.
+  await page.locator('#post-conflict-server').click();
+  await expect(page.locator('#post-q-0').getByRole('radio').nth(0)).toHaveAttribute('aria-checked','true');
+  await expect(page.locator('#post-q-2').getByRole('radio').nth(4)).toHaveAttribute('aria-checked','false');
+  expect(state.answers.post.slice(0,3)).toEqual([1,1,null]);
+  // Conflict again, then keep this screen's answers: they replace the saved draft only after that explicit choice.
+  state.answers={post:[2,2,...Array(13).fill(null)]};state.version++;
+  await answerOne(page,3,3);
+  await expect(page.locator('#post-conflict')).toBeVisible();
+  await page.locator('#post-conflict-local').click();
+  await expect.poll(()=>state.answers?.post.slice(0,4)).toEqual([1,1,null,3]);
+  await expect(page.locator('#post-conflict')).toHaveCount(0);
+});
+test('a link that stops accepting saves keeps the saved draft and says so, without a success message',async({page})=>{
+  const {state}=await setup(page);
+  await fillIdentity(page);
+  await answerOne(page,0,4);await expect.poll(()=>state.answers?.post[0]).toBe(4);
+  state.notFound=true;
+  await answerOne(page,1,3);
+  await expect(page.getByRole('alert')).toContainText('저장된 임시 응답은 삭제되지 않았습니다');
+  await expect(page.locator('body')).not.toContainText('임시저장 완료');
+  expect(state.answers.post[0]).toBe(4);
+});
+test('a final submit that fails shows the reason and does not complete',async({page})=>{
+  const {state}=await setup(page);
+  await fillIdentity(page);await answerAll(page,4);
+  await page.getByRole('button',{name:/다음 · 사후 만족도/}).click();await completeSat(page);
+  await expect(page.getByRole('heading',{name:'최종 제출 확인'})).toBeVisible();
+  state.notFound=true;
+  await page.getByRole('button',{name:'최종 제출'}).click();
+  await expect(page.getByRole('alert').first()).toBeVisible();
+  await expect(page.getByRole('heading',{name:'사후진단 제출이 완료되었습니다'})).toHaveCount(0);
+  expect(state.status).toBe('draft');
 });

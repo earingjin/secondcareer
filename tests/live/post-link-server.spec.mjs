@@ -194,8 +194,8 @@ test.describe('SQL review (static; the SQL has not been run)',()=>{
   expect(fn).toMatch(/exception when others then[\s\S]*STORAGE_UNAVAILABLE/);
  });
  test('tables and functions are server-only and the counselor/Data API is closed at the database',()=>{
-  for(const t of ['post_link_sessions','post_link_requests','post_link_limits'])expect(sql).toContain(`alter table public.${t} enable row level security`);
-  expect(sql).toMatch(/revoke all on public\.post_link_sessions, public\.post_link_requests, public\.post_link_limits from public, anon, authenticated/);
+  for(const t of ["post_link_sessions","post_link_requests","post_link_limits","post_link_events"])expect(sql).toContain(`alter table public.${t} enable row level security`);
+  expect(sql).toMatch(/revoke all on public\.post_link_sessions, public\.post_link_requests, public\.post_link_limits, public\.post_link_events from public, anon, authenticated/);
   expect(sql).toMatch(/revoke all on function public\.secondcareer_post_link_v1\([^)]*\) from public, anon, authenticated/);
   expect(sql).toMatch(/grant execute on function public\.secondcareer_post_link_v1\([^)]*\) to service_role/);
   expect(sql).toMatch(/create policy assessments_post_server_only on public\.assessments as restrictive for all to anon, authenticated\s+using \(phase <> 'post'\) with check \(phase <> 'post'\)/);
@@ -203,5 +203,53 @@ test.describe('SQL review (static; the SQL has not been run)',()=>{
  });
  test('only syntax-valid constructs: no schema-qualified coalesce/least/greatest/normalize (special SQL syntax PostgreSQL rejects when qualified)',()=>{
   expect(sql).not.toMatch(/pg_catalog\.(coalesce|least|greatest|nullif|normalize)\(/);
+ });
+});
+
+// STEP 4 follow-up: the SQL changes are reviewed statically here (PostgreSQL was not available).
+test.describe('SQL review: active targets, hand-over, audit and activation block (static; not executed)',()=>{
+ const sql=fs.readFileSync('supabase/proposals/b01-post-identity-link.sql','utf8');
+ const code=sql.split('\n').filter(l=>!/^\s*--/.test(l)).join('\n');
+ const fn=code.slice(code.indexOf('create function public.secondcareer_post_link_v1'),code.indexOf('revoke all on function public.secondcareer_post_link_v1'));
+ test('the DB-level activation block stays: the proposal never drops the post-disabled constraint (only a commented, separately approved step)',()=>{
+  expect(code).not.toMatch(/drop constraint[^;]*public_intake_links_post_disabled/);
+  expect(sql).toMatch(/활성화 단계[\s\S]*drop constraint public_intake_links_post_disabled/);
+ });
+ test('link target AND participant classification must be active companies/projects, checked on match and on every read/write',()=>{
+  expect(code).toMatch(/create function public\.secondcareer_post_targets_active\(p_org uuid, p_company uuid, p_project uuid\) returns boolean/);
+  const helper=code.slice(code.indexOf('create function public.secondcareer_post_targets_active'),code.indexOf('create table public.post_link_sessions'));
+  expect(helper).toMatch(/client_companies where organization_id = p_org and id = p_company and status = 'active' for share/);
+  expect(helper).toMatch(/client_projects\s+where organization_id = p_org and company_id = p_company and id = p_project and status = 'active' for share/);
+  expect(helper).not.toMatch(/security definer/);
+  expect(fn).toContain('public.secondcareer_post_targets_active(l.organization_id, l.company_id, l.project_id)');
+  expect((fn.match(/public\.secondcareer_post_targets_active\(part\.organization_id, part\.company_id, part\.project_id\)/g)||[]).length).toBe(2);
+  // The match branch hides an inactive participant behind the same MATCH_FAILED; the write branch uses NOT_FOUND.
+  expect(fn).toMatch(/secondcareer_post_targets_active\(part\.organization_id[\s\S]{0,120}'MATCH_FAILED'/);
+ });
+ test('a successful match hands the draft over: older draft sessions of the participant end, the new one starts from the latest draft',()=>{
+  expect(fn).toMatch(/update public\.post_link_sessions set expires_at = ts\s+where participant_id = candidates\[1\] and id <> s\.id and status = 'draft' and expires_at > ts/);
+  expect(fn).toMatch(/update public\.post_link_sessions set seen_at = post_row\.updated_at where id = s\.id/);
+ });
+ test('read re-bases the session on the latest server draft so a conflict can be resolved explicitly; writes still need version AND seen_at to match',()=>{
+  expect(fn).toMatch(/if p_action = 'read' and \(post_row\.id is null or post_row\.status = 'draft'\) then\s+update public\.post_link_sessions set seen_at = post_row\.updated_at/);
+  expect(fn).toMatch(/p_version is null or p_version <> s\.version[\s\S]*post_row\.updated_at is distinct from s\.seen_at/);
+ });
+ test('audit events record who/what/when without personal data or answer text, are written in the same transaction, and cannot be deleted by the service role',()=>{
+  const table=code.slice(code.indexOf('create table public.post_link_events'),code.indexOf('create table public.post_link_limits'));
+  for(const column of ['link_id','session_id','participant_id','action','version','answers_digest','had_draft','superseded'])expect(table).toContain(column);
+  expect(table.replace('generated always as identity','')).not.toMatch(/answers jsonb|\bname\b|phone|birth|identity|p_key/i);
+  expect(table).toMatch(/answers_digest text check \(answers_digest is null or answers_digest ~ '\^\[0-9a-f\]\{64\}\$'\)/);
+  expect(fn).toMatch(/insert into public\.post_link_events\(link_id, session_id, participant_id, action, version, had_draft, superseded\)[\s\S]*'match'/);
+  expect(fn).toMatch(/insert into public\.post_link_events\(link_id, session_id, participant_id, action, version, answers_digest\)[\s\S]*sha256\(pg_catalog\.convert_to\(p_answers::text/);
+  // Inside the block whose exception handler rolls everything back together.
+  expect(fn.indexOf('insert into public.post_link_events')).toBeGreaterThan(fn.indexOf('begin\n    if p_action'));
+  expect(code).toMatch(/grant select, insert on public\.post_link_events to service_role/);
+  expect(code).not.toMatch(/grant [^;]*delete[^;]*post_link_events/);
+ });
+ test('retention cleanup: needs at least 7 days, removes only expired draft sessions, their requests and old limit counters; keeps submitted sessions and audit events',()=>{
+  const cleanup=code.slice(code.indexOf('create function public.secondcareer_post_link_cleanup_v1'),code.indexOf('revoke all on function public.secondcareer_post_link_cleanup_v1'));
+  expect(cleanup).toMatch(/p_days < 7/);expect(cleanup).toMatch(/s\.status = 'draft' and s\.expires_at < cutoff/);
+  expect(cleanup).not.toMatch(/post_link_events|assessments|submitted/);
+  expect(code).toMatch(/revoke all on function public\.secondcareer_post_link_cleanup_v1\(integer\) from public, anon, authenticated/);
  });
 });

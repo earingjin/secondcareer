@@ -79,6 +79,10 @@ export function createAPI(onExpired,env=runtimeEnv()){
       if(path==='/functions/v1/secondcareer-admin-progress'&&response.status!==401){
         throw Error(response.status===403?'진단 현황을 조회할 권한이 없습니다.':'진단 현황을 불러오지 못했습니다. 잠시 후 새로 조회해 주세요.');
       }
+      if(path.startsWith('/functions/v1/secondcareer-admin-post-compare?')&&response.status!==401){
+        const compareMessages={400:'비교 요청을 확인해 주세요.',403:'사전·사후 최종 제출이 모두 완료되고 조회 권한이 있는 참여자만 비교할 수 있습니다.',503:'사후진단 비교 기능을 사용할 수 없습니다. 운영 설정을 확인해 주세요.'};
+        throw Error(compareMessages[response.status]||'사전·사후 비교를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
+      }
       if(path.startsWith('/functions/v1/secondcareer-admin-report?')&&response.status!==401){
         const reportMessages={400:'보고서 종류 또는 조회 요청을 확인해 주세요.',403:'보고서를 조회할 권한이 없거나 최종 제출이 완료되지 않았습니다.'};
         throw Error(reportMessages[response.status]||'보고서를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
@@ -203,6 +207,8 @@ export function createAPI(onExpired,env=runtimeEnv()){
     adminCompanyAggregate:companyId=>request('/functions/v1/secondcareer-admin-aggregate?companyId='+encodeURIComponent(companyId)),
     // REQ-A-005: the server re-checks the participant's organization and final submission.
     adminReport:(id,kind='c',companyId=null)=>{if(!['c','p','i'].includes(kind))throw Error('보고서 종류를 확인해 주세요.');return request('/functions/v1/secondcareer-admin-report?id='+encodeURIComponent(id)+'&kind='+kind+(companyId?'&companyId='+encodeURIComponent(companyId):''))},
+    // REQ-C-010: administrator-only. The server re-checks organization/company scope and that both sides are final.
+    adminPostCompare:(id,companyId=null)=>request('/functions/v1/secondcareer-admin-post-compare?id='+encodeURIComponent(id)+(companyId?'&companyId='+encodeURIComponent(companyId):'')),
     postDraft:()=>{if(passwordChangeRequired)throw Error('먼저 임시 비밀번호를 변경해 주세요.');return request('/functions/v1/secondcareer-assessment?phase=post')},
     write:(action,body)=>{if(passwordChangeRequired)throw Error('먼저 임시 비밀번호를 변경해 주세요.');return request('/functions/v1/secondcareer-assessment',{body:{action,...body}})},
     report:(id,kind='c')=>{if(passwordChangeRequired)throw Error('먼저 임시 비밀번호를 변경해 주세요.');if(!['c','p','i'].includes(kind))throw Error('보고서 종류를 확인해 주세요.');return request('/functions/v1/secondcareer-assessment?id='+encodeURIComponent(id)+'&kind='+kind)},

@@ -185,6 +185,34 @@ async function writePostSubmit(db,actor,part,pre,body){
  if(!data||data.status!=='submitted'||!validTime(data.updated_at)||!validTime(data.submitted_at)||!sameAnswers(data.answers,answers))return out({error:'SUBMIT_UNCONFIRMED'},500);
  return out({status:'submitted',answers,updatedAt:data.updated_at,submittedAt:data.submitted_at});
 }
+// Which ACTIVE no-login post link applies to each of the counselor's participants: a project link for the participant's
+// project first, otherwise an organization-wide link. The link must be a post link, enabled, unexpired, and its company/project active.
+// Any lookup problem yields no guidance (null per participant); it never blocks the counselor list.
+async function postLinkGuidance(db,organizationId,participantIds){
+ try{
+  const {data:links,error}=await db.from('public_intake_links').select('id,company_id,project_id,expires_at,created_at').eq('organization_id',organizationId).eq('phase','post').eq('enabled',true).order('created_at',{ascending:false});
+  if(error||!Array.isArray(links))return {};
+  const now=Date.now(),live=links.filter(l=>!l.expires_at||Date.parse(l.expires_at)>now);
+  if(!live.length)return {};
+  const {data:companies,error:ce}=await db.from('client_companies').select('id,status').eq('organization_id',organizationId);
+  const {data:projects,error:pe}=await db.from('client_projects').select('id,company_id,status').eq('organization_id',organizationId);
+  if(ce||pe||!Array.isArray(companies)||!Array.isArray(projects))return {};
+  const companyOn=new Set(companies.filter(c=>c.status==='active').map(c=>c.id)),projectOn=new Map(projects.filter(p=>p.status==='active').map(p=>[p.id,p.company_id]));
+  const usable=live.filter(l=>(!l.company_id||companyOn.has(l.company_id))&&(!l.project_id||projectOn.get(l.project_id)===l.company_id));
+  const result={};
+  for(const group of chunks(participantIds)){
+   const {data:rows,error:re}=await readAll(()=>db.from('participants').select('id,company_id,project_id').in('id',group),'id');
+   if(re)return {};
+   for(const p of rows){
+    if(p.company_id&&!companyOn.has(p.company_id))continue;
+    if(p.project_id&&projectOn.get(p.project_id)!==p.company_id)continue;
+    const link=usable.find(l=>l.project_id&&l.project_id===p.project_id&&l.company_id===p.company_id)||usable.find(l=>!l.company_id&&!l.project_id);
+    if(link)result[p.id]=link.id;
+   }
+  }
+  return result;
+ }catch{return {}}
+}
 Deno.serve(async(req)=>{
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers:h});
  if(!['GET','POST'].includes(req.method))return out({error:'METHOD_NOT_ALLOWED'},405);
@@ -207,6 +235,8 @@ Deno.serve(async(req)=>{
  // Counselors, participants and everyone else are refused here, before any data is read.
  if(req.method==='GET'&&new URL(req.url).searchParams.has('compare'))return out({error:'FORBIDDEN'},403);
  const postEnabled=Deno.env.get('SECONDCAREER_POST_DRAFT_ENABLED')==='true';
+ // STEP 4: counselor guidance for the no-login post link. Status and a link id only; never links' admin data or answers.
+ const postLinkEnabled=Deno.env.get('SECONDCAREER_POST_LINK_ENABLED')==='true';
  const participantQuery=()=>{
   let q=db.from('participants').select('id,display_name,counselor_user_id,phone,company_name,auth_user_id').eq('organization_id',me.organization_id);
   q=me.role==='participant'?q.eq('auth_user_id',user.id):q.eq('counselor_user_id',user.id);
@@ -251,16 +281,18 @@ Deno.serve(async(req)=>{
   }
   // Counselors see only post status and submission date here; answers come from ?compare= after submission.
   let postStatus,postApprovals,postApproved;
-  if(me.role==='counselor'&&postEnabled){
+  let postLinkIds=null;
+  if(me.role==='counselor'&&(postEnabled||postLinkEnabled)){
    postStatus=[];postApprovals=[];
    for(const group of chunks(ids)){const {data,error}=await readAll(()=>db.from('assessments').select('id,participant_id,status,submitted_at').in('participant_id',group).eq('phase','post'),'id');if(error)return out({error:'QUERY_FAILED'},500);postStatus.push(...data.map(a=>({participant_id:a.participant_id,status:a.status==='submitted'?'submitted':'draft',submitted_at:a.status==='submitted'?a.submitted_at:null})))}
    // Approval state only: who approved is not returned.
-   for(const group of chunks(ids)){const {data,error}=await readAll(()=>db.from('post_approvals').select('participant_id,approved_at,source').in('participant_id',group),'participant_id');if(error)return out({error:'QUERY_FAILED'},500);postApprovals.push(...data.map(a=>({participant_id:a.participant_id,approved_at:a.approved_at,source:a.source==='backfill'?'backfill':'counselor'})))}
+   if(postEnabled)for(const group of chunks(ids)){const {data,error}=await readAll(()=>db.from('post_approvals').select('participant_id,approved_at,source').in('participant_id',group),'participant_id');if(error)return out({error:'QUERY_FAILED'},500);postApprovals.push(...data.map(a=>({participant_id:a.participant_id,approved_at:a.approved_at,source:a.source==='backfill'?'backfill':'counselor'})))}
   }
+  if(me.role==='counselor'&&postLinkEnabled)postLinkIds=await postLinkGuidance(db,me.organization_id,ids);
   if(me.role==='participant'&&postEnabled&&parts.length===1){
    const {data,error}=await readApproval(db,parts[0].id);if(error)return out({error:'QUERY_FAILED'},500);postApproved=!!data;
   }
-  return out({profile:{role:me.role,display_name:me.display_name},participants:participantList,counselors,...(postStatus?{postAssessments:postStatus,postApprovals}:{}),...(postApproved!==undefined?{postApproved}:{}),
+  return out({profile:{role:me.role,display_name:me.display_name},participants:participantList,counselors,...(postStatus?{postAssessments:postStatus,...(postEnabled?{postApprovals}:{}),postLinkEnabled,...(postLinkIds?{postLinks:postLinkIds}:{})}:{}),...(postApproved!==undefined?{postApproved}:{}),
    assessments:assessments.map(a=>({id:a.id,participant_id:a.participant_id,phase:a.phase,status:a.status,
     answers:{reg:a.answers.reg||{careers:[{},{},{}]},goal:a.answers.goal||{},expect:a.answers.expect||{},done:a.answers.done||{},pre:a.answers.pre||Array(ITEM_COUNT).fill(null)},
     dateOfAssessment:a.answers.preDate||null,updated_at:a.updated_at,submitted_at:a.submitted_at}))});

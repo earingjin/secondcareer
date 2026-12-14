@@ -1,12 +1,25 @@
 # 요구사항별 구현 현황 점검
 
+## 2026-12-14 STEP 4 잔여 기능·결함 보완 (작업본)
+
+기준: `9954db6`(브랜치 `feat/step4-post-matching`) 위 작업본. 커밋 SHA는 완료 보고에 연결한다. 정책과 구성은 [post-identity-link.md](post-identity-link.md), 결정은 [decisions.md](decisions.md).
+
+- **REQ-C-010:** 관리자 내담자 목록에 사후 상태 열을 추가하고 사전·사후가 모두 제출된 참여자에 한해 기존 `compare-view.js`를 관리자 전용으로 연결했다(`admin-post-compare` 호출, 응답 검증). 부분 구현 유지: 관리자 표시·출력 형식 미확정, DB 정책(`b01`) 미적용, 실제 서버 미검증.
+- **REQ-A-001·004 / REQ-P-007:** 링크 관리에서 사후 링크(공용·프로젝트별)를 생성하고 URL 표시·복사·열기를 지원한다. 활성화 버튼은 없고 DB 제약과 관리 Edge의 `POST_LINK_DISABLED`가 계속 차단한다. 제안 SQL은 더 이상 그 제약을 해제하지 않는다.
+- **REQ-C-007:** 서버가 활성 대상과 링크를 확인한 내담자에게만 상담사 화면의 무로그인 사후 링크 안내 복사를 제공한다(승인 불필요, ID·비밀번호 없음). 기존 로그인 경로는 유지. **부분 구현 유지:** 링크가 활성화되지 않아 실제 안내는 아직 불가하고 서버·DB·배포 미검증이라 집계에 반영하지 않는다.
+- **결함 보완(REQ-P-007):** 매칭·저장 시 링크 대상과 참여자 소속의 고객사·프로젝트 활성 검사(`secondcareer_post_targets_active`), 재매칭 시 이전 초안 세션 종료와 감사 기록(`post_link_events`, 개인정보·응답 원문 없이 digest만), 저장 실패의 성공 안내 방지, 재시도 때 최신 응답 사용, 저장 버전 충돌 시 사용자 선택, 만료 임시저장 정리 함수(제안, 스케줄 없음). 모두 제안 SQL이며 미적용이다.
+- **기존 실패 2건:** 실제 결함이 아니라 오래된 기대값으로 판정해 수정했다(20건 페이지 나눔은 REQ-C-004, "무로그인 설문 참여자" 문구는 UX 1차에서 의도적으로 제거).
+- **검증(로컬 모의, 실제 서버·DB 아님):** `npx playwright test tests/live tests/split tests/contract --workers=4` 최초 464 통과·2 실패·5 건너뜀, 종료 1. 실패 2건은 이번에 추가·수정한 테스트의 기대값 오류(링크 관리 복사 검증이 테스트의 모의 클립보드에 없는 `readText`를 호출, SQL 정적 검토 정규식이 `generated always as identity`에 일치)였고 기대값을 고친 뒤 해당 2개 파일 44건이 통과했다. 수정 후 전체 재실행은 하지 않았다. `vite build` 통과. 신규: `post-step4-followup-server` 8, `post-step4-followup-browser` 6, `post-link-browser` 5 추가(14), `post-link-server` 정적 SQL 6 추가(25). 골든·스냅샷은 실행하지 않았다(계산·문항 변경 없음).
+- **미검증:** 실제 PostgreSQL에서의 제안 SQL 실행, 실제 Edge 배포·브라우저·네트워크, 보관 기간(미확정), 재매칭 시 이전 초안 이어서 표시 정책(사용자 확인 대기).
+- **집계:** 변경 없음(상담사 4/6/0/0, 합계 20/24/0/0 = 45.5%).
+
 ## 2026-12-14 STEP 4 사후진단 식별·권한 (작업본)
 
 기준 `5250bcb` 위 작업본(브랜치 `feat/step4-post-matching`). 커밋 SHA는 완료 보고에 연결한다. 확정 정책과 구성은 [post-identity-link.md](post-identity-link.md).
 
 - **REQ-P-007:** 무로그인 사후 경로(`secondcareer-public-post`, `live/public-post-survey.js`)와 식별정보 일치 매칭 RPC 제안(`b01-post-identity-link.sql`)을 구현했다. 부분 구현 유지: SQL 미적용, Edge 미배포, 사후 링크 비활성.
 - **REQ-C-007:** 신규 경로는 상담사 승인 없이 동작한다. 기존 로그인 경로와 승인은 전환 기간 유지. 사후 링크 URL 안내는 링크 활성화 승인 후. 부분 구현 유지.
-- **REQ-C-010:** 판정 보류 → 부분 구현. 권한이 확정됐고 상담사 비교 화면·핸들러·API 호출을 제거했으며 `secondcareer-assessment`는 `?compare=`를 데이터 조회 전 403으로 거부한다. 관리자 전용 `secondcareer-admin-post-compare`를 추가했다. DB 차단(restrictive RLS)은 제안 SQL이며 미적용, 관리자 표시·출력 형식 미확정으로 관리자 화면은 미연결.
+- **REQ-C-010:** 판정 보류 → 부분 구현. 권한이 확정됐고 상담사 비교 화면·핸들러·API 호출을 제거했으며 `secondcareer-assessment`는 `?compare=`를 데이터 조회 전 403으로 거부한다. 관리자 전용 `secondcareer-admin-post-compare`를 추가했다. DB 차단(restrictive RLS)은 제안 SQL이며 미적용, 관리자 표시·출력 형식 미확정으로 관리자 화면은 미연결(이후 'STEP 4 잔여'에서 연결).
 - **검증(로컬 모의, 실제 서버·DB 아님):** `npx playwright test tests/live tests/split tests/contract` 439 통과·2 실패·5 건너뜀, 종료 1. 실패 2건은 `assessment-notice-server.spec.mjs`의 상담사 목록 브라우저 기대값(페이지네이션 20건, 무로그인 표시 문구)으로 STEP 4 변경과 무관하며 변경 전에도 실패했다(당시 세션 모형 403). `tests/golden tests/snapshot tests/e2e tests/admin`은 split 수정 전 실행에서 통과했고 실패는 split 1건(비교 화면 미연결로 생긴 고아 모듈, 허용 목록에 명시해 해소)뿐이었다. `npm run build` 종료 0. 신규: `post-link-server` 19건, `post-link-browser` 9건, `post-compare-admin-server` 4건.
 - **기존 실패 7건 정비:** `post-draft-server.spec.mjs`의 모의 DB에 A-05 상담사 세션 모형(JWT `session_id`·세션 RPC·상담사 작업 RPC)을 추가해 승인 4건을 해소했고, 상담사 비교 3건은 새 권한 기준(상담사 비교 403, 제출 여부만 노출)으로 2건으로 재작성했다. 같은 세션 모형 결함으로 실패하던 `assessment-notice-server` 서버 시험 10건도 해소됐다.
 - **미검증:** 실제 PostgreSQL에서의 제안 SQL 실행(구문·RLS·잠금·성능), 실제 Edge 배포·브라우저·네트워크, 개인정보·세션·시도 기록 보관 정책.
@@ -432,7 +445,7 @@ STEP 14-D에서 M-002~004의 부분 구현 추가로 고객사 담당자 0/6/0, 
 | REQ-P-004 | 사전진단 15문항과 서비스 기대 응답 | 구현 | `live/survey-view.js` wDiagPre/wExpect, `src/js/00-question-defs-module.js` | `contract/contract.spec.mjs`, `live/mobile-survey.spec.mjs` 미실행 | 미검증 | 실제 배포 자산·서버 동일성 미검증 | P1 |
 | REQ-P-005 | 작성 중 저장 및 이어쓰기 | 구현 | `live/app.js` flushDraft/hydrate, `assessment` draft | `live/mobile-survey.spec.mjs`, `live/registration-browser.spec.mjs` 미실행 | 미검증 | 실제 DB RPC·동시 편집 확인 필요 | P0 |
 | REQ-P-006 | 사전 응답 최종 제출 및 수정 제한 | 구현 | `live/app.js` submit/editable, `live/survey-view.js` vWizard, `assessment` submit/draft | `live/registration-browser.spec.mjs`, `e2e/roles.spec.mjs` 미실행 | 미검증 | 실제 DB 직접 경로의 잠금 검증 필요 | P0 |
-| REQ-P-007 | 무로그인 사후진단과 만족도 설문 참여(식별정보 일치 매칭, 신규 경로 승인 불필요) | 부분 구현 | `live/public-post-survey.js`, `secondcareer-public-post`, `shared/post-identity.ts`·`post-validation.ts`, `proposals/b01-post-identity-link.sql`; 기존 로그인 경로 `live/app.js` startPost, `assessment` post-draft/post-submit | 2026-12-14 실행: `post-link-server` 19, `post-link-browser` 9, `post-draft-server` 24, `post-survey` 통과 | 로컬 모의만 | 제안 SQL 미적용·Edge 미배포·사후 링크 비활성. 실제 매칭·제한·잠금 미검증 | P0 |
+| REQ-P-007 | 무로그인 사후진단과 만족도 설문 참여(식별정보 일치 매칭, 신규 경로 승인 불필요) | 부분 구현 | `live/public-post-survey.js`, `secondcareer-public-post`, `shared/post-identity.ts`·`post-validation.ts`, `proposals/b01-post-identity-link.sql`; 기존 로그인 경로 `live/app.js` startPost, `assessment` post-draft/post-submit | 2026-12-14 실행: `post-link-server` 25, `post-link-browser` 14, `post-step4-followup-server` 8, `post-draft-server`, `post-survey` 통과(전체 회귀 464/471 후 기대값 2건 수정, 해당 2개 파일 재실행 통과) | 로컬 모의만 | 제안 SQL 미적용·Edge 미배포·사후 링크 비활성(관리 화면 URL 생성·복사·열기만 제공, 활성화 차단). 실제 매칭·제한·잠금·재매칭 이월 정책 미검증 | P0 |
 | REQ-P-008 | 개인 결과보고서 직접 조회·인쇄 제한 | 부분 구현 | `live/app.js` openRes, `assessment` reportId 역할 검사 | `live/reports.spec.mjs`, `live/assessment-notice-server.spec.mjs` 미실행 | 미검증 | 직접 DB/RPC·배포 경로 전반의 차단 미검증 | P0 |
 
 ## 6. 상담사 요구사항별 점검표
@@ -447,10 +460,10 @@ STEP 14-D에서 M-002~004의 부분 구현 추가로 고객사 담당자 0/6/0, 
 | REQ-C-004 | 내담자 목록 페이지네이션 | 부분 구현 | `assessment` readAll 반복 조회; `live/counselor-view.js` 20명 단위 정렬·이동·필터 연계 | 이번 작업: 합성 데이터 25명 브라우저 이동·필터 검증 통과 | 실제 서버·DB 미검증 | 실제 대량 데이터 및 서버 조회 경계 검증 필요 | P1 |
 | REQ-C-005 | 승인된 범위의 응답 수정과 재계산 | 구현 | `live/app.js` persistEdit의 세션·권한 오류 보호, `assessment` edit, `src/js/05-engine.js` recomputeResultCore | 이번 작업: 모의 저장 성공·실패 및 저장·후속 조회의 401/403 등 10건 통과; 골든 미실행 | 실제 서버·DB 미검증 | 구체적 허용 범위 미확정, 실제 RPC·이력 검증 필요 | P0 |
 | REQ-C-006 | 개인 결과보고서 조회·인쇄 | 구현 | `live/app.js` openRes/fitSheets, `live/counselor-view.js` 결과물 메뉴, `assessment` report | 2026-11-25 병합 전 검증: 모의 브라우저 보고서 전체 23건·상담사 UX 전체 12건 통과 | 실제 서버·인쇄 장치 미검증 | 실제 서버 렌더와 인쇄 환경 3쪽·5쪽 확인 필요 | P1 |
-| REQ-C-007 | 사후진단 안내(신규 무로그인 경로 승인 불필요, 기존 로그인 경로 승인은 전환 기간 유지) | 부분 구현 | `live/counselor-view.js` postCell, `live/app.js` post-approve, `assessment` | 2026-12-14 실행: `post-survey`, `post-draft-server`, `counselor-ux` 통과 | 로컬 모의만 | 사후 링크 생성·활성화와 링크 안내 문구, 실제 배포·DB 미검증 | P0 |
+| REQ-C-007 | 사후진단 안내(신규 무로그인 경로 승인 불필요, 기존 로그인 경로 승인은 전환 기간 유지) | 부분 구현 | `live/counselor-view.js` postCell·linkGuide, `live/assessment-notice.js` postLinkNotice, `live/app.js` post-approve·copy-post-link, `assessment` postLinkGuidance | 2026-12-14 실행: `post-step4-followup-server` 8, `post-step4-followup-browser` 6, `post-survey`, `post-draft-server`, `counselor-ux` 통과 | 로컬 모의만 | 링크 활성화 전이라 실제 안내 불가, 안내 문구 확정·실제 배포·DB 미검증 | P0 |
 | REQ-C-008 | 다른 상담사 내담자 접근 차단 | 부분 구현 | `assessment` participantQuery 조직·담당 필터; `register` | `live/assessment-notice-server.spec.mjs`, `live/post-draft-server.spec.mjs` 미실행 | 미검증 | 실제 RLS·직접 DB/RPC·재배정 우회 미검증 | P0 |
 | REQ-C-009 | 통합 분석보고서 생성·조회·관리 차단 | 구현 | 통합 분석 API `secondcareer-admin-aggregate`는 `_shared/admin-access.ts`로 admin 역할만 허용(상담사 403). live 상담사 화면에 통합 보고서 메뉴·호출 없음 | `live/admin-aggregate.spec.mjs` 상담사·참여자·기타 역할 거부, 상담사 화면 미호출 **실행·통과**(모의) | 미검증: 함수 미배포, 직접 DB/RPC 경로 미확인 | 생성·관리 API는 아직 없으므로(조회만) 그 경로가 생길 때 같은 거부를 다시 검증해야 함. 레거시 상담사 메뉴는 데모에만 존재 | P0 |
-| REQ-C-010 | 상담사 사후 응답·비교 차단, 관리자 범위 열람 | 부분 구현 | `assessment` `?compare=` 403, `secondcareer-admin-post-compare`, `shared/post-compare.ts`, 제안 restrictive RLS(`b01`); 상담사 비교 UI 제거 | 2026-12-14 실행: `post-compare-admin-server` 4, `post-draft-server`, `post-survey`, `counselor-ux` 통과 | 로컬 모의만 | DB 정책 미적용, 관리자 화면 미연결(표시·출력 형식 미확정), 실제 서버 미검증 | P1 |
+| REQ-C-010 | 상담사 사후 응답·비교 차단, 관리자 범위 열람 | 부분 구현 | `assessment` `?compare=` 403, `secondcareer-admin-post-compare`, `shared/post-compare.ts`, 제안 restrictive RLS(`b01`); 상담사 비교 UI 제거; `live/compare-view.js`·`admin-directory-view.js`·`app.js` openAdminCompare | 2026-12-14 실행: `post-compare-admin-server` 4, `post-step4-followup-server`·`-browser`(관리자 상태·비교 화면 연결), `post-draft-server` 통과 | 로컬 모의만 | DB 정책 미적용, 관리자 표시·출력 형식 미확정(현재 기존 비교 화면 재사용), 실제 서버 미검증 | P1 |
 
 ## 7. 관리자 요구사항별 점검표
 

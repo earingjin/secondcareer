@@ -7,7 +7,8 @@ import {buildComparison} from '../secondcareer-assessment/shared/post-compare.ts
 //   and the counselor function no longer serves comparisons.
 // - `id` is a lookup key re-checked against the administrator's organization on every request (and the
 //   optional company). Outside it, or not submitted on both sides, gives one NOT_AVAILABLE answer.
-// - Gated by SECONDCAREER_POST_DRAFT_ENABLED like the other post features. Display/print format for
+// - Gated by a post feature flag (login path SECONDCAREER_POST_DRAFT_ENABLED or no-login link
+//   SECONDCAREER_POST_LINK_ENABLED): both write the same post rows. Display/print format for
 //   administrators is still undecided (REQ-C-010); this returns the same data the earlier comparison did.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -16,7 +17,7 @@ export async function handleAdminPostCompare(req: Request) {
   if (req.method !== 'GET') return out({error:'METHOD_NOT_ALLOWED'}, 405);
   try {
     const {profile, admin, params} = await authenticateAdmin(req, ['id', 'companyId']);
-    if (Deno.env.get('SECONDCAREER_POST_DRAFT_ENABLED') !== 'true') return out({error:'POST_NOT_CONFIGURED'}, 503);
+    if (Deno.env.get('SECONDCAREER_POST_DRAFT_ENABLED') !== 'true' && Deno.env.get('SECONDCAREER_POST_LINK_ENABLED') !== 'true') return out({error:'POST_NOT_CONFIGURED'}, 503);
     const id = params.get('id') || '';
     if (!UUID.test(id)) throw new APIError('INVALID_REQUEST', 400);
     const companyId = params.get('companyId');

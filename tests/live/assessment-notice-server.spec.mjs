@@ -107,9 +107,10 @@ test('anonymous assigned participant appears without login notices and opens the
    return route.fulfill({status:result.status,contentType:'application/json',body:JSON.stringify(result.data)});
   });
   await page.goto(server.url);await page.locator('#lg-id').fill('consult01');await page.locator('#lg-pw').fill('fixture-password');await page.getByRole('button',{name:'로그인',exact:true}).click();
-  const row=page.locator('[data-participant="fixture-0000"]');await expect(row).toContainText('무로그인 설문 참여자');
+  // The counselor list (UX 1st pass, commit 898322e) shows the participant's own name; the old "무로그인 설문 참여자" label no longer exists.
+  const row=page.locator('[data-participant="fixture-0000"]');await expect(row).toContainText('대상 0');await expect(row).not.toContainText('무로그인 설문 참여자');
   await expect(row).not.toContainText('로그인 ID가 없습니다');await expect(row.locator('[data-copy-notice]')).toHaveCount(0);
-  await row.locator('button[onclick^="openRes"]').first().click();await expect(page.locator('.sheet')).toHaveCount(5);
+  await row.getByText('결과물 조회').click();await row.locator('button[onclick^="openRes"]').first().click();await expect(page.locator('.sheet')).toHaveCount(5);
  }finally{await server.close()}
 });
 
@@ -127,11 +128,18 @@ test('250-person live list searches duplicate names, filters status and opens th
    return route.fulfill({status:result.status,contentType:'application/json',body:JSON.stringify(result.data)});
   });
   await page.goto(server.url);await page.locator('#lg-id').fill('consult01');await page.locator('#lg-pw').fill('fixture-password');await page.getByRole('button',{name:'로그인',exact:true}).click();
-  await expect(page.locator('#plist tbody tr[data-participant]')).toHaveCount(250);
-  await page.locator('#cns-name').fill('동명');await page.locator('#plist button[type="submit"]').click();
-  await expect(page.locator('#plist tbody tr[data-participant]')).toHaveCount(125);
-  await page.locator('#cns-status').selectOption('submitted');await expect(page.locator('#plist tbody tr[data-participant]')).toHaveCount(125);
-  await page.locator('[data-participant="fixture-0249"] button[onclick^="openRes"]').first().click();
+  // REQ-C-004 (confirmed): the list is paginated, 20 rows a page; search and filters apply to the whole list and the count shows all matches.
+  const rows=page.locator('#plist tbody tr[data-participant]');
+  await expect(rows).toHaveCount(20);await expect(page.locator('#plist')).toContainText('검색 결과 250명 / 담당 내담자 250명');
+  await expect(page.locator('.counselor-pagination')).toContainText('1 / 13');
+  await page.locator('#cns-name').fill('동명');await page.locator('#plist').getByRole('button',{name:'검색',exact:true}).click();
+  await expect(page.locator('#plist')).toContainText('검색 결과 125명 / 담당 내담자 250명');await expect(rows).toHaveCount(20);await expect(page.locator('.counselor-pagination')).toContainText('1 / 7');
+  await page.locator('#cns-status').selectOption('submitted');await expect(page.locator('#plist')).toContainText('검색 결과 125명 / 담당 내담자 250명');
+  // The last participant is on a later page: walk the pages (the same list, not a different query).
+  const last=page.locator('[data-participant="fixture-0249"]');
+  for(let i=0;i<7&&!(await last.count());i++)await page.getByRole('button',{name:'다음',exact:true}).click();
+  await expect(last).toHaveCount(1);
+  await last.getByText('결과물 조회').click();await last.locator('button[onclick^="openRes"]').first().click();
   await expect(page.locator('.sheet')).toHaveCount(5);await expect(page.locator('.sheet').first()).toContainText('동명');
   await page.evaluate(()=>{window.printCalls=0;window.print=()=>window.printCalls++});
   await page.getByRole('button',{name:'PDF로 저장(인쇄)',exact:true}).click();expect(await page.evaluate(()=>window.printCalls)).toBe(1);

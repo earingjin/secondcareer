@@ -5,6 +5,8 @@ import {PROJECT_TYPES} from './admin-projects.js';
 // counts; this module only checks their consistency, filters and renders them.
 const STATES=['notStarted','draft','submitted'],ASSIGNMENTS=['assigned','unassigned','unknown'];
 const STATE_LABEL={notStarted:'미시작',draft:'작성 중',submitted:'제출 완료'};
+// STEP 4: post-assessment status only (the server sends it when a post feature is on). Answers never appear in this list.
+const POST_STATES=['none','draft','submitted'],POST_LABEL={none:'미응답',draft:'작성 중',submitted:'제출 완료'};
 const count=v=>Number.isInteger(v)&&v>=0;
 const text=v=>typeof v==='string';
 const label=v=>text(v)&&!!v.trim();
@@ -20,7 +22,7 @@ export function validDirectory(d){
   const ids=new Set(d.counselors.map(c=>c.id));
   if(ids.size!==d.counselors.length||new Set(d.companies.map(c=>c.name)).size!==d.companies.length)return false;
   if(new Set(d.participants.map(p=>p?.id)).size!==d.participants.length)return false;
-  if(!d.participants.every(p=>p&&label(p.id)&&text(p.name)&&(p.loginId===null||label(p.loginId))&&(p.companyName===null||label(p.companyName))&&ASSIGNMENTS.includes(p.assignment)&&STATES.includes(p.preStatus)&&
+  if(!d.participants.every(p=>p&&label(p.id)&&text(p.name)&&(p.loginId===null||label(p.loginId))&&(p.companyName===null||label(p.companyName))&&ASSIGNMENTS.includes(p.assignment)&&STATES.includes(p.preStatus)&&(p.postStatus===undefined||POST_STATES.includes(p.postStatus))&&
     (p.assignment==='assigned'?ids.has(p.counselorId):p.counselorId===null)))return false;
   if(d.assignmentCompanies!==undefined){
     if(!Array.isArray(d.assignmentCompanies)||!d.assignmentCompanies.every(c=>c&&label(c.id)&&label(c.name)))return false;
@@ -102,6 +104,8 @@ const reportCell=p=>p.preStatus==='submitted'
   ?`<details class="admin-report-menu"><summary class="btn ghost sm">결과물 조회</summary><div class="admin-report-actions">${Object.entries(ADMIN_REPORT_LABELS).map(([kind,name])=>
     `<button type="button" class="btn ghost sm" data-admin-report="${esc(p.id)}" data-kind="${kind}">${name} (${ADMIN_REPORT_PAGES[kind]}페이지)</button>`).join('')}</div></details>`
   :`<span class="hintline">${p.preStatus==='draft'?'임시저장 상태':'미시작'} · 최종 제출 후 조회 가능</span>`;
+// REQ-C-010: the comparison needs both final submissions. The server re-checks scope and state on every request.
+const postCell=p=>`<span class="badge-s s-${p.postStatus==='submitted'?'pre':p.postStatus==='draft'?'prog':'new'}" data-post-status="${esc(p.postStatus)}">${POST_LABEL[p.postStatus]}</span> ${p.postStatus==='submitted'&&p.preStatus==='submitted'?`<button type="button" class="btn ghost sm" data-admin-compare="${esc(p.id)}">사후 응답·비교 보기</button>`:''}`;
 const assignmentLabel=(p,byId)=>{
   if(p.assignment!=='assigned')return p.assignment==='unassigned'?'미배정':'담당 확인 필요';
   const c=byId.get(p.counselorId);
@@ -190,6 +194,7 @@ export function adminDirectoryView({data,loading=false,message='',editorNotice='
   const rows=filterParticipants(data,filter);
   const showDate=!companyScoped||data.participants.some(p=>Number.isFinite(Date.parse(p.submittedAt)));
   const ordered=showDate?latestSubmissions(rows):rows;
+  const showPost=data.participants.some(p=>p.postStatus!==undefined);
   const canAssign=!companyScoped&&Array.isArray(data.assignmentCompanies);
   const showProjects=canAssign&&Array.isArray(data.assignmentProjects);
   const officialCompanies=new Map((data.assignmentCompanies||[]).map(c=>[c.id,c]));
@@ -199,7 +204,7 @@ export function adminDirectoryView({data,loading=false,message='',editorNotice='
     }
   }
   const columns=['내담자 이름',...(companyScoped?[]:['입력 소속기업']),'공식 고객사',...(showProjects?['프로젝트']:[]),'담당 상담사','사전진단 상태',
-    ...(showDate?['최종 제출일 (한국시간)']:[]),...(canAssign?['관리']:[]),'개인 결과물'];
+    ...(showDate?['최종 제출일 (한국시간)']:[]),...(showPost?['사후진단']:[]),...(canAssign?['관리']:[]),'개인 결과물'];
   const tiles=`<div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr))">
    <div class="tile" data-dir-kpi="participants"><span>등록 참여자</span><b>${t.participants}</b></div>
    <div class="tile c2" data-dir-kpi="counselors"><span>상담사</span><b>${t.counselors}</b></div>
@@ -232,6 +237,7 @@ export function adminDirectoryView({data,loading=false,message='',editorNotice='
         <td>${p.assignment==='assigned'?esc(assignmentLabel(p,byId)):`<span class="admin-status-chip ${p.assignment==='unassigned'?'needs-action':'needs-review'}">${esc(assignmentLabel(p,byId))}</span>`}</td>
         <td><span class="badge-s s-${p.preStatus==='submitted'?'pre':p.preStatus==='draft'?'prog':'new'}">${STATE_LABEL[p.preStatus]}</span></td>
         ${showDate?`<td class="admin-submitted-date">${submittedDate(p.submittedAt)}</td>`:''}
+        ${showPost?`<td>${p.postStatus===undefined?'':postCell(p)}</td>`:''}
         ${canAssign?`<td><button type="button" class="btn ghost sm" data-directory-manage="${esc(p.id)}" aria-haspopup="dialog">관리</button></td>`:''}
         <td>${reportCell(p)}</td>
       </tr>`).join('')||`<tr><td colspan="${columns.length}" class="empty">${t.participants?'조건에 맞는 내담자가 없습니다.':'등록된 내담자가 없습니다.'}</td></tr>`}</tbody></table>

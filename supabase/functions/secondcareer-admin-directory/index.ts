@@ -50,6 +50,10 @@ export async function handleAdminDirectory(req: Request) {
     const counselorRows = (await readOrganizationCounselors(admin,org,extended?'user_id,display_name,counselor_status':undefined))
       .filter(c=>!selectedCompany||assignedIds.has(c.user_id));
     const pre = await phaseRows(admin, participants.map(p => p.id), 'pre',extended?'submitted_at':'');
+    // STEP 4: post-assessment STATUS only (none/draft/submitted) so the admin screen can offer the comparison.
+    // No post answers here; the comparison itself is secondcareer-admin-post-compare. Only when a post feature is on.
+    const postOn = Deno.env.get('SECONDCAREER_POST_DRAFT_ENABLED') === 'true' || Deno.env.get('SECONDCAREER_POST_LINK_ENABLED') === 'true';
+    const post = postOn ? await phaseRows(admin, participants.map(p => p.id), 'post') : null;
     const masters = extended ? await readAll(() => admin.from('client_companies').select('id,name,status').eq('organization_id',org),'id') : [];
     const mastersById = new Map(masters.map(c=>[c.id,c.name]));
     const activeCompanies = new Set(masters.filter(c=>c.status==='active').map(c=>c.id));
@@ -77,6 +81,7 @@ export async function handleAdminDirectory(req: Request) {
       const project=projectsById.get(p.project_id);
       return {id:p.id, name:p.display_name || '', loginId:(p.auth_user_id && logins.get(p.auth_user_id)) || null, companyName,
         counselorId:counselor ? counselor.id : null, assignment, preStatus:pre.get(p.id)?.status || 'notStarted',
+        ...(post?{postStatus:post.get(p.id)?.status==='submitted'?'submitted':post.has(p.id)?'draft':'none'}:{}),
         ...(extended?{companyId:p.company_id??null,officialCompanyName:mastersById.get(p.company_id)??null,
           projectId:p.project_id??null,projectName:project?.company_id===p.company_id?project?.name??null:null,
           submittedAt:pre.get(p.id)?.submitted_at??null,reportAvailable:pre.get(p.id)?.status==='submitted'}:{})};
