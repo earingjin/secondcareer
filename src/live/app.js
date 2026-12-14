@@ -21,7 +21,7 @@ import {createAdminCounselors} from './admin-counselors.js';
 import {createAdminCompanies} from './admin-companies.js';
 import {adminAggregateView,adminAggregatePrintView,validAggregate,validCompanyAggregate} from './admin-aggregate-view.js';
 import {managerDashboardView,validManagerProgress} from './company-manager-dashboard.js';
-import {esc,getPath,setPath} from './fields.js';
+import {esc,getPath,matchesOfficialCompany,setPath} from './fields.js';
 import {$,toast} from '../browser/dom.js';
 
 let profile=null,records=[],participants=[],reportHTML='',busy=false,restoring=true;
@@ -33,7 +33,7 @@ let postTimer=null,postSaving=null,postDirty=false,postUpdatedAt=null,postMessag
 let satIssues=[],postLocked=false,postSubmitting=false,postAvailable=false,postLinkOn=false;
 // DEV-014: participant-side post approval from the server (the server still checks every request).
 let postApproved=false;
-let counselorFilter={name:'',status:'all',company:'all',page:1};
+let counselorFilter={name:'',status:'all',company:'all',officialCompany:'all',page:1};
 let counselorReturn=null,counselorLoadError=false,counselorLastLoadedAt=null;
 let mustChangePassword=false,managerCompanies=[];
 let assessmentUrl='',assessmentUrlMessage='',assessmentUrlInput='';
@@ -131,7 +131,7 @@ const survey=createSurvey({save:()=>{},render,nav,toast,getPath,setPath,OPT,LIM,
 const mobileSurvey=createMobileSurvey({getProfile:()=>profile,steps:view.WSTEPS,missing:survey.missing,goStep:survey.goStep,goQ:survey.goQ,nextFrom:survey.nextFrom,render,toast});
 const edits=createCounselorEdit({byId,getDB:()=>records,save:()=>{},nav,render,toast,missing:survey.missing,ansText:view.ansText,getWSTEPS:()=>view.WSTEPS,getCounselors:()=>COUNSELORS,persistEdit, EVAL_VERSION:'',toAssessment:()=>null});
 
-function reset(){compareData=null;compareRecord=null;counselorReturn=null;counselorLoadError=false;clearPublicIntakeLinks();assignmentRetries.clear();adminReportReturn=null;clearCompanyProgress();selectedAdminCompany=null;adminCompanyTab='progress';counselorAccounts.reset();managerCompanies=[];managerProgress={companyId:null,data:null,loading:false,message:''};managerRun++;companyManager.reset();clearAggregatePrint();organizationName='';mobileSurvey.reset();progress={data:null,loading:false,message:''};progressRun++;directory={data:null,loading:false,message:'',filter:{...NO_FILTER}};directoryRun++;aggregate={data:null,loading:false,message:'',tab:'r1'};aggregateRun++;assessmentUrl='';assessmentUrlInput='';assessmentUrlMessage='';epoch++;clearTimeout(postTimer);postSaving=null;postDirty=false;postUpdatedAt=null;postMessage='';postLocked=false;postSubmitting=false;satIssues=[];postAvailable=false;postApproved=false;profile=null;records=[];participants=[];setCounselors({});S.user=null;S.cedit=null;S.res=null;S.mode='participant';S.mode2='pre';S.view='login';S.step=0;S.showMiss={};busy=false;reportHTML='';counselorFilter={name:'',status:'all',company:'all',page:1}}
+function reset(){compareData=null;compareRecord=null;counselorReturn=null;counselorLoadError=false;clearPublicIntakeLinks();assignmentRetries.clear();adminReportReturn=null;clearCompanyProgress();selectedAdminCompany=null;adminCompanyTab='progress';counselorAccounts.reset();managerCompanies=[];managerProgress={companyId:null,data:null,loading:false,message:''};managerRun++;companyManager.reset();clearAggregatePrint();organizationName='';mobileSurvey.reset();progress={data:null,loading:false,message:''};progressRun++;directory={data:null,loading:false,message:'',filter:{...NO_FILTER}};directoryRun++;aggregate={data:null,loading:false,message:'',tab:'r1'};aggregateRun++;assessmentUrl='';assessmentUrlInput='';assessmentUrlMessage='';epoch++;clearTimeout(postTimer);postSaving=null;postDirty=false;postUpdatedAt=null;postMessage='';postLocked=false;postSubmitting=false;satIssues=[];postAvailable=false;postApproved=false;profile=null;records=[];participants=[];setCounselors({});S.user=null;S.cedit=null;S.res=null;S.mode='participant';S.mode2='pre';S.view='login';S.step=0;S.showMiss={};busy=false;reportHTML='';counselorFilter={name:'',status:'all',company:'all',officialCompany:'all',page:1}}
 function hydrate(data){
   counselorLoadError=false;
   if(!data.profile||!['participant','counselor','admin','company_manager'].includes(data.profile.role)||!Array.isArray(data.participants)||!Array.isArray(data.assessments))throw Error('권한 또는 조회 응답이 올바르지 않습니다.');
@@ -146,11 +146,12 @@ function hydrate(data){
   assessmentUrl=typeof data.assessmentUrl==='string'?data.assessmentUrl.trim():'';assessmentUrlInput=assessmentUrl;organizationName=typeof data.organizationName==='string'?data.organizationName.trim():'';
   records=participants.map(p=>{
     const a=data.assessments.find(a=>a.participant_id===p.id&&a.phase==='pre');
-    return {id:p.id,nick:p.display_name,company:p.company_name||a?.answers?.reg?.careers?.[0]?.co||'',reg:{careers:[{co:p.company_name||''},{},{}],phone:view.fmtPhone(p.phone||''),consent:false},goal:{},expect:{},pre:Array(ITEM_COUNT).fill(null),post:null,done:{reg:false,goal:false,expect:false},...a?.answers,counselor:p.counselor_user_id,status:a?.status||'draft',submittedAt:a?.submitted_at||null,preDate:a?.dateOfAssessment||null,_updatedAt:a?.updated_at||null,_assessmentId:a?.id||null,loginId:typeof p.login_id==='string'?p.login_id:null,anonymousIntake:p.anonymous_intake===true};
+    return {id:p.id,nick:p.display_name,company:p.company_name||a?.answers?.reg?.careers?.[0]?.co||'',reg:{careers:[{co:p.company_name||''},{},{}],phone:view.fmtPhone(p.phone||''),consent:false},goal:{},expect:{},pre:Array(ITEM_COUNT).fill(null),post:null,done:{reg:false,goal:false,expect:false},...a?.answers,counselor:p.counselor_user_id,status:a?.status||'draft',submittedAt:a?.submitted_at||null,preDate:a?.dateOfAssessment||null,_updatedAt:a?.updated_at||null,_assessmentId:a?.id||null,companyId:p.company_id,officialCompanyName:p.official_company_name,loginId:typeof p.login_id==='string'?p.login_id:null,anonymousIntake:p.anonymous_intake===true};
   });
   if(profile.role==='counselor'){
     counselorLastLoadedAt=new Date().toLocaleString('ko-KR');
     if(counselorFilter.company!=='all'&&!records.some(p=>p.company===counselorFilter.company)){counselorFilter.company='all';counselorFilter.page=1}
+    if(counselorFilter.officialCompany!=='all'&&!records.some(p=>matchesOfficialCompany(p,counselorFilter.officialCompany))){counselorFilter.officialCompany='all';counselorFilter.page=1}
   }
   // Post status is shown only when both the browser gate and the server flag allow it.
   postAvailable=postTestGate&&profile.role==='counselor'&&Array.isArray(data.postAssessments);
@@ -433,7 +434,7 @@ async function loadDirectory(){
     const f=directory.filter,previous=data.companies.findIndex(c=>c.name===directory.data?.companies[Number(f.company)]?.name);
     const keep={...f,company:f.company==='all'||previous===-1?'all':String(previous),
       counselor:f.counselor==='all'||['unassigned','unknown'].includes(f.counselor)||data.counselors.some(c=>c.id===f.counselor)?f.counselor:'all',
-      officialCompany:data.assignmentCompanies?.some(c=>c.id===f.officialCompany)||data.participants.some(p=>p.companyId===f.officialCompany)?f.officialCompany:'all'};
+      officialCompany:f.officialCompany==='unclassified'||data.assignmentCompanies?.some(c=>c.id===f.officialCompany)||data.participants.some(p=>p.companyId===f.officialCompany)?f.officialCompany:'all'};
     if(!Array.isArray(data.assignmentProjects)||(!['all','unclassified'].includes(keep.project)&&
        !directoryProjects(data,keep.officialCompany).some(p=>p.id===keep.project)))keep.project='all';
     directory={...directory,data,loading:false,message:'',filter:keep};
@@ -639,7 +640,7 @@ async function openRes(id,kind='c'){
 }
 function filterCounselor(clear=false){
   if(busy||profile?.role!=='counselor'||S.view!=='cns')return;
-  counselorFilter=clear?{name:'',status:'all',company:'all',page:1}:{name:$('#cns-name').value.trim(),status:$('#cns-status').value,company:$('#cns-company').value,page:1};
+  counselorFilter=clear?{name:'',status:'all',company:'all',officialCompany:'all',page:1}:{name:$('#cns-name').value.trim(),status:$('#cns-status').value,company:$('#cns-company').value,officialCompany:$('#cns-official-company').value,page:1};
   render();
 }
 function counselorPage(page){if(busy||profile?.role!=='counselor'||S.view!=='cns'||!Number.isInteger(page)||page<1)return;counselorFilter.page=page;render();document.querySelector('#plist')?.scrollIntoView({block:'start'});}

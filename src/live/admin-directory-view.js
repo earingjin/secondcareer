@@ -1,5 +1,7 @@
-import {esc} from './fields.js';
+import {esc,matchesOfficialCompany,namedChoices as assignmentChoices,officialCompanyLabel} from './fields.js';
 import {PROJECT_TYPES} from './admin-projects.js';
+
+export {officialCompanyLabel};
 
 // REQ-A-001/002 read-only management lists. The server returns the scoped lists and
 // counts; this module only checks their consistency, filters and renders them.
@@ -43,7 +45,25 @@ export function validDirectory(d){
   const n=d.participants.length,per=a=>d.participants.filter(p=>p.assignment===a).length;
   if(t.participants!==n||t.counselors!==d.counselors.length||t.unassigned!==per('unassigned')||t.unknownCounselor!==per('unknown'))return false;
   if(d.companies.reduce((s,c)=>s+c.total,0)!==n||!d.companies.every(c=>c.total===d.participants.filter(p=>p.companyName===c.name).length))return false;
+  if(d.officialCompanies!==undefined&&!validOfficialCompanyTotals(d.officialCompanies,d.participants))return false;
   return d.counselors.every(c=>c.assigned===d.participants.filter(p=>p.counselorId===c.id).length)&&d.counselors.reduce((s,c)=>s+c.assigned,0)+t.unassigned+t.unknownCounselor===n;
+}
+
+function validOfficialCompanyTotals(companies,participants){
+  if(!Array.isArray(companies))return false;
+  const groups=new Map();
+  for(const p of participants){
+    let group=groups.get(p.companyId);
+    if(!group)groups.set(p.companyId,group={name:p.officialCompanyName,total:0,counselors:new Set()});
+    if(group.name!==p.officialCompanyName)return false;
+    group.total++;
+    if(p.counselorId)group.counselors.add(p.counselorId);
+  }
+  return companies.length===groups.size&&new Set(companies.map(c=>c?.id)).size===groups.size&&companies.every(c=>{
+    if(!c||(c.id===null?c.name!==null:!label(c.id)||!(c.name===null||label(c.name))))return false;
+    const group=groups.get(c.id);
+    return group&&c.name===group.name&&c.total===group.total&&c.counselors===group.counselors.size;
+  });
 }
 
 export const NO_FILTER={name:'',company:'all',officialCompany:'all',project:'all',counselor:'all',status:'all',work:'all'};
@@ -69,7 +89,7 @@ export function filterParticipants(d,{company='all',officialCompany='all',projec
   const inputCompany=company==='all'?undefined:d.companies[Number(company)]?.name;
   return d.participants.filter(p=>p.name.toLowerCase().includes(query)&&
     (company==='all'||(inputCompany!==undefined&&p.companyName===inputCompany))&&
-    (officialCompany==='all'||p.companyId===officialCompany)&&
+    matchesOfficialCompany(p,officialCompany)&&
     (project==='all'||(project==='unclassified'?p.projectId===null:p.projectId===project))&&
     (counselor==='all'||(counselor==='unassigned'||counselor==='unknown'?p.assignment===counselor:p.counselorId===counselor))&&
     (status==='all'||p.preStatus===status)&&workMatches[work](p));
@@ -77,7 +97,6 @@ export function filterParticipants(d,{company='all',officialCompany='all',projec
 
 const option=(value,labelText,selected)=>`<option value="${esc(value)}" ${selected===value?'selected':''}>${esc(labelText)}</option>`;
 export const companyLabel=name=>name===null?'소속기업 미지정':name;
-export const officialCompanyLabel=p=>p.officialCompanyName??(p.companyId===null?'미분류':p.companyId?'고객사 확인 필요':'조회 정보 없음');
 const projectName=p=>p.projectName??(p.projectId?'프로젝트 확인 필요':'미분류');
 const projectLabel=p=>[p.name,PROJECT_TYPES.find(([type])=>type===p.projectType)?.[1]??p.projectType,
   p.startDate&&p.endDate?p.startDate+' ~ '+p.endDate:null,p.id].filter(Boolean).join(' · ');
@@ -111,17 +130,6 @@ const assignmentLabel=(p,byId)=>{
   const c=byId.get(p.counselorId);
   return (c?.name||'-')+(['suspended','deleted'].includes(c?.accountStatus)?' (재배정 필요)':'');
 };
-
-function assignmentChoices(items){
-  const names=new Map();
-  for(const item of items)names.set(item.name,(names.get(item.name)||0)+1);
-  return items.map(item=>{
-    if(names.get(item.name)===1)return {id:item.id,label:item.name};
-    const shortId=item.id.slice(-8);
-    const suffix=item.loginId||(items.some(other=>other!==item&&other.name===item.name&&other.id.endsWith(shortId))?item.id:shortId);
-    return {id:item.id,label:`${item.name} (${suffix})`};
-  });
-}
 
 function counselorForm(p,options,disabled,draft,currentName){
   const current=p.counselorId;
@@ -210,14 +218,17 @@ export function adminDirectoryView({data,loading=false,message='',editorNotice='
    <div class="tile c2" data-dir-kpi="counselors"><span>상담사</span><b>${t.counselors}</b></div>
    <div class="tile c3" data-dir-kpi="unassigned"><span>담당 상담사 미배정</span><b>${t.unassigned}</b></div>
    ${t.unknownCounselor?`<div class="tile c3" data-dir-kpi="unknown"><span>담당 확인 필요</span><b>${t.unknownCounselor}</b></div>`:''}</div>`;
-  const companies=`<h3>소속기업 현황</h3><div class="scroll"><table class="t zebra" data-dir-companies><thead><tr><th scope="col">소속기업</th><th scope="col">참여자</th><th scope="col">담당 상담사 수</th></tr></thead><tbody>${data.companies.map(c=>`<tr><td>${esc(companyLabel(c.name))}</td><td>${c.total}</td><td>${c.counselors}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">등록된 참여자가 없습니다.</td></tr>'}</tbody></table></div>`;
+  const hasOfficialTotals=Array.isArray(data.officialCompanies);
+  const summaryLabel=hasOfficialTotals?'공식 고객사':'소속기업';
+  const companyTotals=hasOfficialTotals?data.officialCompanies:data.companies;
+  const companies=`<h3>${summaryLabel} 현황</h3><div class="scroll"><table class="t zebra" data-dir-companies><thead><tr><th scope="col">${summaryLabel}</th><th scope="col">참여자</th><th scope="col">담당 상담사 수</th></tr></thead><tbody>${companyTotals.map(c=>`<tr><td>${esc(hasOfficialTotals?officialCompanyLabel({companyId:c.id,officialCompanyName:c.name}):companyLabel(c.name))}</td><td>${c.total}</td><td>${c.counselors}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">등록된 참여자가 없습니다.</td></tr>'}</tbody></table></div>`;
   const extra=[t.unassigned?`<tr data-counselor-row="unassigned"><td>담당 상담사 미배정</td><td>-</td><td>${t.unassigned}</td></tr>`:'',t.unknownCounselor?`<tr data-counselor-row="unknown"><td>담당 확인 필요</td><td>-</td><td>${t.unknownCounselor}</td></tr>`:''].join('');
   const counselors=`<h3>상담사 현황</h3><div class="scroll"><table class="t zebra" data-dir-counselors><thead><tr><th scope="col">상담사</th><th scope="col">로그인 아이디</th><th scope="col">담당 참여자</th></tr></thead><tbody>${data.counselors.map(c=>`<tr data-counselor-row="counselor"><td>${esc(c.name)}</td><td>${esc(c.loginId||'-')}</td><td>${c.assigned}</td></tr>`).join('')}${extra}${data.counselors.length||extra?'':'<tr><td colspan="3" class="empty">등록된 상담사가 없습니다.</td></tr>'}</tbody></table></div>
   ${t.unknownCounselor?'<p class="hintline" data-unknown-note>담당 확인 필요: 담당 상담사로 연결된 계정이 이 조직의 상담사 목록에 없습니다. 계정 상태를 운영자에게 확인해 주세요.</p>':''}`;
   const filters=`<div class="admin-directory-filters" data-dir-filters>
     <label for="dir-name">내담자 이름 <input type="search" class="in" id="dir-name" data-directory-filter="name" value="${esc(filter.name)}"></label>
     ${companyScoped?'':`<label for="dir-company">입력 소속기업 <select class="in" id="dir-company" data-directory-filter="company">${option('all','전체',filter.company)}${data.companies.map((c,i)=>option(String(i),companyLabel(c.name),filter.company)).join('')}</select></label>`}
-    ${canAssign?`<label>공식 고객사 <select class="in" data-directory-filter="officialCompany">${option('all','전체',filter.officialCompany)}${assignmentChoices([...officialCompanies.values()]).map(c=>option(c.id,c.label,filter.officialCompany)).join('')}</select></label>`:''}
+    ${canAssign?`<label>공식 고객사 <select class="in" data-directory-filter="officialCompany">${option('all','전체',filter.officialCompany)}${option('unclassified','미분류',filter.officialCompany)}${assignmentChoices([...officialCompanies.values()]).map(c=>option(c.id,c.label,filter.officialCompany)).join('')}</select></label>`:''}
     ${showProjects?`<label>프로젝트 <select class="in" data-directory-filter="project">${option('all','전체',filter.project)}${option('unclassified','프로젝트 미분류',filter.project)}${directoryProjects(data,filter.officialCompany).map(p=>option(p.id,projectLabel(p),filter.project)).join('')}</select></label>`:''}
     <label for="dir-counselor">담당 상담사 <select class="in" id="dir-counselor" data-directory-filter="counselor">${option('all','전체',filter.counselor)}${data.counselors.map(c=>option(c.id,c.name+(c.loginId?' ('+c.loginId+')':''),filter.counselor)).join('')}${option('unassigned','미배정',filter.counselor)}${t.unknownCounselor?option('unknown','담당 확인 필요',filter.counselor):''}</select></label>
     <label for="dir-status">사전진단 <select class="in" id="dir-status" data-directory-filter="status">${option('all','전체',filter.status)}${STATES.map(s=>option(s,STATE_LABEL[s],filter.status)).join('')}</select></label>

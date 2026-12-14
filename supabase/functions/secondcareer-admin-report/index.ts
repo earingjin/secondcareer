@@ -1,5 +1,6 @@
 import {APIError, failure, headers, respond as out} from '../_shared/registration-http.ts';
 import {authenticateAdmin} from '../_shared/admin-access.ts';
+import {readOfficialCompanyLabel} from '../_shared/official-companies.ts';
 import {reportCounselors, submittedReport} from '../secondcareer-assessment/shared/report.ts';
 
 // REQ-A-005: an administrator views or prints one participant's individual report
@@ -29,7 +30,7 @@ export async function handleAdminReport(req: Request) {
     if (!UUID.test(id)) throw new APIError('INVALID_REQUEST', 400);
     const companyId = params.get('companyId');
     if (params.has('companyId') && !UUID.test(companyId || '')) throw new APIError('INVALID_REQUEST', 400);
-    let participantQuery = admin.from('participants').select('id,display_name,counselor_user_id').eq('organization_id', profile.organization_id).eq('id', id);
+    let participantQuery = admin.from('participants').select('id,display_name,counselor_user_id,company_id').eq('organization_id', profile.organization_id).eq('id', id);
     if (companyId) participantQuery = participantQuery.eq('company_id', companyId.toLowerCase());
     const {data:part, error:partError} = await participantQuery.maybeSingle();
     if (partError) throw new APIError('QUERY_FAILED', 503);
@@ -39,7 +40,8 @@ export async function handleAdminReport(req: Request) {
     const {counselors, error:counselorError} = await reportCounselors(admin, profile.organization_id, part.counselor_user_id ? [part.counselor_user_id] : []);
     if (counselorError) throw new APIError('QUERY_FAILED', 503);
     const toolbar = companyId ? {...ADMIN_TOOLBAR, backLbl:() => '고객사 운영 관리'} : ADMIN_TOOLBAR;
-    const [status, body] = await submittedReport(admin, part, a, counselors, params.get('kind'), {toolbar, withHistory:false});
+    const [status, body] = await submittedReport(admin, part, a, counselors, params.get('kind'),
+      () => readOfficialCompanyLabel(admin, profile.organization_id, part.company_id), {toolbar, withHistory:false});
     return out(body, status);
   } catch (error) { return failure(error); }
 }

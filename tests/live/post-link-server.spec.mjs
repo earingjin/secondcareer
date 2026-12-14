@@ -151,7 +151,7 @@ test.describe('answers use the same validation as the logged-in post path',()=>{
 });
 
 test.describe('SQL review (static; the SQL has not been run)',()=>{
- const sql=fs.readFileSync('supabase/proposals/b01-post-identity-link.sql','utf8');
+ const sql=fs.readFileSync('supabase/proposals/b01-post-identity-link.sql','utf8').replaceAll('\r\n','\n');
  const fn=sql.slice(sql.indexOf('create function public.secondcareer_post_link_v1'),sql.indexOf('revoke all on function public.secondcareer_post_link_v1'));
  const matchPart=fn.slice(fn.indexOf("if p_action = 'match' then\n      -- 사전진단"),fn.indexOf('-- 이하 read/draft/submit/status'));
  test('is a proposal, not a migration, and does not create or activate post links',()=>{

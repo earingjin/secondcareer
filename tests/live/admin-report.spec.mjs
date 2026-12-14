@@ -74,6 +74,54 @@ function seedCompanies(h){
   return h;
 }
 
+test('assigned counselor list and both report paths read the current official company in their scope',async()=>{
+  const h=seedCompanies(seed()),t=h.state.tables;
+  const p=t.participants.find(p=>p.id===P.submitted),a=t.assessments.find(a=>a.participant_id===p.id);
+  // A submitted row from a classified no-login link, subsequently assigned to a counselor.
+  p.auth_user_id=null;
+  a.answers.reg.careers[0].co='입력 경력 회사';
+  a.answers.officialCompany='과거 응답에 남은 값';
+  const [first,second]=t.client_companies;
+  first.name='링크 고객사 <A>';
+  first.status='inactive';
+  const getList=()=>h.call(h.assessment,ids.counselor);
+  for(const [id,name,htmlName] of [[COMPANY_A,first.name,'링크 고객사 &lt;A&gt;'],[COMPANY_B,second.name,second.name],[null,null,'미분류']]){
+    p.company_id=id;
+    h.state.reads.length=0;
+    const list=await getList();
+    expect(list.status).toBe(200);
+    expect(list.data.participants.map(p=>p.id)).toEqual([P.submitted,P.draft,P.none]);
+    expect(list.data.participants[0]).toMatchObject({anonymous_intake:true,company_name:'가 기업',company_id:id,official_company_name:name});
+    const reads=h.state.reads.filter(r=>r.table==='client_companies');
+    expect(reads.length>0).toBe(!!id);
+    for(const {filters} of reads)expect(filters).toEqual(expect.arrayContaining([['organization_id',ids.org,'eq'],['id',[id],'in']]));
+    for(const [kind,count] of [['i',1],['p',1],['c',2]]){
+      const r=await admin(h,ids.admin,p.id,kind),other=await counselor(h,ids.counselor,p.id,kind);
+      expect(r.status).toBe(200);expect(other.status).toBe(200);
+      const html=sheets(r.data.html);
+      expect(html).toBe(sheets(other.data.html));
+      expect(html).not.toContain('과거 응답에 남은 값');
+      expect(html.match(new RegExp(`공식 고객사(?: <b>|</th><td colspan="3">)${htmlName}`,'g'))).toHaveLength(count);
+      if(kind!=='p')expect(html).toContain('입력 경력 회사');
+    }
+  }
+  p.company_id=COMPANY_A;
+  first.organization_id='other-org';
+  expect((await getList()).data.participants[0]).toMatchObject({company_id:COMPANY_A,official_company_name:null});
+  for(const r of [await admin(h,ids.admin,p.id,'p'),await counselor(h,ids.counselor,p.id,'p')]){
+    expect(r.data.html).toContain('공식 고객사 <b>고객사 확인 필요</b>');
+    expect(r.data.html).not.toContain('링크 고객사');
+  }
+  h.state.failReadsOf='client_companies';
+  const list=await getList();
+  expect(list.status).toBe(200);
+  expect(list.data.participants[0]).toMatchObject({company_id:COMPANY_A,official_company_name:null});
+  for(const r of [await admin(h,ids.admin,p.id,'p'),await counselor(h,ids.counselor,p.id,'p')]){
+    expect(r.status).toBe(200);
+    expect(r.data.html).toContain('공식 고객사 <b>고객사 확인 필요</b>');
+  }
+});
+
 test('company report requires the matching linked participant while organization report remains available',async()=>{
   const h=seedCompanies(seed());
   for(const kind of ['c','p']){
@@ -202,13 +250,28 @@ test.describe('admin report screen',()=>{
   async function selectResult(row,label){await row.getByText('결과물 조회',{exact:true}).click();await row.getByRole('button',{name:label}).click()}
 
   test('customer, counselor and client reports produce independent PDF pages',async({page})=>{
-    const h=seed();await open(page,h);await login(page);
+    const h=seedCompanies(seed()),company='긴 고객사 이름 '.repeat(25).slice(0,200);
+    h.state.tables.client_companies[0].name=company;
+    await open(page,h);await login(page);
     await page.locator('a[href="#admin-directory"]').click();
     await selectResult(row(page,'보고서대상'),'고객등록신청서');
+    await expect(page.locator('.registration-report table').first()).toContainText(company);
     await expect(page.locator('.sheet')).toHaveCount(1);expect(await pdfPages(page)).toBe(1);
     await page.locator('#admin-report-kind').getByRole('button',{name:'상담사용 세컨플래닝 프로파일'}).click();
+    await expect(page.locator('.counselor-basic-info')).toContainText(company);
+    await expect(page.locator('.report-cover-company b')).toHaveText(company);
     await expect(page.locator('.sheet')).toHaveCount(5);expect(await pdfPages(page)).toBe(5);
     await page.locator('#admin-report-kind').getByRole('button',{name:'고객용 세컨플래닝 프로파일'}).click();
+    const cover=page.locator('.report-cover-company b');
+    await expect(cover).toHaveText(company);
+    await page.emulateMedia({media:'print'});
+    const fitsCover=await cover.evaluate(company=>{
+      const bounds=company.getBoundingClientRect();
+      const date=document.querySelector('.cv-date').getBoundingClientRect();
+      const name=document.querySelector('.cv-name').getBoundingClientRect();
+      return date.bottom<=bounds.top&&bounds.bottom<=name.top;
+    });
+    expect(fitsCover).toBe(true);
     await expect(page.locator('.sheet')).toHaveCount(3);expect(await pdfPages(page)).toBe(3);
   });
   test('customer information print keeps the table inside the page and hides controls',async({page},testInfo)=>{

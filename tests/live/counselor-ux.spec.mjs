@@ -3,8 +3,8 @@ import {serve} from '../tools/serve-static.mjs';
 let server;
 test.beforeAll(async()=>{server=await serve('src')});
 test.afterAll(async()=>{await server.close()});
-async function setup(page){
- const calls=[],state={fail:false,readStatus:200,reportStatus:200,count:25,oneCompany:false};
+async function setup(page,{officialCompanies}={}){
+ const calls=[],state={fail:false,readStatus:200,reportStatus:200,count:25,oneCompany:false,officialCompanies};
  await page.route('**/main.js',r=>r.fulfill({contentType:'text/javascript',body:"import './live/app.js';"}));
  await page.route('https://tafrbtqjlrokdnhudswb.supabase.co/**',async r=>{
   const req=r.request(),u=new URL(req.url());if(req.method()==='OPTIONS')return r.fulfill({status:204});
@@ -14,7 +14,7 @@ async function setup(page){
   else if(u.pathname.endsWith('/secondcareer-assessment')){
    if(u.searchParams.has('compare'))return r.fulfill({status:500,contentType:'application/json',body:'{"error":"FAIL"}'});
    if(u.searchParams.has('id')){calls.push(u.search);if(state.reportStatus!==200)return r.fulfill({status:state.reportStatus,contentType:'application/json',body:'{"error":"FORBIDDEN"}'});data={html:`<div id="server-report">${u.searchParams.get('kind')}</div>`}}
-   else {if(state.fail||state.readStatus!==200)return r.fulfill({status:state.fail?500:state.readStatus,contentType:'application/json',body:'{"error":"FAIL"}'});const participants=Array.from({length:state.count},(_,i)=>({id:'p'+i,display_name:'테스트'+String(i).padStart(2,'0'),company_name:state.oneCompany?'기업B':i%2?'기업A':'기업B',counselor_user_id:'c',anonymous_intake:i===0}));data={profile:{role:'counselor'},participants,counselors:{},assessments:participants.filter((p,i)=>i!==24).map((p,i)=>({id:'a'+i,participant_id:p.id,phase:'pre',status:'submitted',submitted_at:`2026-11-${String(i+1).padStart(2,'0')}T00:00:00Z`,answers:{}})),postAssessments:[{participant_id:"p1",status:"submitted",submitted_at:"2026-11-20T00:00:00Z"}],postApprovals:[]}}
+   else {if(state.fail||state.readStatus!==200)return r.fulfill({status:state.fail?500:state.readStatus,contentType:'application/json',body:'{"error":"FAIL"}'});const participants=Array.from({length:state.count},(_,i)=>({id:'p'+i,display_name:'테스트'+String(i).padStart(2,'0'),company_name:state.oneCompany?'기업B':i%2?'기업A':'기업B',counselor_user_id:'c',anonymous_intake:i===0,...state.officialCompanies?.[i]}));data={profile:{role:'counselor'},participants,counselors:{},assessments:participants.filter((p,i)=>i!==24).map((p,i)=>({id:'a'+i,participant_id:p.id,phase:'pre',status:'submitted',submitted_at:`2026-11-${String(i+1).padStart(2,'0')}T00:00:00Z`,answers:{}})),postAssessments:[{participant_id:"p1",status:"submitted",submitted_at:"2026-11-20T00:00:00Z"}],postApprovals:[]}}
   }else throw Error('unexpected endpoint '+u.pathname);
   return r.fulfill({status:200,contentType:'application/json',body:JSON.stringify(data)});
  });
@@ -26,6 +26,30 @@ test('전체 집계, 검색과 기업 필터, 정렬과 페이지 이동',async(
  await page.locator('#cns-company').selectOption({label:'기업A'});await expect(page.locator('.counselor-pagination')).toHaveCount(0);await expect(page.locator('[data-kpi=total] b')).toHaveText('25');
  await page.locator('#cns-name').fill('테스트01');await page.getByRole('button',{name:'검색',exact:true}).click();await expect(page.locator('#plist tbody tr')).toHaveCount(1);await expect(page.locator('#plist tbody')).toContainText('테스트01');await expect(page.locator('[data-kpi=completed] b')).toHaveText('24');
  await page.locator('#cns-status').selectOption('incomplete');await expect(page.locator('#plist')).toContainText('검색 결과 0명');
+});
+test('공식 고객사 ID 필터는 같은 이름의 고객사를 구분하고 재조회 시 변경과 미분류를 반영한다',async({page})=>{
+ const a='40000000-0000-4000-8000-000000000001',b='40000000-0000-4000-8000-000000000002';
+ const linked=id=>({company_id:id,official_company_name:'같은 고객사'});
+ const unclassified={company_id:null,official_company_name:null};
+ const {state}=await setup(page,{officialCompanies:[linked(a),linked(b),unclassified]});
+ const official=page.getByLabel('공식 고객사',{exact:true}),rows=page.locator('#plist tbody tr[data-participant]');
+ await official.selectOption(a);
+ await expect(rows).toHaveCount(1);
+ await expect(rows.first().locator('[data-label="입력 소속기업"]')).toHaveText('기업B');
+ await expect(rows.first().locator('[data-label="공식 고객사"]')).toHaveText('같은 고객사');
+ await official.selectOption(b);
+ await expect(rows.first()).toHaveAttribute('data-participant','p1');
+ await official.selectOption('unclassified');
+ await expect(rows).toHaveCount(1);
+ await expect(rows.first()).toHaveAttribute('data-participant','p2');
+ state.officialCompanies[0]=linked(b);
+ state.officialCompanies[1]=unclassified;
+ await page.getByRole('button',{name:'새로 조회'}).click();
+ await expect(rows).toHaveCount(2);
+ await expect(rows.locator('[data-label="공식 고객사"]')).toHaveText(['미분류','미분류']);
+ await official.selectOption(b);
+ await expect(rows).toHaveCount(1);
+ await expect(rows.first()).toHaveAttribute('data-participant','p0');
 });
 test('세 결과물과 복귀, 미제출 및 타 담당 접근 제한',async({page})=>{
  const {calls}=await setup(page);await page.locator('#cns-name').fill('테스트01');await page.getByRole('button',{name:'검색',exact:true}).click();
@@ -46,7 +70,14 @@ test('상담사 전용 표 스타일이 공통 table.t보다 우선한다',async
  await page.setViewportSize({width:375,height:900});const mobile=await cell.evaluate(e=>{const s=getComputedStyle(e);return {display:s.display,padding:s.padding,border:s.borderBottomWidth}});expect(mobile).toEqual({display:'grid',padding:'8px',border:'0px'});
 });
 test('마지막 행 메뉴는 행 높이와 화면 경계를 유지하고 키보드로 닫힌다',async({page})=>{
- await setup(page);const row=page.locator('#plist tbody tr').last(),trigger=row.locator('summary');await trigger.scrollIntoViewIfNeeded();const before=await row.boundingBox();await trigger.focus();await page.keyboard.press('Enter');await expect(row.locator('details')).toHaveAttribute('open','');const panel=row.locator('.counselor-menu'),rect=await panel.boundingBox();expect(rect.x).toBeGreaterThanOrEqual(0);expect(rect.x+rect.width).toBeLessThanOrEqual(1280);expect(rect.y+rect.height).toBeLessThanOrEqual(720);expect((await row.boundingBox()).height).toBe(before.height);
+ await setup(page);const row=page.locator('#plist tbody tr').last(),trigger=row.locator('summary');await trigger.scrollIntoViewIfNeeded();const before=await row.boundingBox();await trigger.focus();await page.keyboard.press('Enter');await expect(row.locator('details')).toHaveAttribute('open','');
+ const panel=row.locator('.counselor-menu'),viewport=page.viewportSize();
+ // Native details opens before the toggle listener positions the menu.
+ await expect.poll(async()=>{
+  const rect=await panel.boundingBox();
+  return !!rect&&rect.x>=0&&rect.y>=0&&rect.x+rect.width<=viewport.width&&rect.y+rect.height<=viewport.height;
+ }).toBe(true);
+ expect((await row.boundingBox()).height).toBe(before.height);
  await page.keyboard.press('Escape');await expect(row.locator('details')).not.toHaveAttribute('open','');await expect(trigger).toBeFocused();await trigger.click();await page.locator('#plist summary').first().click();await expect(page.locator('.counselor-result-menu[open]')).toHaveCount(1);await page.locator('#plist h2').click();await expect(page.locator('.counselor-result-menu[open]')).toHaveCount(0);
 });
 test('보고서 일시 오류는 이전 보고서를 보존하고 권한 오류는 개인정보를 제거한다',async({page})=>{
