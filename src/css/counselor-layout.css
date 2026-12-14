@@ -5,11 +5,12 @@
 .counselor-list{padding:20px 18px}
 .counselor-table table.t{width:100%;table-layout:fixed;font-size:15px;border-collapse:collapse}
 .counselor-table table.t th,.counselor-table table.t td{overflow-wrap:anywhere;vertical-align:middle;text-align:left;padding:14px 12px;border:0;border-bottom:1px solid #dce9e6}
-.counselor-table table.t th:nth-child(1){width:16%}
-.counselor-table table.t th:nth-child(2){width:19%}
-.counselor-table table.t th:nth-child(3){width:19%}
-.counselor-table table.t th:nth-child(4){width:17%}
-.counselor-table table.t th:nth-child(5){width:29%}
+.counselor-table table.t th:nth-child(1){width:15%}
+.counselor-table table.t th:nth-child(2){width:15%}
+.counselor-table table.t th:nth-child(3){width:16%}
+.counselor-table table.t th:nth-child(4){width:16%}
+.counselor-table table.t th:nth-child(5){width:16%}
+.counselor-table table.t th:nth-child(6){width:22%}
 .counselor-table table.t.zebra tbody tr td,.counselor-table table.t.zebra tbody tr:nth-child(even) td{background:#fff}
 .counselor-table table.t.zebra tbody tr:hover td,.counselor-table table.t.zebra tbody tr:nth-child(even):hover td{background:#f2faf8}
 .counselor-table td:last-child>*{margin:3px 6px 3px 0}
