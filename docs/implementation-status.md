@@ -1,5 +1,9 @@
 # 요구사항별 구현 현황 점검
 
+## 2026-12-14 상담사 임시 비밀번호 재발급 (REQ-A-002)
+
+기준 `20429b8` 위 작업본. `secondcareer-admin-counselors`의 `PUT`(같은 조직 관리자, 활성 상담사만, 요청 ID 멱등, 기존 비밀번호·세션 차단, `must_change_password`·`temporary_password_digest` 갱신, 비밀번호 원문 비저장)과 `live/admin-counselors.js`의 확인 창·1회 표시·결과 불명확 시 수동 재확인을 구현했다. 로컬 모의 검증: `counselor-password-reissue-server` 5, `counselor-registration-browser` 12(신규 2 포함), `counselor-lifecycle-server`·`counselor-registration-server` 통과(합 36 통과, 종료 0), 빌드 통과. 미검증: 실제 Auth·DB(service_role의 `counselor_sessions_revoked_at` UPDATE 권한, 실제 세션 무효화), Edge 미배포. 구현 상태·집계 변경 없음(REQ-A-002 부분 구현 유지).
+
 ## 2026-12-14 STEP 4 후속: Edge 4종 실제 배포 결과
 
 기준 `9d3e3a3`. 사용자 전달 결과(ChatGPT가 실제 Supabase에 배포·원본 대조): `secondcareer-public-post` v1(17/17 파일 일치, verify_jwt=false), `secondcareer-admin-post-compare` v1(12/12, true), `secondcareer-assessment` v20→v21(16/16, false), `secondcareer-admin-directory` v12→v13(5/5, false). 배포 파일 50개의 Git blob SHA-1이 저장소와 일치한다. 복구 원본: 배포 전 20개 파일을 대조해 assessment v20 진입 파일은 `fbcd78b`, 나머지 의존 파일과 admin-directory v12는 `5250bcb`와 일치한다. DB 구조·환경변수 변경 없음, 사후 링크 활성화 차단 제약 유지, 활성 사후 링크 0건.

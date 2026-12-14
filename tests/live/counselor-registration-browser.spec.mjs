@@ -12,7 +12,7 @@ async function setup(page){
   await page.route('**/main.js',r=>r.fulfill({contentType:'text/javascript',body:"import './live/app.js';"}));
   await page.route('https://tafrbtqjlrokdnhudswb.supabase.co/**',async route=>{
     const req=route.request(),u=new URL(req.url()),body=req.postDataJSON(),token=req.headers().authorization?.replace(/^Bearer /,'');
-    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,apikey,content-type','Access-Control-Allow-Methods':'GET,POST,PATCH,OPTIONS','Content-Type':'application/json'};
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,apikey,content-type','Access-Control-Allow-Methods':'GET,POST,PATCH,PUT,OPTIONS','Content-Type':'application/json'};
     if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
     calls.push({path:u.pathname,body});let r;
     if(u.pathname.endsWith('/secondcareer-login')){const id=h.signIn(body.loginId,body.password)?.id;r=id?{status:200,data:{access_token:id,refresh_token:'refresh-'+id,expires_in:3600}}:{status:401,data:{error:'INVALID_CREDENTIALS'}}}
@@ -158,4 +158,51 @@ test('a revoked counselor session is cleared from the screen with a revocation m
   await page.reload();
   await expect(page.getByText('상담사 접근권한이 종료되었습니다')).toBeVisible();
   await expect(page.locator('#lg-id')).toBeVisible();await expect(page.getByText('기존참여자')).toHaveCount(0);
+});
+
+test('admin reissues a temporary password: confirmation, one-time display, same account, old session cleared',async({page})=>{
+  const {h,calls}=await setup(page);h.state.lifecycleEnabled=true;await login(page);
+  const section=page.locator('#admin-counselors'),row=()=>section.locator('tbody tr').filter({hasText:'consult01'});
+  await section.getByRole('button',{name:'상담사 목록 조회',exact:true}).click();
+  const button=row().getByRole('button',{name:'임시비밀번호 재발급'});await expect(button).toBeVisible();
+  // declining the confirmation sends nothing
+  let prompt='';page.once('dialog',d=>{prompt=d.message();d.dismiss()});
+  await button.click();await expect.poll(()=>prompt).toContain('즉시 사용할 수 없게');
+  expect(prompt).toContain('한 번만 표시');expect(prompt).toContain('내담자 배정과 이력은 유지');
+  expect(calls.filter(c=>c.path.endsWith('secondcareer-admin-counselors')&&c.body?.requestId&&!c.body.name)).toHaveLength(0);
+  page.once('dialog',d=>d.accept());await button.click();
+  const issued=section.locator('[data-counselor-issued]');
+  await expect(issued).toContainText('임시 비밀번호 재발급 완료');await expect(issued).toContainText('consult01');
+  const pw=(await issued.locator('code').textContent())||'';expect(pw).toMatch(/^Aa1!/);
+  await expect(issued).toContainText('이전 비밀번호와 기존 로그인 세션은 더 이상 사용할 수 없습니다');
+  expect(h.signIn('consult01',pw)?.id).toBe(ids.counselor);expect(h.signIn('consult01','Fixture-password-123!')).toBeNull();
+  // the password is not kept in browser storage, and disappears when hidden
+  expect(await page.evaluate(p=>JSON.stringify([...Object.entries(localStorage),...Object.entries(sessionStorage)]).includes(p),pw)).toBe(false);
+  await issued.getByRole('button',{name:'비밀번호 숨기기'}).click();await expect(issued).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText(pw);
+  // suspended accounts offer no reissue
+  await row().getByRole('button',{name:'비활성화'}).click();await expect(row()).toContainText('비활성');
+  await expect(row().getByRole('button',{name:/임시비밀번호 재발급|재발급 결과 확인/})).toHaveCount(0);
+});
+
+test('an unclear reissue outcome is not repeated automatically; the same request is re-checked by hand',async({page})=>{
+  const {h,calls}=await setup(page);h.state.lifecycleEnabled=true;await login(page);
+  const section=page.locator('#admin-counselors'),row=()=>section.locator('tbody tr').filter({hasText:'consult01'});
+  await section.getByRole('button',{name:'상담사 목록 조회',exact:true}).click();
+  const puts=()=>calls.filter(c=>c.body?.counselorId&&c.body?.requestId&&!c.body.status&&!c.body.name);
+  h.state.failUpdate=true;
+  page.once('dialog',d=>d.accept());await row().getByRole('button',{name:'임시비밀번호 재발급'}).click();
+  await expect(section.getByRole('status')).toContainText('자동으로 반복하지 않습니다');
+  await expect(section.locator('[data-counselor-issued]')).toHaveCount(0);
+  await page.waitForTimeout(400);expect(puts()).toHaveLength(1);
+  const key=puts()[0].body.requestId;
+  // the button now re-checks the same request instead of starting a new one
+  await expect(row().getByRole('button',{name:'재발급 결과 확인'})).toBeVisible();
+  h.state.failUpdate=false;
+  page.once('dialog',d=>d.accept());await row().getByRole('button',{name:'재발급 결과 확인'}).click();
+  await expect(section.locator('[data-counselor-issued]')).toContainText('임시 비밀번호 재발급 완료');
+  expect(puts()).toHaveLength(2);expect(puts()[1].body.requestId).toBe(key);
+  // an already processed request cannot be shown again and the next click starts a new request
+  await section.locator('[data-counselor-issued] [data-counselor-hide]').click();
+  await expect(row().getByRole('button',{name:'임시비밀번호 재발급'})).toBeVisible();
 });

@@ -45,6 +45,7 @@ function harness(){
     const match=(r,[k,v,op])=>op==='is'?(r[k]??null)===v:op==='in'?v.includes(r[k]):op==='gt'?r[k]>v:op==='ilike'?new RegExp('^'+v.replace(/\\([\\%_])|[%_]|[.*+?^${}()|[\]\\]/g,(m,literal)=>literal?literal.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'):m==='%'?'.*':m==='_'?'.':m.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))+'$','iu').test(r[k]||''):r[k]===v;
     async function run(single){
       if(name==='user_profiles'&&state.failProfile)return {error:{code:'QUERY_ERROR'},data:null};
+      if(name==='user_profiles'&&update&&state.failProfileUpdate)return {error:{code:'QUERY_ERROR'},data:null};
       if(!tables[name])return {error:{code:'MISSING_TABLE'},data:null};
       if(name==='counselor_registration_requests'){
         if(insert){
@@ -153,6 +154,10 @@ function harness(){
       if(state.failDelete)return {error:{code:'DELETE_FAILED'}};
       if(!state.created.some(u=>u.id===id)||tables.user_profiles.some(p=>p.user_id===id))throw Error('Unsafe Auth cleanup');
       delete users[id];credentials.delete(id);(state.deleted??=[]).push(id);return {error:null};
+    },
+    async getUserById(id){
+      if(state.failGetUser)return {data:{user:null},error:{message:'private upstream error'}};
+      return users[id]?{data:{user:structuredClone(users[id])},error:null}:{data:{user:null},error:{message:'not found'}};
     },
     async updateUserById(id,input){
       if(state.failUpdate)return {data:{user:null},error:{message:'private upstream error'}};
