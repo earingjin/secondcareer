@@ -244,6 +244,9 @@ test.describe('SQL review: active targets, hand-over, audit and activation block
   // Inside the block whose exception handler rolls everything back together.
   expect(fn.indexOf('insert into public.post_link_events')).toBeGreaterThan(fn.indexOf('begin\n    if p_action'));
   expect(code).toMatch(/grant select, insert on public\.post_link_events to service_role/);
+  // Supabase default privileges give service_role everything on new tables: revoke first, then grant the minimum.
+  expect(code.indexOf('public.post_link_events from service_role')).toBeGreaterThan(-1);
+  expect(code.indexOf('public.post_link_events from service_role')).toBeLessThan(code.indexOf('grant select, insert on public.post_link_events to service_role'));
   expect(code).not.toMatch(/grant [^;]*delete[^;]*post_link_events/);
  });
  test('retention cleanup: needs at least 7 days, removes only expired draft sessions, their requests and old limit counters; keeps submitted sessions and audit events',()=>{

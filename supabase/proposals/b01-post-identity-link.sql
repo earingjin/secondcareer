@@ -133,6 +133,8 @@ alter table public.post_link_requests enable row level security;
 alter table public.post_link_limits enable row level security;
 alter table public.post_link_events enable row level security;
 revoke all on public.post_link_sessions, public.post_link_requests, public.post_link_limits, public.post_link_events from public, anon, authenticated;
+-- Supabase 기본 권한이 새 public 테이블에 service_role 전체 권한을 자동 부여하므로(실제 DB 확인: post_link_events에 UPDATE·DELETE·TRUNCATE 등이 남음) 먼저 회수한 뒤 필요한 권한만 부여한다.
+revoke all on public.post_link_sessions, public.post_link_requests, public.post_link_limits, public.post_link_events from service_role;
 grant select, insert, update, delete on public.post_link_sessions, public.post_link_requests, public.post_link_limits to service_role;
 grant select, insert on public.post_link_events to service_role;
 -- (post_link_events 는 삭제 권한을 주지 않는다. 보관 기간이 정해지면 별도 승인된 정리 작업으로만 지운다.)
