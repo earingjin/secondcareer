@@ -1,5 +1,14 @@
 # 요구사항별 구현 현황 점검
 
+## 2026-12-14 STEP 4 후속: 최신 코드·실제 DB 대조와 배포 준비
+
+기준 `bb4f872`. 사용자 전달 검증(읽기 전용): `b01` 함수 4종 해시·RLS·제한 정책 PASS, post_link 테이블 4종 최소 권한 수정 후 재검증 PASS, `assessments` UNIQUE(participant_id, phase) 존재, 활성화 차단 제약 유지, 별도 Supabase 개발 DB 브랜치 없음, Vercel 연동 success. 이 작업은 이를 재조회하지 않았다. DB 구조 근거는 위 범위이며 매칭·제한·잠금·재매칭 **동작**은 여전히 미검증이다. REQ 상태·집계 변경 없음.
+
+- **로컬 격리 실제 검증:** 불가. Postgres·Deno·Docker·Supabase CLI가 이 PC에 없다. 최소 조건은 Docker + Supabase CLI(로컬 스택, 무료)이며, 기존 A-01~A-05 SQL 이력을 로컬 DB에 재현해야 한다. 대안은 별도 Supabase 브랜치(비용 발생, 승인 필요).
+- **배포 대상 Edge 4종:** `secondcareer-public-post`(신규, verify_jwt=false), `secondcareer-admin-post-compare`(신규, verify_jwt=true), `secondcareer-assessment`(v20 갱신), `secondcareer-admin-directory`(v12 갱신). 관리자 링크 서버는 변경 없음. `supabase/config.toml`에 신규 2종 설정이 있다. 신규 2종은 `../secondcareer-assessment/shared/*`를 상대 경로로 가져온다(기존 `secondcareer-public-assessment`와 같은 방식이라 CLI 번들 배포면 동작하며, 파일 단위 수동 업로드면 이 폴더를 포함해야 한다).
+- **환경변수:** `SECONDCAREER_POST_LINK_ENABLED`, `SECONDCAREER_POST_MATCH_PEPPER`(미설정 시 공용 경로는 비활성·빈 pepper). 두 값이 없으면 기존 동작이 유지되며 `assessment`·`admin-directory` 변경은 추가 필드(`postLinkEnabled`, `postLinks`, `postStatus`)뿐이라 구 프런트와 호환된다. 신규 프런트는 구 서버 응답에서 사후 링크 기능을 끈다.
+- **실제 업무 검증의 제약:** 매칭 검증은 사후 링크가 활성화되어야 하는데 활성화는 DB 제약과 Edge 거부로 막혀 있어 승인 없이 불가하다. 기본 방법 후보: (a) 격리 환경(로컬 스택 또는 브랜치), (b) 운영 DB에서 합성 데이터로 한 트랜잭션 안에서 제약 해제·검증·ROLLBACK(동시 제출·Edge 경로는 검증 불가, 승인 필요).
+
 ## 2026-12-14 STEP 4 후속: 실제 DB 구조 읽기 전용 검증
 
 사용자 전달 결과(실제 DB, 읽기 전용): `b01`(`98f8a59`)의 함수 4종 본문 MD5·SECURITY INVOKER·빈 search_path·실행 권한(service_role만), 제한 정책 2종, 신규 테이블 4종 RLS, 활성화 차단 제약 유지, 활성 사후 링크 0건이 일치했다. **불일치 1건:** `post_link_events`의 service_role 과다 권한(UPDATE·DELETE·TRUNCATE 등). b01에 회수를 반영했고 실제 DB 반영은 승인 대기다. 동작(매칭·제한·잠금)은 여전히 미검증이라 REQ-P-007·C-007·C-010 상태와 집계는 변경하지 않는다.
