@@ -1,5 +1,9 @@
 # 요구사항별 구현 현황 점검
 
+## 2026-12-14 STEP 7 필수 보완 이관 (REQ-A-002 임시비밀번호 재발급)
+
+기준 `626f31a`. 사용자 결정으로 재발급의 남은 동시성·중복 요청 처리 문제를 STEP 7 필수 보완으로 이관했다(실제 운영 전환 전 완료 필수). 이관 사유와 해결 방향은 [개발 계획](1125-development-plan.md#2026-12-14-step-7-필수-보완-이관-상담사-임시비밀번호-재발급)에 기록했다. 요지는 `app_metadata` 읽기-수정-쓰기 기반 요청 ID 이력의 비원자성과 50개 한도, 시계 의존 회수 판정, 별도 감사 행 부재다. 이 변경에서 구현 상태·집계는 바꾸지 않았고 코드·테스트도 수정하지 않았다. 남은 실제 검증: 개발 환경 배포 후 실제 상담사 비밀번호 재발급, STEP 4의 상담사 권한 검증(`admin` 단계의 상담사 부분).
+
 ## 2026-12-14 상담사 임시 비밀번호 재발급 (REQ-A-002)
 
 기준 `20429b8` 위 작업본. `secondcareer-admin-counselors`의 `PUT`(같은 조직 관리자, 활성 상담사만, 요청 ID 멱등, 기존 비밀번호·세션 차단, `must_change_password`·`temporary_password_digest` 갱신, 비밀번호 원문 비저장)과 `live/admin-counselors.js`의 확인 창·1회 표시·결과 불명확 시 수동 재확인을 구현했다. 로컬 모의 검증: `counselor-password-reissue-server` 9(요청 ID 이력 A→B→A, 동시 재발급, 회수 실패 복구 포함), `counselor-registration-browser` 12(신규 2 포함), `counselor-lifecycle-server` 통과(합 25 통과, 종료 0), 빌드 통과. ChatGPT가 service_role의 `counselor_sessions_revoked_at` UPDATE 권한 true를 확인했다(authenticated는 false). 미검증: 실제 Auth·DB(service_role의 `counselor_sessions_revoked_at` UPDATE 권한, 실제 세션 무효화), Edge 미배포. 구현 상태·집계 변경 없음(REQ-A-002 부분 구현 유지).
