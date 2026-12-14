@@ -1,6 +1,6 @@
 // STEP 4 real-environment verification of the no-login post link (synthetic data only).
 // Run from the repository root: node supabase/checks/post-link-real-verify.mjs <stage>
-//   stages: core | blocked | resumed | admin
+//   stages: core | blocked | expired | resumed | admin
 // Nothing secret is stored in this file. Everything comes from the environment or a local JSON file that must stay
 // outside Git. The pepper is a server secret and is never needed here. Names, phone numbers and birth dates used here
 // must be synthetic records created for this test.
@@ -24,6 +24,7 @@ const load=entry=>{const code=buildSync({entryPoints:[entry],bundle:true,platfor
  const m={exports:{}};vm.runInNewContext(code,{module:m,exports:m.exports,crypto:webcrypto,TextEncoder,TextDecoder,URL,console});return m.exports};
 const opt=load('supabase/functions/secondcareer-assessment/js/03-options.js');
 const cfg=load('supabase/functions/secondcareer-assessment/js/02-eval-config.js');
+const util=load('supabase/functions/secondcareer-assessment/js/04-util.js');
 const sat=()=>({q1:4,q2:4,q3a:4,q3b:4,q3c:4,q5fit:4,d32:[opt.OPT['sat.d32'][0]],d33:opt.OPT['sat.d33'].slice(0,opt.LIM['sat.d33']),d34:[opt.OPT['sat.d34'][0]],d35:[opt.OPT['sat.d35'][0]],q7:[opt.OPT['sat.q7'][0]]});
 const answers=score=>({post:Array(cfg.ITEM_COUNT).fill(score),sat:sat()});
 
@@ -108,30 +109,57 @@ async function blocked(){
 async function resumed(){
  const s=state.p3;if(!s)return check('state from core exists',false);
  let r=await post(s.session,'read');check('draft preserved after the block was lifted',r.status===200&&same(r.data?.answers,s.answers),JSON.stringify(r));
- r=await draft(s.session,r.data?.version??s.version,answers(1));check('write works again',r.status===200,JSON.stringify(r));
+ const next=answers(1);
+ r=await draft(s.session,r.data?.version??s.version,next);check('write works again',r.status===200,JSON.stringify(r));
+ if(r.status===200){state.p3={...s,version:r.data.version,answers:next};save()}// keep the state file in step with the server so a later stage starts from the true version
+}
+async function expired(){
+ // run while the link's expires_at is in the past (see the SQL runbook, 3-c)
+ return blocked();
 }
 
 async function admin(){
  const key=need('SUPABASE_ANON_KEY'),adm=need('ADMIN_TOKEN'),cou=need('COUNSELOR_TOKEN'),p1=need('P1_ID');
- const get=async(p,tok)=>{const r=await fetch(BASE+p,{headers:{apikey:key,Authorization:'Bearer '+tok}});let d=null;try{d=await r.json()}catch{}return {status:r.status,data:d}};
- let r=await get('/secondcareer-admin-post-compare?id='+p1,adm);
- check('admin reads the pre/post comparison of the submitted participant',r.status===200&&r.data&&typeof r.data==='object',JSON.stringify(r).slice(0,300));
- r=await get('/secondcareer-admin-directory?includeAssignments=true',adm);
+ const call=async(p,tok)=>{const r=await fetch(p.startsWith('http')?p:BASE+p,{headers:{apikey:key,Authorization:'Bearer '+tok}});let d=null;try{d=await r.json()}catch{}return {status:r.status,data:d}};
+ // --- administrator: comparison values must equal the answers this script submitted and the scoring helpers
+ let r=await call('/secondcareer-admin-post-compare?id='+p1,adm);
+ const c=r.data,sent=state.p1Final?.answers;
+ check('admin comparison is returned for the submitted participant',r.status===200&&c?.participantId===p1&&Array.isArray(c?.areas),JSON.stringify(r).slice(0,300));
+ if(r.status===200&&c&&sent){
+  check('comparison post items equal the submitted answers',same(c.items?.post,sent.post),JSON.stringify(c.items?.post));
+  check('comparison sat equals the submitted satisfaction answers',same(c.sat,sent.sat),JSON.stringify(c.sat));
+  const pre=util.areaScores(c.items.pre),post=util.areaScores(sent.post);
+  check('area pre/post/diff values are consistent with the scoring helper',c.areas.length===pre.length&&c.areas.every((x,i)=>x.pre===pre[i]&&x.post===post[i]&&x.diff===Math.round((post[i]-pre[i])*10)/10),JSON.stringify(c.areas));
+  check('comparison carries the evaluation version and submit times and no personal data',!!c.evaluationVersion&&!!c.postSubmittedAt&&!/"(name|phone|birth|display_name)/i.test(JSON.stringify(c)),JSON.stringify(Object.keys(c)));
+ }else check('state file has the submitted answers of p1 (run core first)',!!sent);
+ r=await call('/secondcareer-admin-directory?includeAssignments=true',adm);
  const row=(r.data?.participants||[]).find(p=>p.id===p1);
  check('admin directory shows postStatus submitted and no answers',r.status===200&&row?.postStatus==='submitted'&&!('answers' in row),JSON.stringify(row));
- r=await get('/secondcareer-admin-post-compare?id='+p1,cou);
+ // --- counselor: pre answers may be visible, post answers and comparison must not be
+ r=await call('/secondcareer-admin-post-compare?id='+p1,cou);
  check('counselor cannot use the admin comparison',r.status===401||r.status===403,JSON.stringify(r));
- r=await get('/secondcareer-assessment?compare='+p1,cou);
+ r=await call('/secondcareer-assessment?compare='+p1,cou);
  check('counselor comparison request is refused',r.status===403,JSON.stringify(r));
- r=await get('/secondcareer-assessment',cou);
+ r=await call('/secondcareer-assessment',cou);
  const text=JSON.stringify(r.data||{});
- check('counselor list exposes post status only (no post answers, no link admin data)',r.status===200&&!/"answers"/.test(text)&&!/"expires_at"|"name"\s*:\s*"[^"]*링크/.test(text),text.slice(0,300));
- check('counselor list reports the link feature',r.data?.postLinkEnabled===true,JSON.stringify({postLinkEnabled:r.data?.postLinkEnabled,postLinks:r.data?.postLinks}));
+ // post answers have the shape {post:[..],sat:{..}}; pre answers (reg/goal/expect/done/pre) are allowed for the counselor's own participants
+ check('counselor list has no post answers or satisfaction data',r.status===200&&!/"sat"\s*:/.test(text)&&!/"post"\s*:\s*\[/.test(text),text.slice(0,300));
+ check('counselor list has no link management data',!/"expires_at"|"enabled"|"organization_id"|"link_id"/.test(JSON.stringify(r.data?.postLinks||{})),JSON.stringify(r.data?.postLinks));
+ check('counselor list reports the link feature and status only',r.data?.postLinkEnabled===true&&r.data?.postAssessments!==undefined,JSON.stringify({postLinkEnabled:r.data?.postLinkEnabled}));
+ // --- counselor Data API (PostgREST): post answers, post history and the new tables must be unreadable
+ const rest=async t=>{const x=await call(BASE.replace('/functions/v1','/rest/v1/')+t,cou);return x};
+ for(const [label,q] of [['post assessments','assessments?phase=eq.post&select=id,answers&limit=5'],['post history','assessment_history?action=like.post-*&select=id&limit=5'],
+   ['link sessions','post_link_sessions?select=id&limit=5'],['link requests','post_link_requests?select=request_id&limit=5'],['link events','post_link_events?select=id&limit=5'],['link limits','post_link_limits?select=link_id&limit=5']]){
+  const x=await rest(q);const rows=Array.isArray(x.data)?x.data.length:0;
+  check('counselor Data API cannot read '+label,x.status!==200||rows===0,x.status+' rows='+rows);
+ }
+ const ctl=await rest('assessments?phase=eq.pre&select=id&limit=1');
+ console.log('INFO control: counselor Data API read of pre assessments ->',ctl.status,Array.isArray(ctl.data)?ctl.data.length+' rows':'(not rows)');
 }
 
 const stage=process.argv[2];
-const stages={core,blocked,resumed,admin};
-if(!stages[stage]){console.error('usage: node supabase/checks/post-link-real-verify.mjs core|blocked|resumed|admin');process.exit(2)}
+const stages={core,blocked,expired,resumed,admin};
+if(!stages[stage]){console.error('usage: node supabase/checks/post-link-real-verify.mjs core|blocked|expired|resumed|admin');process.exit(2)}
 await stages[stage]();
 console.log(`\n${stage}: ${pass} passed, ${fail} failed`);
 process.exit(fail?1:0);
