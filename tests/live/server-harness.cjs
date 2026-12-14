@@ -328,6 +328,7 @@ function harness(){
   const unlinked=load(path.join(root,'secondcareer-admin-unlinked/index.ts'));
   const unlinkedLink=load(path.join(root,'secondcareer-admin-unlinked-link/index.ts'));
   const adminReport=load(path.join(root,'secondcareer-admin-report/index.ts'));
+  const adminPostCompare=load(path.join(root,'secondcareer-admin-post-compare/index.ts'));
   const aggregate=load(path.join(root,'secondcareer-admin-aggregate/index.ts'));
   const companies=load(path.join(root,'secondcareer-admin-companies/index.ts'));
   const projects=load(path.join(root,'secondcareer-admin-projects/index.ts'));
@@ -358,6 +359,6 @@ function harness(){
     const user=mapping&&Object.values(users).find(u=>u.email===mapping.internal_email);
     return user&&user.id===mapping.user_id&&credentials.get(user.id)===password?user:null;
   }
-  return {state,issueSession,tokenFor,assignment,db,ids,login,registration,account,access,progress,directory,publicIntakeLinks,unlinked,unlinkedLink,adminReport,aggregate,companies,projects,counselors,managers,manager,managerProgress,assessment,call,signIn,completeCounselor:args=>db.rpc('secondcareer_complete_counselor_registration',args),recoverCompany:args=>db.rpc('secondcareer_recover_company_registration',args)};
+  return {state,issueSession,tokenFor,assignment,db,ids,login,registration,account,access,progress,directory,publicIntakeLinks,unlinked,unlinkedLink,adminReport,adminPostCompare,aggregate,companies,projects,counselors,managers,manager,managerProgress,assessment,call,signIn,completeCounselor:args=>db.rpc('secondcareer_complete_counselor_registration',args),recoverCompany:args=>db.rpc('secondcareer_recover_company_registration',args)};
 }
 module.exports={harness,ids};

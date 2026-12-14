@@ -46,7 +46,9 @@ test('단일 ES 모듈 진입점의 정적 import 그래프가 끊김·고아·�
   const liveEntry=seen.has(path.join(root,'src','main.js'));
   // Registration is now connected; account creation stays disabled server-side
   // until the required assessment guard and schema integration are enabled.
-  const allowedDisconnected = [];
+  // STEP 4: the counselor comparison screen was removed (REQ-C-010). compare-view.js is kept, unconnected, as the base of the
+  // administrator comparison screen whose display/print format is still undecided. Connect it there and empty this list.
+  const allowedDisconnected = [path.join(root, 'src', 'live', 'compare-view.js')];
   for (const file of allowedDisconnected) {
     expect(fs.existsSync(file), file).toBe(true);
     expect(seen.has(file), `${file} must remain disconnected`).toBe(false);

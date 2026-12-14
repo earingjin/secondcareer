@@ -45,7 +45,11 @@ function setup(){
  // DEV-014: alice is approved by her counselor so the existing post tests keep their meaning.
  const approvals=[{participant_id:'alice-p',approved_by:'counselor',source:'counselor',approved_at:'2026-01-02T00:00:00.000Z'}];
  const state={profiles,participants,assessments,approvals,failWrite:false,rpcCalls:0,rpcLog:[],pending:false,enabled:true,revision:0};let handler;
- const db={auth:{getUser:async token=>({data:{user:profiles.some(p=>p.user_id===token)?{id:token,app_metadata:state.pending?{must_change_password:true}:{}}:null},error:null})},rpc:async(name,args)=>{state.rpcLog.push(name);if(name==='secondcareer_post_draft_v1')return (state.draftRpc||modelDraftRpc(state))(args);if(name==='secondcareer_post_approve_v1')return (state.approveRpc||modelApproveRpc(state))(args);state.rpcCalls++;if(name==='secondcareer_post_submit_v1'&&state.submitRpc)return state.submitRpc(args);throw Error('unexpected RPC '+name)},from(name){
+ const db={auth:{getUser:async token=>{const id=token.split('.').length===3?JSON.parse(atob(token.split('.')[1])).sub:token;return {data:{user:profiles.some(p=>p.user_id===id)?{id,app_metadata:state.pending?{must_change_password:true}:{}}:null},error:null}}},rpc:async(name,args)=>{
+  // A-05 counselor session model: a counselor JWT carries session_id; an active session is valid.
+  if(name==='secondcareer_counselor_session_v1')return {data:!state.revokedCounselors?.includes(args.p_user),error:null};
+  if(name==='secondcareer_counselor_operation_v1'){if(!args.p_session||state.revokedCounselors?.includes(args.p_actor))return {data:null,error:{code:'42501',message:'COUNSELOR_ACCESS_REVOKED'}};if(args.p_operation==='post-approve')return db.rpc('secondcareer_post_approve_v1',{actor:args.p_actor,target:args.p_target});return {data:null,error:{code:'22023'}}}
+  state.rpcLog.push(name);if(name==='secondcareer_post_draft_v1')return (state.draftRpc||modelDraftRpc(state))(args);if(name==='secondcareer_post_approve_v1')return (state.approveRpc||modelApproveRpc(state))(args);state.rpcCalls++;if(name==='secondcareer_post_submit_v1'&&state.submitRpc)return state.submitRpc(args);throw Error('unexpected RPC '+name)},from(name){
   let rows=({user_profiles:profiles,participants,assessments,post_approvals:approvals,server_login_lookup:[],assessment_history:[]})[name]||[],filters=[],inserts=null,updates=null,limit=Infinity,order=null,columns='*';
   const q={select(c){columns=c;return q},eq(k,v){filters.push(r=>r[k]===v);return q},gt(k,v){filters.push(r=>r[k]>v);return q},in(k,vs){filters.push(r=>vs.includes(r[k]));return q},order(k){order=k;return q},limit(n){limit=n;return q},insert(v){inserts=v;return q},update(v){updates=v;return q},maybeSingle:async()=>run(true),then(resolve,reject){return run(false).then(resolve,reject)}};
   async function run(single){
@@ -58,11 +62,12 @@ function setup(){
   }
   return q;
  }};
- const context=vm.createContext({Request,Response,URL,TextEncoder,TextDecoder,Uint8Array,Date,Math,Deno:{env:{get:key=>key==='SECONDCAREER_POST_DRAFT_ENABLED'?(state.enabled?'true':undefined):'fixture'},serve:f=>{handler=f}}});
+ const context=vm.createContext({Request,Response,URL,TextEncoder,TextDecoder,Uint8Array,Date,Math,atob,btoa,Deno:{env:{get:key=>key==='SECONDCAREER_POST_DRAFT_ENABLED'?(state.enabled?'true':undefined):'fixture'},serve:f=>{handler=f}}});
  const cache=new Map(),root=path.resolve('supabase/functions/secondcareer-assessment');
  function load(file){file=path.resolve(file);if(cache.has(file))return cache.get(file).exports;const module={exports:{}};cache.set(file,module);const code=transformSync(fs.readFileSync(file,'utf8'),{loader:file.endsWith('.ts')?'ts':'js',format:'cjs',target:'es2022'}).code;vm.runInContext('(function(require,module,exports){'+code+'\n})',context,{filename:file})(s=>s.startsWith('npm:')?{createClient:()=>db}:load(path.resolve(path.dirname(file),s)),module,module.exports);return module.exports}
  load(path.join(root,'index.ts'));const evalConfig=load(path.join(root,'js/02-eval-config.js')),{ITEM_COUNT}=evalConfig,{OPT}=load(path.join(root,'js/03-options.js'));
- async function request(user,body,query='?phase=post'){const response=await handler(new Request('https://fixture.invalid/'+query,{method:body?'POST':'GET',headers:user?{authorization:'Bearer '+user}:{},...(body?{body:JSON.stringify(body)}:{})}));return {status:response.status,data:await response.json()}}
+ const tokenOf=user=>profiles.find(p=>p.user_id===user)?.role==='counselor'?'h.'+btoa(JSON.stringify({sub:user,session_id:'00000000-0000-4000-8000-000000000001'}))+'.s':user;
+ async function request(user,body,query='?phase=post'){const response=await handler(new Request('https://fixture.invalid/'+query,{method:body?'POST':'GET',headers:user?{authorization:'Bearer '+tokenOf(user)}:{},...(body?{body:JSON.stringify(body)}:{})}));return {status:response.status,data:await response.json()}}
  const payload=(post=Array(ITEM_COUNT).fill(null),expectedUpdatedAt=null)=>({action:'post-draft',answers:{post},expectedUpdatedAt});
  return {state,pre,request,payload,ITEM_COUNT,OPT,evalConfig};
 }
@@ -202,25 +207,24 @@ function compareSetup(){
  h.pre.answers.pre=[1,2,3,4,5,5,4,3,2,1,3,3,3,1,5];return h;
 }
 const POST_ITEMS=[5,5,5,4,4,4,3,3,3,2,2,2,1,1,1];
-test('assigned counselor reads submitted pre/post comparison and satisfaction exactly',async()=>{
- const h=compareSetup(),{toScore,ITEMS_PER_AREA}=h.evalConfig;
+// STEP 4 / REQ-C-010: counselors may see whether the post assessment was submitted and when, never the post answers
+// or the comparison. The administrator-only comparison is tested in post-compare-admin-server.spec.mjs.
+test('the counselor sees post submission status only; the comparison is closed even for a submitted pair',async()=>{
+ const h=compareSetup();
  expect((await h.request('alice',submitBody(h,undefined,null,POST_ITEMS))).status).toBe(200);
- const r=await h.request('counselor',null,'?compare=alice-p');expect(r.status).toBe(200);
- expect(Object.keys(r.data).sort()).toEqual(['areas','evaluationVersion','items','participantId','postSubmittedAt','preDate','preSubmittedAt','sat']);
- const area=(a,i)=>toScore(a.slice(i*ITEMS_PER_AREA,(i+1)*ITEMS_PER_AREA).reduce((x,y)=>x+y,0));
- expect(r.data.areas).toEqual([0,1,2,3,4].map(i=>({pre:area(h.pre.answers.pre,i),post:area(POST_ITEMS,i),diff:Math.round((area(POST_ITEMS,i)-area(h.pre.answers.pre,i))*10)/10})));
- expect(r.data.areas[0]).toEqual({pre:area([1,2,3],0),post:100,diff:Math.round((100-area([1,2,3],0))*10)/10});
- expect(r.data.items).toEqual({pre:h.pre.answers.pre,post:POST_ITEMS});expect(r.data.sat).toEqual(goodSat(h.OPT));expect(r.data.evaluationVersion).toBe('macro-chart-v1-unverified');
- const list=await h.request('counselor',null,'');expect(list.data.postAssessments).toEqual([{participant_id:'alice-p',status:'submitted',submitted_at:r.data.postSubmittedAt}]);
-});
-test('comparison is denied to other counselors, other organizations, participants and closed gates',async()=>{
- const h=compareSetup();expect((await h.request('alice',submitBody(h,undefined,null,POST_ITEMS))).status).toBe(200);
- for(const user of ['counselor2','other-c','alice','bob'])expect((await h.request(user,null,'?compare=alice-p')).status).toBe(403);
- for(const id of ['other-p','bob-p','missing',''])expect((await h.request('counselor',null,'?compare='+id)).status).toBe(403);
+ const list=await h.request('counselor',null,'');expect(list.status).toBe(200);
+ const post=list.data.postAssessments;expect(post).toEqual([{participant_id:'alice-p',status:'submitted',submitted_at:post[0].submitted_at}]);
+ const text=JSON.stringify(list.data);expect(text).not.toContain('"sat"');expect(text).not.toContain('"post":[');
+ for(const user of ['counselor','counselor2','other-c','alice','bob']){
+  const r=await h.request(user,null,'?compare=alice-p');expect(r.status,user).toBe(403);expect(r.data).toEqual({error:'FORBIDDEN'});
+ }
  expect((await h.request(null,null,'?compare=alice-p')).status).toBe(401);
+ // Closed regardless of the post flag or a password-change state: no data path exists in this function.
+ h.state.enabled=false;expect((await h.request('counselor',null,'?compare=alice-p')).status).toBe(403);h.state.enabled=true;
  h.state.pending=true;expect((await h.request('counselor',null,'?compare=alice-p')).status).toBe(403);h.state.pending=false;
- h.state.enabled=false;expect((await h.request('counselor',null,'?compare=alice-p')).status).toBe(503);
- expect('postAssessments' in (await h.request('counselor',null,'')).data).toBe(false);
+ for(const id of ['other-p','bob-p','missing',''])expect((await h.request('counselor',null,'?compare='+id)).status).toBe(403);
+ expect(h.state.rpcLog.filter(n=>n.includes('compare'))).toEqual([]);
+ h.state.enabled=false;expect('postAssessments' in (await h.request('counselor',null,'')).data).toBe(false);
  h.state.enabled=true;expect((await h.request('counselor2',null,'')).data.postAssessments).toEqual([]);
 });
 test('unsubmitted post answers are never exposed to the counselor',async()=>{

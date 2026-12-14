@@ -9,3 +9,9 @@ verify_jwt = false
 
 [functions.secondcareer-save-draft]
 verify_jwt = false
+
+[functions.secondcareer-public-post]
+verify_jwt = false
+
+[functions.secondcareer-admin-post-compare]
+verify_jwt = true

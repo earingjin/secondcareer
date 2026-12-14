@@ -18,17 +18,21 @@ function setup({extraParts=[],extraAssessments=[],extraLookup=[],cap=Infinity,fa
     {id:'cross-org',auth_user_id:'p4',organization_id:'org2',counselor_user_id:'c1',display_name:'다른 조직'}]:[]),...extraParts];
   const lookup=[{user_id:'p1',login_id:'my-id',internal_email:'private@example.invalid'},...['p2','p3','p4'].map(user_id=>({user_id,login_id:'secret-'+user_id,internal_email:'private@example.invalid'})),...extraLookup];
   const calls=[];let handler,failedReads=0;
-  const db={auth:{getUser:async token=>({data:{user:profiles.some(p=>p.user_id===token)?{id:token,app_metadata:{}}:null},error:null})},async rpc(name,args){calls.push({name,values:[args.target],args});return {data:{assessmentId:'fixture',status:'submitted',updatedAt:'new-revision'},error:null}},from(name){
+  const db={auth:{getUser:async token=>{const id=token.split('.').length===3?JSON.parse(atob(token.split('.')[1])).sub:token;return {data:{user:profiles.some(p=>p.user_id===id)?{id,app_metadata:{}}:null},error:null}}},async rpc(name,args){
+    // A-05 counselor session model: counselor JWTs carry session_id and the session is active; counselor writes go through the operation RPC.
+    if(name==='secondcareer_counselor_session_v1')return {data:true,error:null};
+    if(name==='secondcareer_counselor_operation_v1'){args={actor:args.p_actor,target:args.p_target,operation:args.p_operation,payload:args.p_payload,calculated:args.p_calculated,expected_updated_at:args.p_expected};name='secondcareer_write_v1'}
+    calls.push({name,values:[args.target],args});return {data:{assessmentId:'fixture',status:'submitted',updatedAt:'new-revision'},error:null}},from(name){
     let rows=({participants:parts,user_profiles:profiles,server_login_lookup:lookup,assessments:extraAssessments,assessment_history:[]})[name]||[],columns='*',limit=Infinity,order;
     const q={select(c){columns=c;return q},eq(k,v){rows=rows.filter(r=>r[k]===v);return q},gt(k,v){rows=rows.filter(r=>r[k]>v);return q},order(k){order=k;return q},in(k,v){calls.push({name,key:k,values:[...v]});rows=rows.filter(r=>v.includes(r[k]));return q},limit(n){limit=n;return q},maybeSingle:async()=>({data:rows[0]||null,error:null}),then(resolve,reject){const fields=columns.split(',');const sorted=order?[...rows].sort((a,b)=>a[order]<b[order]?-1:a[order]>b[order]?1:0):rows;return Promise.resolve(failTable===name&&failedReads++>=failAfter?{data:null,error:{code:'TEST_ERROR'}}:{data:sorted.slice(0,Math.min(limit,cap)).map(row=>Object.fromEntries(fields.map(k=>[k,row[k]]))),error:null}).then(resolve,reject)}};return q;
   }};
-  const context=vm.createContext({Request,Response,URL,TextEncoder,TextDecoder,Uint8Array,Date,Math,Deno:{env:{get:()=> 'fixture'},serve:f=>{handler=f}}});
+  const context=vm.createContext({Request,Response,URL,TextEncoder,TextDecoder,Uint8Array,Date,Math,atob,btoa,Deno:{env:{get:()=> 'fixture'},serve:f=>{handler=f}}});
   const cache=new Map(),root=path.resolve('supabase/functions/secondcareer-assessment');
   function load(file){file=path.resolve(file);if(cache.has(file))return cache.get(file).exports;const module={exports:{}};cache.set(file,module);
     const code=transformSync(fs.readFileSync(file,'utf8'),{loader:file.endsWith('.ts')?'ts':'js',format:'cjs',target:'es2022'}).code;
     vm.runInContext('(function(require,module,exports){'+code+'\n})',context,{filename:file})(s=>s.startsWith('npm:')?{createClient:()=>db}:load(path.resolve(path.dirname(file),s)),module,module.exports);return module.exports;}
   load(path.join(root,'index.ts'));
-  return {calls,options:load(path.join(root,'js/03-options.js')).OPT,async request(token,id,body){const r=await handler(new Request('https://example.invalid/'+(id?'?id='+encodeURIComponent(id):''),{method:body?'POST':'GET',headers:{authorization:'Bearer '+token},...(body?{body:JSON.stringify(body)}:{})}));return {status:r.status,data:await r.json()}}};
+  return {calls,options:load(path.join(root,'js/03-options.js')).OPT,async request(token,id,body){const r=await handler(new Request('https://example.invalid/'+(id?'?id='+encodeURIComponent(id):''),{method:body?'POST':'GET',headers:{authorization:'Bearer '+(profiles.find(p=>p.user_id===token)?.role==='counselor'?'h.'+btoa(JSON.stringify({sub:token,session_id:'00000000-0000-4000-8000-000000000001'}))+'.s':token)},...(body?{body:JSON.stringify(body)}:{})}));return {status:r.status,data:await r.json()}}};
 }
 
 test('assessment only returns login IDs for filtered assigned participants',async()=>{

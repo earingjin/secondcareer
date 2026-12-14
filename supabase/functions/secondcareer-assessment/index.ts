@@ -9,6 +9,7 @@ import {S} from "./shared/state.js";
 import {createProfile} from "./shared/profile.js";
 import {report as renderReport} from "./shared/report.ts";
 import {participantAccessError} from "./shared/participant-access.ts";
+import {validPost,cleanAnswers,sameAnswers,validTime,validPostRecord} from "./shared/post-validation.ts";
 import {counselorSession,COUNSELOR_REVOKED} from "../_shared/counselor-access.ts";
 const h={"Content-Type":"application/json","Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Cache-Control":"no-store"};
 const out=(x,status=200)=>new Response(JSON.stringify(x),{status,headers:h});
@@ -123,33 +124,6 @@ async function readAll(makeQuery,key){
  }
 }
 function chunks(items,size=100){const result=[];for(let i=0;i<items.length;i+=size)result.push(items.slice(i,i+size));return result}
-const validScore=v=>Number.isInteger(v)&&v>=SCALE_MIN&&v<=SCALE_MAX;
-const validPost=(a,complete=false)=>Array.isArray(a)&&a.length===ITEM_COUNT&&a.every(v=>complete?validScore(v):(v===null||validScore(v)));
-const SAT_SCORES=['q1','q2','q3a','q3b','q3c','q5fit'],SAT_CHOICES=['d32','d33','d34','d35','q7'],SAT_TEXT_MAX=200;
-// Returns a canonical copy (fixed key order, so jsonb key reordering never matters) or null when invalid.
-// A draft may be partial; a final submission needs every question (Q4 needs all LIM picks, others at least one).
-function cleanSat(v,complete){
- if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>![...SAT_SCORES,...SAT_CHOICES,'q7txt'].includes(k)))return null;
- const r:any={};
- for(const k of SAT_SCORES){if(!Object.hasOwn(v,k)){if(complete)return null;continue}if(!validScore(v[k]))return null;r[k]=v[k]}
- for(const k of SAT_CHOICES){
-  const path='sat.'+k;
-  if(!Object.hasOwn(v,k)){if(complete)return null;continue}
-  const a=v[k];if(!Array.isArray(a)||a.length>LIM[path]||new Set(a).size!==a.length||!a.every(x=>typeof x==='string'&&OPT[path].includes(x)))return null;
-  if(complete&&a.length<(k==='d33'?LIM[path]:1))return null;
-  r[k]=[...a];
- }
- if(Object.hasOwn(v,'q7txt')){if(typeof v.q7txt!=='string'||v.q7txt.length>SAT_TEXT_MAX)return null;r.q7txt=v.q7txt}
- return r;
-}
-function cleanAnswers(a,complete=false){
- if(!a||typeof a!=='object'||Array.isArray(a)||Object.keys(a).some(k=>!['post','sat'].includes(k))||!validPost(a.post,complete))return null;
- if(!Object.hasOwn(a,'sat'))return complete?null:{post:[...a.post]};
- const sat=cleanSat(a.sat,complete);return sat?{post:[...a.post],sat}:null;
-}
-const sameAnswers=(a,b)=>{const x=cleanAnswers(a),y=cleanAnswers(b);return !!x&&!!y&&JSON.stringify(x)===JSON.stringify(y)};
-const validTime=t=>typeof t==='string'&&Number.isFinite(Date.parse(t));
-const validPostRecord=row=>!!row&&validTime(row.updated_at)&&(row.status==='draft'?!!cleanAnswers(row.answers):row.status==='submitted'&&!!cleanAnswers(row.answers,true)&&validTime(row.submitted_at));
 async function readPostDraft(db,participantId){
  return db.from('assessments').select('id,status,answers,updated_at,submitted_at').eq('participant_id',participantId).eq('phase','post').maybeSingle();
 }
@@ -229,16 +203,16 @@ Deno.serve(async(req)=>{
  const accessError=participantAccessError(user);if(accessError)return out({error:accessError},403);
  const reportId=req.method==='GET'?new URL(req.url).searchParams.get('id'):null;
  if(reportId&&me.role!=='counselor')return out({error:'FORBIDDEN'},403);
- const compareId=req.method==='GET'&&!reportId?new URL(req.url).searchParams.get('compare'):null;
- if(compareId!==null&&me.role!=='counselor')return out({error:'FORBIDDEN'},403);
+ // REQ-C-010: pre/post comparison is administrator-only and lives in secondcareer-admin-post-compare.
+ // Counselors, participants and everyone else are refused here, before any data is read.
+ if(req.method==='GET'&&new URL(req.url).searchParams.has('compare'))return out({error:'FORBIDDEN'},403);
  const postEnabled=Deno.env.get('SECONDCAREER_POST_DRAFT_ENABLED')==='true';
- if(compareId!==null&&!postEnabled)return out({error:'POST_NOT_CONFIGURED'},503);
  const participantQuery=()=>{
   let q=db.from('participants').select('id,display_name,counselor_user_id,phone,company_name,auth_user_id').eq('organization_id',me.organization_id);
   q=me.role==='participant'?q.eq('auth_user_id',user.id):q.eq('counselor_user_id',user.id);
-  return reportId?q.eq('id',reportId):compareId!==null?q.eq('id',compareId):q;
+  return reportId?q.eq('id',reportId):q;
  };
- const {data:parts,error:partError}=await readAll(participantQuery,'id');if(partError)return (reportId||compareId!==null)&&partError.code==='22P02'?out({error:'NOT_AVAILABLE'},403):out({error:'QUERY_FAILED'},500);
+ const {data:parts,error:partError}=await readAll(participantQuery,'id');if(partError)return reportId&&partError.code==='22P02'?out({error:'NOT_AVAILABLE'},403):out({error:'QUERY_FAILED'},500);
  const ids=(parts||[]).map(p=>p.id);
  let assessments=[];
  for(const group of chunks(ids)){const {data,error}=await readAll(()=>db.from('assessments').select('id,participant_id,phase,status,answers,result,updated_at,submitted_at').in('participant_id',group).eq('phase','pre'),'id');if(error)return out({error:'QUERY_FAILED'},500);assessments.push(...data)}
@@ -257,19 +231,6 @@ Deno.serve(async(req)=>{
    if(!['p','c','i'].includes(kind))return out({error:'INVALID_REPORT_KIND'},400);
    const reportCounselors=Object.fromEntries(Object.entries(counselors).map(([id,c])=>[id,{...c,verifiedName:reportNames[id]}]));
    return out({html:renderReport(person(part,a),reportCounselors,histories||[],kind)});
-  }
-  if(compareId!==null){
-   // Assignment and organization are re-checked by participantQuery; only submitted pre and
-   // post data is returned, without personal details or draft answers.
-   const part=parts.find(p=>p.id===compareId),pre=assessments.find(a=>a.participant_id===compareId);
-   if(!part||pre?.status!=='submitted'||!validPost(pre.answers?.pre,true))return out({error:'NOT_AVAILABLE'},403);
-   const {data:post,error}=await readPostDraft(db,part.id);if(error)return out({error:'QUERY_FAILED'},500);
-   if(post?.status!=='submitted')return out({error:'NOT_AVAILABLE'},403);
-   if(!validPostRecord(post))return out({error:'POST_STATE_INVALID'},500);
-   const answers=cleanAnswers(post.answers,true),preScores=areaScores(pre.answers.pre),postScores=areaScores(answers.post);
-   return out({participantId:part.id,preDate:pre.answers.preDate||null,preSubmittedAt:pre.submitted_at||null,postSubmittedAt:post.submitted_at,evaluationVersion:EVAL_VERSION,
-    areas:preScores.map((v,i)=>({pre:v,post:postScores[i],diff:Math.round((postScores[i]-v)*10)/10})),
-    items:{pre:[...pre.answers.pre],post:answers.post},sat:answers.sat});
   }
    if(new URL(req.url).searchParams.get('phase')==='post'){
     if(me.role!=='participant'||parts.length!==1)return out({error:'FORBIDDEN'},403);
