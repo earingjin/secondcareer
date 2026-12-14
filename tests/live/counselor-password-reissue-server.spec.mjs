@@ -94,3 +94,60 @@ test('unknown outcomes are reported as unconfirmed, never as success, and never 
   h=setup();h.state.failProfileUpdate=true;
   r=await reissue(h);expect([503]).toContain(r.status);expect(r.data.error).toBe('COUNSELOR_PASSWORD_UNCONFIRMED');expect(JSON.stringify(r.data)).not.toMatch(/Aa1!/);
 });
+
+test('request ids are remembered across other requests: A, B, A does not reissue A again',async()=>{
+  const h=setup();const A=randomUUID(),B=randomUUID();
+  const a=await reissue(h,{requestId:A});expect(a.status).toBe(200);
+  const b=await reissue(h,{requestId:B});expect(b.status).toBe(200);
+  const again=await reissue(h,{requestId:A});expect(again.status).toBe(409);expect(again.data.error).toBe('PASSWORD_REISSUE_ALREADY_PROCESSED');
+  expect(h.state.updated.filter(u=>u.id===ids.counselor)).toHaveLength(2);
+  // B's password is still the valid one; the late retry of A changed nothing
+  expect(h.signIn('consult01',b.data.temporaryPassword)?.id).toBe(ids.counselor);expect(h.signIn('consult01',a.data.temporaryPassword)).toBeNull();
+  // the remembered list is bounded and holds the most recent ids
+  for(let i=0;i<55;i++)expect((await reissue(h)).status).toBe(200);
+  const stored=(await h.db.auth.admin.getUserById(ids.counselor)).data.user.app_metadata;
+  expect(stored.password_reissue_ids).toHaveLength(50);expect(stored.password_reissue_ids.at(-1)).toBe(stored.password_reissue_request_id);
+});
+
+test('a concurrent reissue that replaces the password never returns the invalidated one',async()=>{
+  const h=setup();const X=randomUUID(),Y=randomUUID();let inner;
+  // Y runs completely right after X has written its password and before X confirms.
+  h.state.afterUpdate=async()=>{inner=await reissue(h,{requestId:Y})};
+  const x=await reissue(h,{requestId:X});
+  expect(inner.status).toBe(200);
+  expect(x.status).toBe(503);expect(x.data).toEqual({error:'COUNSELOR_PASSWORD_UNCONFIRMED'});
+  expect(h.signIn('consult01',inner.data.temporaryPassword)?.id).toBe(ids.counselor);
+  // nothing from X was shown. X is superseded (not the latest request), so re-sending it is final; a new request issues a fresh password
+  expect((await reissue(h,{requestId:X})).status).toBe(409);
+  const next=await reissue(h);expect(next.status).toBe(200);
+  expect(h.signIn('consult01',next.data.temporaryPassword)?.id).toBe(ids.counselor);expect(h.signIn('consult01',inner.data.temporaryPassword)).toBeNull();
+});
+
+test('a failure between the password change and the session revocation is recovered by re-sending the same request',async()=>{
+  const h=setup();const requestId=randomUUID();
+  const before=(await login(h)).data.access_token;
+  h.state.failProfileUpdate=true;
+  const first=await reissue(h,{requestId});expect(first.status).toBe(503);expect(first.data.error).toBe('COUNSELOR_PASSWORD_UNCONFIRMED');
+  expect(JSON.stringify(first.data)).not.toMatch(/Aa1!/);
+  // the old password is already gone but the old session still lives: this is the unsafe half-state
+  expect(h.signIn('consult01',PW)).toBeNull();
+  expect((await account(h,before)).status).toBe(200);
+  // the same request is NOT reported as processed; it completes the revocation and issues a fresh password
+  h.state.failProfileUpdate=false;
+  const second=await reissue(h,{requestId});expect(second.status).toBe(200);
+  expect((await account(h,before)).data.error).toBe('COUNSELOR_ACCESS_REVOKED');
+  expect(h.signIn('consult01',second.data.temporaryPassword)?.id).toBe(ids.counselor);
+  // once complete the request is final
+  const third=await reissue(h,{requestId});expect(third.status).toBe(409);expect(third.data.error).toBe('PASSWORD_REISSUE_ALREADY_PROCESSED');
+  expect(h.state.updated.filter(u=>u.id===ids.counselor)).toHaveLength(2);
+});
+
+test('after a half-finished attempt a different request id also repairs the account and the stale id stays unusable only when complete',async()=>{
+  const h=setup();const A=randomUUID(),B=randomUUID();
+  h.state.failProfileUpdate=true;expect((await reissue(h,{requestId:A})).status).toBe(503);
+  h.state.failProfileUpdate=false;
+  const b=await reissue(h,{requestId:B});expect(b.status).toBe(200);
+  // A was superseded by B: it is not the latest request, so it is final and cannot reissue
+  const a=await reissue(h,{requestId:A});expect(a.status).toBe(409);
+  expect(h.signIn('consult01',b.data.temporaryPassword)?.id).toBe(ids.counselor);
+});

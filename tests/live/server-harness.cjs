@@ -161,7 +161,9 @@ function harness(){
     },
     async updateUserById(id,input){
       if(state.failUpdate)return {data:{user:null},error:{message:'private upstream error'}};
-      state.updated.push({id,...input});credentials.set(id,input.password);users[id].app_metadata={...input.app_metadata};return {data:{user:users[id]},error:null};
+      state.updated.push({id,...input});credentials.set(id,input.password);users[id].app_metadata={...input.app_metadata};
+      if(state.afterUpdate){const hook=state.afterUpdate;state.afterUpdate=null;await hook(id,input)}// one-shot: lets a test run a competing request right after this write
+      return {data:{user:users[id]},error:null};
     }
   }},async rpc(name,args){
     // A-05 models. Status changes take the same order of checks as the SQL function.

@@ -2,7 +2,7 @@
 
 ## 2026-12-14 상담사 임시 비밀번호 재발급
 
-사용자가 관리자 상담사 계정 관리에 임시 비밀번호 재발급만 추가하도록 지시했다(`p1` 담당 상담사 로그인 정보를 로컬에서 찾지 못한 상황에서 나온 기능 요청). 구현은 `secondcareer-admin-counselors`의 `PUT`이며 DB 변경이 없다. 요청 ID 멱등은 Auth `app_metadata.password_reissue_request_id`로, 동시 재발급은 갱신 뒤 다이제스트 재확인(마지막 기록자만 비밀번호를 받음)으로, 기존 세션 차단은 기존 상태 변경과 같은 경계 컬럼 `counselor_sessions_revoked_at`를 서버(service_role)가 직접 갱신하는 방식으로 처리한다. 후자는 service_role의 해당 컬럼 UPDATE 권한이 전제이며 실제 DB에서 확인되지 않았다(권한이 없으면 재발급은 비밀번호를 반환하지 않고 실패한다). 별도 감사 행 없이 `app_metadata`에 재발급 시각·관리자 ID만 남긴다. 실제 DB 확인·Edge 배포·기존 계정 비밀번호 재설정은 ChatGPT의 검토와 승인 이후다.
+사용자가 관리자 상담사 계정 관리에 임시 비밀번호 재발급만 추가하도록 지시했다(`p1` 담당 상담사 로그인 정보를 로컬에서 찾지 못한 상황에서 나온 기능 요청). 구현은 `secondcareer-admin-counselors`의 `PUT`이며 DB 변경이 없다. 요청 ID 멱등은 Auth `app_metadata.password_reissue_ids`(최근 50개)로 처리해 A→B→A 순서에서도 이미 처리된 ID는 다시 재발급하지 않는다. 동시 재발급은 모든 기록(비밀번호 변경·세션 회수) 뒤 마지막 단계에서 저장된 다이제스트를 재확인해 마지막 기록자만 비밀번호를 받고 나머지는 "불명확"을 응답한다. 기존 세션 차단은 기존 상태 변경과 같은 경계 컬럼 `counselor_sessions_revoked_at`를 서버(service_role)가 직접 갱신한다(ChatGPT가 service_role UPDATE 권한 true 확인). 비밀번호 변경 뒤 세션 회수가 실패하면 응답은 항상 오류이므로 비밀번호는 노출되지 않았고, 같은 요청 ID로 다시 보내면(회수 시각이 `password_reissued_at`보다 늦지 않은 마지막 요청에 한해) 새 임시 비밀번호로 회수를 완료한다. 회수가 끝난 요청과 다른 요청에 밀린 요청은 최종 처리로 본다. 별도 감사 행 없이 `app_metadata`에 재발급 시각·관리자 ID만 남긴다. 실제 DB 확인·Edge 배포·기존 계정 비밀번호 재설정은 ChatGPT의 검토와 승인 이후다.
 
 ## 2026-12-14 STEP 4 잔여 기능·결함 보완
 

@@ -2,7 +2,7 @@
 
 ## 2026-12-14 상담사 임시 비밀번호 재발급 (REQ-A-002)
 
-기준 `20429b8` 위 작업본. `secondcareer-admin-counselors`의 `PUT`(같은 조직 관리자, 활성 상담사만, 요청 ID 멱등, 기존 비밀번호·세션 차단, `must_change_password`·`temporary_password_digest` 갱신, 비밀번호 원문 비저장)과 `live/admin-counselors.js`의 확인 창·1회 표시·결과 불명확 시 수동 재확인을 구현했다. 로컬 모의 검증: `counselor-password-reissue-server` 5, `counselor-registration-browser` 12(신규 2 포함), `counselor-lifecycle-server`·`counselor-registration-server` 통과(합 36 통과, 종료 0), 빌드 통과. 미검증: 실제 Auth·DB(service_role의 `counselor_sessions_revoked_at` UPDATE 권한, 실제 세션 무효화), Edge 미배포. 구현 상태·집계 변경 없음(REQ-A-002 부분 구현 유지).
+기준 `20429b8` 위 작업본. `secondcareer-admin-counselors`의 `PUT`(같은 조직 관리자, 활성 상담사만, 요청 ID 멱등, 기존 비밀번호·세션 차단, `must_change_password`·`temporary_password_digest` 갱신, 비밀번호 원문 비저장)과 `live/admin-counselors.js`의 확인 창·1회 표시·결과 불명확 시 수동 재확인을 구현했다. 로컬 모의 검증: `counselor-password-reissue-server` 9(요청 ID 이력 A→B→A, 동시 재발급, 회수 실패 복구 포함), `counselor-registration-browser` 12(신규 2 포함), `counselor-lifecycle-server` 통과(합 25 통과, 종료 0), 빌드 통과. ChatGPT가 service_role의 `counselor_sessions_revoked_at` UPDATE 권한 true를 확인했다(authenticated는 false). 미검증: 실제 Auth·DB(service_role의 `counselor_sessions_revoked_at` UPDATE 권한, 실제 세션 무효화), Edge 미배포. 구현 상태·집계 변경 없음(REQ-A-002 부분 구현 유지).
 
 ## 2026-12-14 STEP 4 후속: Edge 4종 실제 배포 결과
 
