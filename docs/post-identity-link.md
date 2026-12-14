@@ -25,7 +25,7 @@
 |---|---|---|
 | Edge(공개) | `supabase/functions/secondcareer-public-post/` | `match`·`read`·`draft`·`submit`·`status`. `verify_jwt=false`. 환경변수 `SECONDCAREER_POST_LINK_ENABLED=true`와 `SECONDCAREER_POST_MATCH_PEPPER`(16자 이상 비밀값) 없으면 503 |
 | 공용 검증 | `secondcareer-assessment/shared/post-validation.ts` | 기존 로그인 경로(`index.ts`)에서 옮겨 두 경로가 같은 응답 검증(`cleanAnswers` 등)을 쓴다. 계산식·문항은 변경 없음 |
-| DB 제안 | `supabase/proposals/b01-post-identity-link.sql` | 세션·요청·시도 제한 테이블, RPC `secondcareer_post_link_v1`, 제한 RLS 정책. **미적용** |
+| DB 제안 | `supabase/proposals/b01-post-identity-link.sql` | 세션·요청·시도 제한 테이블, RPC `secondcareer_post_link_v1`, 제한 RLS 정책. **사용자 적용 보고(2026-12-14), 적용된 버전·결과는 미확인** |
 | 관리자 비교 | `supabase/functions/secondcareer-admin-post-compare/` | 관리자 전용 개인별 사전·사후 비교 API(조직·고객사 범위 재확인) |
 | 화면 | `src/live/public-post-survey.js` | `?entry=post&linkId=…`. `linkId` 없는 `entry=post`는 기존 로그인 경로 안내 링크로 유지 |
 
@@ -79,7 +79,7 @@
 ## 미확정·미검증
 
 - 관리자 비교 표시·출력 형식(REQ-C-010). 개인정보·세션·시도 기록의 보관·삭제 기간.
-- 실제 PostgreSQL에서의 SQL 실행(구문·RLS·잠금·성능), 실제 Edge 배포, 실제 브라우저·네트워크 검증은 모두 미수행이다.
+- SQL은 사용자가 적용했다고 보고했으나 이 작업은 실제 DB를 확인하지 못했다. 적용된 파일이 최신 커밋(`public_intake_links_post_disabled` 유지, `post_link_events`·`secondcareer_post_targets_active` 포함)인지, RLS·잠금·성능 동작은 미검증이다. 실제 Edge 배포, 실제 브라우저·네트워크 검증은 모두 미수행이다.
 - 같은 이름·연락처·생년월일의 사전진단이 두 번 제출된 경우(공개 사전 링크는 중복 허용) 복수 후보로 연결되지 않는다. 운영 처리 절차는 미정이다.
-- 기존 로그인 경로의 종료 시점. 재매칭 시 임시저장 처리 정책(위 "재매칭·인계")은 사용자 확인이 필요하다.
+- 기존 로그인 경로의 종료 시점. 재매칭 시 임시저장 이어서 표시는 2026-12-14에 사용자가 확정했다(위 "재매칭·인계").
 - 환경변수: `SECONDCAREER_POST_LINK_ENABLED`(기본 닫힘)는 공개 경로, 상담사 안내, 관리자 비교·상태 표시를 함께 연다. 관리자 비교·상태는 로그인 경로 플래그 `SECONDCAREER_POST_DRAFT_ENABLED`로도 열린다.

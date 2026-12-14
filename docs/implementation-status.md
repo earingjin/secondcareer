@@ -1,5 +1,9 @@
 # 요구사항별 구현 현황 점검
 
+## 2026-12-14 STEP 4 후속: 재매칭 정책 확정·SQL 적용 보고
+
+사용자가 재매칭 시 이전 임시저장 이어서 표시를 확정했다(현재 구현과 같아 코드 변경 없음). 사용자가 `b01-post-identity-link.sql` 적용을 보고했다. 이 작업은 실제 DB를 조회하지 않았으므로 적용 버전(특히 `public_intake_links_post_disabled` 유지 여부)과 실행 결과는 **미확인**이며 REQ-P-007·REQ-C-007·REQ-C-010 상태와 집계는 변경하지 않는다. 실제 DB 검증·Edge 배포·링크 활성화 전까지 부분 구현 유지.
+
 ## 2026-12-14 STEP 4 잔여 기능·결함 보완 (작업본)
 
 기준: `9954db6`(브랜치 `feat/step4-post-matching`) 위 작업본. 커밋 SHA는 완료 보고에 연결한다. 정책과 구성은 [post-identity-link.md](post-identity-link.md), 결정은 [decisions.md](decisions.md).
@@ -10,7 +14,7 @@
 - **결함 보완(REQ-P-007):** 매칭·저장 시 링크 대상과 참여자 소속의 고객사·프로젝트 활성 검사(`secondcareer_post_targets_active`), 재매칭 시 이전 초안 세션 종료와 감사 기록(`post_link_events`, 개인정보·응답 원문 없이 digest만), 저장 실패의 성공 안내 방지, 재시도 때 최신 응답 사용, 저장 버전 충돌 시 사용자 선택, 만료 임시저장 정리 함수(제안, 스케줄 없음). 모두 제안 SQL이며 미적용이다.
 - **기존 실패 2건:** 실제 결함이 아니라 오래된 기대값으로 판정해 수정했다(20건 페이지 나눔은 REQ-C-004, "무로그인 설문 참여자" 문구는 UX 1차에서 의도적으로 제거).
 - **검증(로컬 모의, 실제 서버·DB 아님):** `npx playwright test tests/live tests/split tests/contract --workers=4` 최초 464 통과·2 실패·5 건너뜀, 종료 1. 실패 2건은 이번에 추가·수정한 테스트의 기대값 오류(링크 관리 복사 검증이 테스트의 모의 클립보드에 없는 `readText`를 호출, SQL 정적 검토 정규식이 `generated always as identity`에 일치)였고 기대값을 고친 뒤 해당 2개 파일 44건이 통과했다. 수정 후 전체 재실행은 하지 않았다. `vite build` 통과. 신규: `post-step4-followup-server` 8, `post-step4-followup-browser` 6, `post-link-browser` 5 추가(14), `post-link-server` 정적 SQL 6 추가(25). 골든·스냅샷은 실행하지 않았다(계산·문항 변경 없음).
-- **미검증:** 실제 PostgreSQL에서의 제안 SQL 실행, 실제 Edge 배포·브라우저·네트워크, 보관 기간(미확정), 재매칭 시 이전 초안 이어서 표시 정책(사용자 확인 대기).
+- **미검증:** 실제 PostgreSQL에서의 제안 SQL 실행, 실제 Edge 배포·브라우저·네트워크, 보관 기간(미확정), 재매칭 시 이전 초안 이어서 표시 정책(2026-12-14 사용자 확정).
 - **집계:** 변경 없음(상담사 4/6/0/0, 합계 20/24/0/0 = 45.5%).
 
 ## 2026-12-14 STEP 4 사후진단 식별·권한 (작업본)
