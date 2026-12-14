@@ -2,10 +2,10 @@ import {CMT} from './data/feedback-comments.js';
 import {KW_AGE,KW_GOAL,KW_PRO,GOAL_TO_KW} from './data/feedback-keywords.js';
 import {QUESTION_STEPS,QUESTION_DEFS,qdByPath,qdText,qdRequired,qdOptions,qdMax,qdStepCodes,qdFactors} from './js/00-question-defs-module.js';
 import {AREAS,FACTORS} from './js/01-areas.js';
-import {AREA_COUNT,ITEMS_PER_AREA,SCALE_MIN,SCALE_MAX,SCORE_MAX,ITEM_COUNT,RAW_MIN,RAW_MAX,AREA_IDX,toScore,GRADE_TICKS,BAL_Y_TICKS,BAL_Y_LEVELS,COMPARE_SETS,ACTIVE_COMPARE,REF_AVG,EVAL_VERSION,GRADE_SETS,ACTIVE_GRADE,GRADE_NAMES,gradeBy,gradeOf,gradeUnsure,gradeTxt,UNSURE_NOTE,SCALE} from './js/02-eval-config.js';
+import {AREA_COUNT,ITEMS_PER_AREA,SCALE_MAX,ITEM_COUNT,RAW_MIN,RAW_MAX,toScore,GRADE_TICKS,COMPARE_SETS,ACTIVE_COMPARE,REF_AVG,EVAL_VERSION,GRADE_SETS,ACTIVE_GRADE,GRADE_NAMES,gradeBy,gradeOf,gradeUnsure,gradeTxt,SCALE} from './js/02-eval-config.js';
 import {COUNSELORS,setCounselors,OPT,LIM,demoD36,demoSat} from './js/03-options.js';
-import {esc,today,sum,areaScores,lowestArea} from './js/04-util.js';
-import {rawSums,commentArea,ageBand,rint,resKey,computeResult,resolveResult,recomputeResultCore,cmtParts,full,getPath,setPath} from './js/05-engine.js';
+import {esc,today,sum,areaScores} from './js/04-util.js';
+import {rawSums,commentArea,ageBand,computeResult,resolveResult,recomputeResultCore,cmtParts,full,getPath,setPath} from './js/05-engine.js';
 import {$,toast,copyText} from './browser/dom.js';
 import {S} from './shared/state.js';
 import {createUI} from './shared/ui.js';
@@ -217,7 +217,6 @@ function inp(path,label,opt){
   return `<div class="field"><label>${label}${opt.req?' <span class="req">*</span>':''}</label><input class="in" ${opt.ph?`placeholder="${esc(opt.ph)}"`:''} ${opt.mode?`inputmode="${opt.mode}"`:''} ${opt.max?`maxlength="${opt.max}"`:''} value="${esc(v)}" oninput="setF('${path}',this.value)"></div>`;
 }
 const etcOf=(r,k)=>r[k]==='기타'&&r[k+'Etc']?r[k+'Etc']:(r[k]||'');
-function selEtc(path,label,opts,req){const v=getPath(S.user,path)||'',ev=getPath(S.user,path+'Etc')||'';return `<div class="field"><label>${label}${req?' <span class="req">*</span>':''}</label><select class="in" onchange="setF('${path}',this.value);render()"><option value="">선택</option>${opts.map(o=>`<option ${o===v?'selected':''}>${esc(o)}</option>`).join('')}</select>${v==='기타'?`<input class="in" style="margin-top:6px" maxlength="40" placeholder="기타 내용을 입력해 주세요" value="${esc(ev)}" oninput="setF('${path}Etc',this.value)">`:''}</div>`}
 function sel(path,label,opts,req){
   const v=getPath(S.user,path)||'';
   return `<div class="field"><label>${label}${req?' <span class="req">*</span>':''}</label><select class="in" onchange="setF('${path}',this.value)"><option value="">선택</option>${opts.map(o=>`<option ${o===v?'selected':''}>${esc(o)}</option>`).join('')}</select></div>`;
@@ -348,7 +347,6 @@ function wDiag(post){
   else h+=`<button class="btn ghost" onclick="S.step=2;render();window.scrollTo(0,0)">이전</button><button class="btn" onclick="nextFrom(3)">다음 · 컨설팅 기대</button>`;
   return h+'</div>';
 }
-function wDiag_pre_unused(){}
 function scl(key,low,high){const v=(S.user.sat||{})[key];return `<div class="scale" role="radiogroup">${[1,2,3,4,5].map(n=>`<button type="button" role="radio" aria-checked="${v===n}" class="${v===n?'on':''}" onclick="setSat('${key}',${n})">${n}</button>`).join('')}</div><div class="scale-legend"><span>${low}</span><span></span><span>${high}</span></div>`}
 function wSat(){
   const t=S.user.sat||{};

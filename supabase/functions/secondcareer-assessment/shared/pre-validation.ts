@@ -1,6 +1,6 @@
 import {QUESTION_DEFS,qdRequired,qdStepCodes} from "../js/00-question-defs-module.js";
 import {OPT,LIM} from "../js/03-options.js";
-import {ITEM_COUNT,SCALE_MIN,SCALE_MAX,EVAL_VERSION} from "../js/02-eval-config.js";
+import {ITEM_COUNT,SCALE_MIN,SCALE_MAX} from "../js/02-eval-config.js";
 import {agreed} from "./report.ts";
 const REQUIRED=qdRequired(),C_CODES=qdStepCodes(3),stepOf=c=>QUESTION_DEFS.find(q=>q.code===c)?.step;
 function parseBirth(v){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v||''));if(!m)return null;const y=+m[1],mo=+m[2],d=+m[3],dt=new Date(y,mo-1,d);if(dt.getFullYear()!==y||dt.getMonth()!==mo-1||dt.getDate()!==d)return null;if(y<1900||dt>new Date())return null;return {y,mo,d}}

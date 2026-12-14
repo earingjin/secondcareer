@@ -4,7 +4,7 @@ import {QUESTION_DEFS,qdRequired,qdStepCodes,qdOptions,qdText} from "./js/00-que
 import {COUNSELORS,setCounselors,OPT,LIM} from "./js/03-options.js";
 import {ITEM_COUNT,SCALE_MIN,SCALE_MAX,RAW_MIN,RAW_MAX,toScore,GRADE_SETS,ACTIVE_GRADE,EVAL_VERSION} from "./js/02-eval-config.js";
 import {esc,today,areaScores} from "./js/04-util.js";
-import {computeResult,recomputeResultCore,full} from "./js/05-engine.js";
+import {computeResult,recomputeResultCore} from "./js/05-engine.js";
 import {S} from "./shared/state.js";
 import {createProfile} from "./shared/profile.js";
 import {report as renderReport} from "./shared/report.ts";
