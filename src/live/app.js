@@ -12,9 +12,10 @@ import {compareView} from './compare-view.js';
 import {postAssessmentNotice,postEntryUrl,POST_ENTRY_PARAM,POST_ENTRY_VALUE} from './assessment-notice.js';
 import {postTestGate} from './post-test-gate.js';
 import {adminProgressView,validProgress,adminCompanyProgressView,validCompanyProgress} from './admin-progress-view.js';
-import {adminDirectoryView,validDirectory,adminCompanyDirectoryView,validCompanyDirectory,ADMIN_REPORT_LABELS,NO_FILTER,directoryEditorView,filterParticipants,isPending} from './admin-directory-view.js';
+import {adminDirectoryView,validDirectory,adminCompanyDirectoryView,validCompanyDirectory,ADMIN_REPORT_LABELS,NO_FILTER,directoryEditorView,directoryProjects,filterParticipants,isPending} from './admin-directory-view.js';
 import {adminDashboardView} from './admin-dashboard-view.js';
-import {validPublicIntakeLinks,publicIntakeUrl,publicIntakeView} from './admin-public-intake-links.js';
+import {validManagedLinks,publicIntakeUrl,publicIntakeView} from './admin-public-intake-links.js';
+import {createIntakeLinkManager} from './admin-intake-link-manager.js';
 import {createAdminCounselors} from './admin-counselors.js';
 import {createAdminCompanies} from './admin-companies.js';
 import {adminAggregateView,adminAggregatePrintView,validAggregate,validCompanyAggregate} from './admin-aggregate-view.js';
@@ -61,9 +62,11 @@ async function enterPostFromLink(){
   // Server refusals (no submitted pre, no permission, feature off) keep the existing checks; only the message is added.
   if(profile&&S.view!=='post'){clearPostEntry();S.err='사후진단을 시작하지 못했습니다. '+(S.err||'')+' 문제가 계속되면 담당 상담사에게 문의해 주세요.';render()}
 }
-const api=createAPI(()=>{clearStoredCompany();reset();S.err='세션이 만료되었습니다. 다시 로그인해 주세요.';render()});
-const counselorAccounts=createAdminCounselors({api,canUse:()=>profile?.role==='admin'&&!mustChangePassword});
+const api=createAPI(message=>{clearStoredCompany();reset();S.err=message||'세션이 만료되었습니다. 다시 로그인해 주세요.';render()});
+const counselorAccounts=createAdminCounselors({api,canUse:()=>profile?.role==='admin'&&!mustChangePassword,onIssued:loadDirectory});
 window.addEventListener('pagehide',()=>counselorAccounts.reset());
+// Scoped link management owns the settings slot; its input state survives repaints and timers.
+const intakeManager=createIntakeLinkManager({api,canUse:()=>profile?.role==='admin'&&!mustChangePassword,ctx:()=>publicIntakeLinks,reload:options=>loadPublicIntakeLinks(options),apply:applyIntakeLink,markStale:markIntakeStale});
 let selectedAdminCompany=null,adminCompanyTab='progress';
 const companyTabs=[['progress','진단 진행 현황'],['operations','내담자 관리'],['aggregate','통합 분석보고서']];
 let adminScope='organization',adminMenu='admin-dashboard';
@@ -310,7 +313,8 @@ function paintDirectoryEditor(){
   if(!dialog.open)dialog.showModal();
   if(kind&&tag){
     const form=dialog.querySelector(`[data-participant-assignment="${kind}"]`);
-    const next=form?.querySelector(tag+':enabled')||form?.querySelector('select:enabled');
+    const next=(focused.name&&form?.elements.namedItem(focused.name)?.matches(':enabled')?form.elements.namedItem(focused.name):null)||
+      form?.querySelector(tag+':enabled')||form?.querySelector('select:enabled');
     (next||dialog.querySelector('#directory-editor-title'))?.focus({preventScroll:true});
   }else if(focused){
     dialog.querySelector('#directory-editor-title')?.focus({preventScroll:true});
@@ -335,7 +339,7 @@ function paintDashboard(){
   if(busy)el.querySelectorAll('button').forEach(button=>button.disabled=true);
 }
 function clearPublicIntakeLinks(){
-  clearTimeout(publicIntakeTimer);publicIntakeTimer=null;publicIntakeRun++;
+  clearTimeout(publicIntakeTimer);publicIntakeTimer=null;publicIntakeRun++;intakeManager.reset();
   publicIntakeLinks={data:null,loading:false,error:'',feedback:''};
 }
 function publicIntakeNow(){
@@ -343,19 +347,22 @@ function publicIntakeNow(){
   if(!data)return 0;
   return Date.parse(data.serverTime)+Math.max(0,performance.now()-startedAt,Date.now()-wallStart);
 }
+// The dashboard shows the organization-wide pre-assessment links only (the previous contract).
+const publicOnly=state=>state.data?{...state,data:{...state.data,links:state.data.links.filter(link=>link.phase==='pre'&&!link.companyId&&!link.projectId)}}:state;
 function paintPublicIntakeLinks(){
-  for(const [selector,dashboard] of [['[data-intake-dashboard]',true],['[data-intake-settings]',false]]){
-    const slot=$(selector);if(!slot)continue;
+  const slot=$('[data-intake-dashboard]');
+  if(slot){
     const focused=slot.contains(document.activeElement)?document.activeElement:null;
     const id=focused?.closest('[data-intake-link]')?.dataset.intakeLink;
     const action=['data-intake-copy','data-intake-open','data-intake-url','data-intake-refresh','data-admin-menu'].find(attr=>focused?.hasAttribute(attr));
-    slot.innerHTML=publicIntakeView(publicIntakeLinks,publicIntakeNow(),{dashboard});
+    slot.innerHTML=publicIntakeView(publicOnly(publicIntakeLinks),publicIntakeNow(),{dashboard:true});
     if(busy)slot.querySelectorAll('button').forEach(button=>button.disabled=true);
     if(action){
       const row=id?slot.querySelector(`[data-intake-link="${id}"]`):slot;
       (row?.querySelector(`[${action}]`)||slot.querySelector('[data-intake-refresh],[data-admin-menu]'))?.focus({preventScroll:true});
     }
   }
+  intakeManager.paint($('[data-intake-settings]'));
 }
 function schedulePublicIntakeExpiry(){
   clearTimeout(publicIntakeTimer);publicIntakeTimer=null;
@@ -374,23 +381,39 @@ function schedulePublicIntakeExpiry(){
     schedulePublicIntakeExpiry();
   },Math.min(2147483647,Math.max(1,Math.ceil(next-now))));
 }
-async function loadPublicIntakeLinks({supersede=false}={}){
-  if(profile?.role!=='admin'||mustChangePassword||(publicIntakeLinks.loading&&!supersede))return;
-  const run=++publicIntakeRun,accountEpoch=epoch;
+// A confirmed save replaces that row in the shared list right away (dashboard and management view).
+function applyIntakeLink(saved){
+  const {data}=publicIntakeLinks;if(!data)return;
+  publicIntakeLinks={...publicIntakeLinks,data:{...data,links:data.links.map(link=>link.id===saved.id?{...link,...saved}:link)}};
+  paintPublicIntakeLinks();schedulePublicIntakeExpiry();
+}
+// Old state may no longer match the server (unclear save, failed reread): copy and open stay blocked.
+function markIntakeStale(){
+  const {data}=publicIntakeLinks;if(!data||data.stale)return;
+  publicIntakeLinks={...publicIntakeLinks,data:{...data,stale:true}};paintPublicIntakeLinks();
+}
+async function loadPublicIntakeLinks({supersede=false,quiet=false}={}){
+  if(profile?.role!=='admin'||mustChangePassword||(publicIntakeLinks.loading&&!supersede))return false;
+  const run=++publicIntakeRun,accountEpoch=epoch,previous=publicIntakeLinks;
   clearTimeout(publicIntakeTimer);
-  publicIntakeLinks={data:null,loading:true,error:'',feedback:''};paintPublicIntakeLinks();
+  // A quiet reload (after a save) keeps the current list visible instead of blanking the forms.
+  const keep=quiet&&!!previous.data;
+  publicIntakeLinks=keep?{...previous,loading:false,error:''}:{data:null,loading:true,error:'',feedback:''};paintPublicIntakeLinks();
   const startedAt=performance.now(),wallStart=Date.now();
+  let loaded=false;
   try{
-    const data=await api.adminPublicIntakeLinks();
-    if(run!==publicIntakeRun||accountEpoch!==epoch)return;
-    if(!validPublicIntakeLinks(data))throw Error('공용 링크 응답을 확인하지 못했습니다.');
+    const data=await api.adminPublicIntakeLinks({management:true});
+    if(run!==publicIntakeRun||accountEpoch!==epoch)return false;
+    if(!validManagedLinks(data))throw Error('공용 링크 응답을 확인하지 못했습니다.');
     publicIntakeLinks={data,startedAt,wallStart,loading:false,error:'',feedback:''};
+    loaded=true;
   }catch(error){
-    if(run!==publicIntakeRun||accountEpoch!==epoch)return;
+    if(run!==publicIntakeRun||accountEpoch!==epoch)return false;
     const message=error.forbidden?'공용 사전진단 링크를 조회할 권한이 없습니다.':'공용 사전진단 링크를 불러오지 못했습니다. 다시 조회해 주세요.';
-    publicIntakeLinks={data:null,loading:false,error:message,feedback:''};
+    publicIntakeLinks=keep?{...previous,data:{...previous.data,stale:true},loading:false,error:'링크 목록을 다시 불러오지 못했습니다. 다시 조회해 주세요.'}:{data:null,loading:false,error:message,feedback:''};
   }
   paintPublicIntakeLinks();schedulePublicIntakeExpiry();
+  return loaded;
 }
 async function loadDirectory(){
   if(profile?.role!=='admin'||mustChangePassword)return;
@@ -403,7 +426,10 @@ async function loadDirectory(){
     const keep={...f,company:f.company==='all'||previous===-1?'all':String(previous),
       counselor:f.counselor==='all'||['unassigned','unknown'].includes(f.counselor)||data.counselors.some(c=>c.id===f.counselor)?f.counselor:'all',
       officialCompany:data.assignmentCompanies?.some(c=>c.id===f.officialCompany)||data.participants.some(p=>p.companyId===f.officialCompany)?f.officialCompany:'all'};
+    if(!Array.isArray(data.assignmentProjects)||(!['all','unclassified'].includes(keep.project)&&
+       !directoryProjects(data,keep.officialCompany).some(p=>p.id===keep.project)))keep.project='all';
     directory={...directory,data,loading:false,message:'',filter:keep};
+    return true;
   }catch(error){if(run===directoryRun)directory={...directory,data:null,loading:false,message:error.message}}
   finally{if(run===directoryRun){directory.loading=false;paintDirectory();paintDashboard()}}
 }
@@ -415,17 +441,28 @@ $('#app').addEventListener('submit',async event=>{
   const {participantId,participantAssignment:kind}=form.dataset;
   const participant=directory.data?.participants.find(row=>row.id===participantId);
   const editor=directory.editor;
-  if(!participant||editor?.id!==participantId||!['company','counselor'].includes(kind)||editor.blocked?.[kind])return;
-  const expectedId=kind==='company'?participant.companyId:participant.counselorId;
-  const targetId=form.elements.target.value||null;
-  const payload={participantId,kind,targetId,expectedId};
+  if(!participant||editor?.id!==participantId||!['classification','counselor'].includes(kind)||editor.blocked?.[kind])return;
+  let payload;
+  if(kind==='classification'){
+    const companyId=form.elements.company.value||null,projectId=form.elements.project.value||null;
+    const expectedCompanyId=participant.companyId,expectedProjectId=participant.projectId;
+    if(!Array.isArray(directory.data.assignmentProjects)||
+       (companyId&&!directory.data.assignmentCompanies.some(c=>c.id===companyId))||
+       (projectId&&!directory.data.assignmentProjects.some(p=>p.id===projectId&&p.companyId===companyId))||
+       (companyId===expectedCompanyId&&projectId===expectedProjectId))return;
+    payload={participantId,kind,companyId,projectId,expectedCompanyId,expectedProjectId};
+    editor.drafts[kind]={companyId:companyId??'',projectId:projectId??''};
+  }else{
+    const targetId=form.elements.target.value||null,expectedId=participant.counselorId;
+    if(targetId===expectedId||(targetId&&!directory.data.counselors.some(c=>c.id===targetId&&c.accountStatus==='active')))return;
+    payload={participantId,kind,targetId,expectedId};
+    editor.drafts[kind]=targetId??'';
+  }
   const key=JSON.stringify(payload),run=epoch;
   const retryKey=JSON.stringify([participantId,kind]);
-  if(targetId===expectedId)return;
   const retry=assignmentRetries.get(retryKey);
   const requestId=retry?.key===key?retry.requestId:crypto.randomUUID();
   assignmentRetries.set(retryKey,{key,requestId});
-  editor.drafts[kind]=form.elements.target.value;
   directory.assignmentBusy=true;
   editor.message='변경을 저장하고 있습니다.';
   paintDirectoryEditor();
@@ -507,7 +544,11 @@ async function logout(){
 async function refresh(){
   if(busy)return;busy=true;render();
   const run=epoch;
-  try{const id=S.user?.id;const data=await api.read();if(run!==epoch)return;if(profile?.role==='counselor'&&data.profile?.role!=='counselor')throw Object.assign(Error('상담사 권한을 확인하지 못했습니다.'),{status:403});hydrate(data);if(id)S.user=byId(id);mobileSurvey.reset();S.err='';if(profile.role==='company_manager')loadManagerProgress();if(profile.role==='admin')void loadPublicIntakeLinks()}catch(e){if(run!==epoch)return;if(profile?.role==='counselor'){if(counselorPermissionError(e))return;counselorLoadError=true}if(profile?.role==='company_manager'){api.clear();reset();managerCompanies=[]}S.err=e.message}finally{if(run===epoch){busy=false;render()}}
+  try{const id=S.user?.id;const data=await api.read();if(run!==epoch)return;if(profile?.role==='counselor'&&data.profile?.role!=='counselor')throw Object.assign(Error('상담사 권한을 확인하지 못했습니다.'),{status:403});hydrate(data);if(id)S.user=byId(id);mobileSurvey.reset();S.err='';if(profile.role==='company_manager')loadManagerProgress();if(profile.role==='admin')void loadPublicIntakeLinks()}catch(e){if(run!==epoch)return;if(profile?.role==='counselor'){if(counselorPermissionError(e))return;counselorLoadError=true}if(profile?.role==='company_manager'){
+    // Access check failed (suspended, revoked, unreachable): drop the session and company data and show the login screen now.
+    // reset() advances epoch, so the finally below no longer runs for this request.
+    api.clear();reset();managerCompanies=[];busy=false;S.err=e.message;render();return;
+  }S.err=e.message}finally{if(run===epoch){busy=false;render()}}
 }
 function counselorPermissionError(error){
   if(error?.status!==403)return false;
@@ -909,7 +950,7 @@ $('#app').addEventListener('click',event=>{
 });
 $('#app').addEventListener('click',async event=>{
   const control=event.target.closest('[data-intake-refresh],[data-intake-copy],[data-intake-open]');
-  if(!control)return;
+  if(!control||control.closest('[data-intake-settings]'))return;
   if(profile?.role!=='admin'||mustChangePassword||busy){event.preventDefault();return}
   if(control.hasAttribute('data-intake-refresh')){void loadPublicIntakeLinks();return}
   const id=control.closest('[data-intake-link]')?.dataset.intakeLink;
@@ -992,6 +1033,7 @@ function updateDirectoryFilter(input){
   if(busy||profile?.role!=='admin'||!state.data||!Object.hasOwn(NO_FILTER,key))return;
   if(state.filter[key]===input.value)return;
   state.filter={...state.filter,[key]:input.value};
+  if(key==='officialCompany')state.filter.project='all';
   state.editorNotice='';
   const search=input.type==='search';
   const caret=search?[input.selectionStart,input.selectionEnd]:null;
@@ -1014,8 +1056,14 @@ $('#app').addEventListener('change',event=>{
   const kind=form.dataset.participantAssignment;
   const participant=directory.data?.participants.find(p=>p.id===directory.editor.id);
   if(!participant||form.dataset.participantId!==participant.id)return;
+  if(kind==='classification'){
+    directory.editor.drafts[kind]={companyId:form.elements.company.value,
+      projectId:select.name==='company'?'':form.elements.project.value};
+    paintDirectoryEditor();
+    return;
+  }
   directory.editor.drafts[kind]=select.value;
-  const current=kind==='company'?participant.companyId:participant.counselorId;
+  const current=participant.counselorId;
   form.querySelector('button').disabled=select.value===(current??'');
 });
 $('#app').addEventListener('click',event=>{
@@ -1055,7 +1103,7 @@ window.addEventListener('beforeunload',e=>{if(postDirty||postSaving){e.preventDe
 reset();render();
 (async()=>{
   try{const data=await api.restore();if(data){openAccount(data);await restoreCompany()}else clearStoredCompany()}
-  catch{clearStoredCompany();api.clear();reset();S.err='세션을 확인하지 못했습니다. 다시 로그인해 주세요.'}
+  catch(error){clearStoredCompany();api.clear();reset();S.err=error?.code==='COUNSELOR_ACCESS_REVOKED'?'상담사 접근권한이 종료되었습니다. 관리자에게 문의하거나 다시 로그인해 주세요.':'세션을 확인하지 못했습니다. 다시 로그인해 주세요.'}
   finally{restoring=false;render()}
   await enterPostFromLink();
 })();

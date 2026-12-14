@@ -255,3 +255,59 @@ SQL 제안 `company-manager-accounts.sql`은 역할 CHECK의 검토된 실제 �
 - 동시 편집·중복 제출·네트워크 실패 재시도의 상세 계약. 평가 규칙 변경 후 과거 판정 정책과 코멘트/키워드 재출력 정책은 기존 미결정 상태 유지.
 
 공식 기술 참고: [RLS](https://supabase.com/docs/guides/database/postgres/row-level-security), [서버 함수 인증](https://supabase.com/docs/guides/functions/auth), [API 키](https://supabase.com/docs/guides/getting-started/api-keys), [변경 이력](https://supabase.com/changelog). 구현 단계에서 당시 공식 문서·지원 버전을 다시 확인한다.
+
+### STEP 3-B-2 상담사 접근권한 회수 (A-05, 2026-12-02, DB 적용 완료·Edge 미배포)
+
+**차단 지점.** 상담사 상태는 `user_profiles.counselor_status`이며 세션 유효성은 `auth.sessions`(id·user_id·created_at)를 `counselor_sessions_revoked_at`과 비교한다.
+
+| 경로 | 적용 내용 |
+|---|---|
+| `secondcareer-login` | 비활성·삭제 상담사는 비밀번호 확인 전 `INVALID_CREDENTIALS`(시도 횟수는 기존대로 증가). 발급된 세션도 재확인 |
+| 공통 `authenticate`(`secondcareer-account` 등) | 상담사 역할이면 토큰의 `session_id`를 `secondcareer_counselor_session_v1`로 확인, 실패 시 403 `COUNSELOR_ACCESS_REVOKED`, 조회 오류는 실패로 처리 |
+| `secondcareer-assessment` | 같은 확인 후 상담사 쓰기·사후 허용은 `secondcareer_counselor_operation_v1`을 거쳐 세션 ID를 트랜잭션 설정으로 전달 |
+| `secondcareer_write_v1`·`secondcareer_post_approve_v1` | 시작 시 `check_write_actor`가 상담사 프로필을 공유 잠금하고 상태·세션을 확인. 세션 정보 없는 구형 호출은 회수 이력이 없는 상담사만 허용 |
+| `secondcareer_assign_participant_v1` | 대상 상담사 조건에 `counselor_status='active'` 추가(기존 `for share` 잠금으로 상태 변경과 직렬화) |
+| authenticated 직접 조회 | 8개 테이블에 restrictive `counselor_access_gate` 정책. JWT `session_id`와 현재 상태를 확인 |
+
+상태 변경 RPC는 관리자 행을 공유 잠금, 대상 행을 갱신 잠금한 뒤 요청 ID 멱등성, 기대 수정 시각, 삭제 복구 금지를 확인하고 상태와 감사 이력(`counselor_access_events`)을 한 트랜잭션에 저장한다. 일반 사용자에게 새 테이블·열의 쓰기 권한을 주지 않는다.
+
+**적용·배포 순서.**
+1. 적용 전 대상 RPC 3개의 `pg_get_functiondef`, 8개 테이블의 정책·ACL, `auth.sessions` 스키마를 백업·확인한다. 대상 RPC 본문이 승인된 해시와 같은지 확인한다.
+2. A-05를 적용한다. 사전 점검이나 가드 앵커가 맞지 않으면 전체가 롤백된다. 구형 Edge는 회수 이력이 없는 동안 그대로 동작한다.
+3. 공통 모듈(`registration-http`·`admin-access`·`counselor-access`)을 쓰는 Edge를 일괄 재배포한다: account, admin-aggregate, admin-companies, admin-company-managers, admin-counselors, admin-directory, admin-participant-assignment, admin-progress, admin-projects, admin-public-intake-links, admin-report, admin-unlinked, admin-unlinked-link, assessment, company-manager, company-manager-progress, login, register-participant. A-05 적용 전에 배포하면 새 열·RPC가 없어 로그인과 상담사 요청이 실패하므로 순서를 바꾸지 않는다.
+4. STEP 3-D-2 정책에 따라 구형 `secondcareer-read` v7·`secondcareer-save-draft` v7을 HTTP 410으로 종료한다. 서비스 역할 키로 조회하는 경로는 RLS로 보호되지 않는다.
+5. 실제 구형 경로의 차단과 신규 인증 서버의 접근권한 검증을 모두 완료한 뒤 별도 승인을 받아 `SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED=true`를 설정한다.
+
+**세션 유효 조건(보완).** `session_valid`는 Auth 세션이 존재하고 `not_after`가 지나지 않았으며 생성 시각이 `counselor_sessions_revoked_at` 이후이고, Auth 계정이 삭제되지 않았고 `banned_until`에 걸리지 않을 때만 참이다. 적용 전 점검은 `auth.sessions.not_after`와 `auth.users.deleted_at/banned_until` 열을 확인한다.
+
+**기존 RPC 본문 고정(보완).** A-05는 수정 전 `secondcareer_write_v1`·`secondcareer_post_approve_v1`·`secondcareer_assign_participant_v1`의 `prosrc` MD5가 각각 `1726f1aeecfac131a637ccc4c72a8df6`·`a2a9e6db8b8cdf988310bcf4a4e73704`·`559fb1e739eee7397a11b9ccc21f1a1e`(사용자 전달, 실제 DB 기준)와 같을 때만 진행하며 다르면 전체 롤백한다. 본문이 바뀌면 해시와 가드 위치를 다시 검토·승인한다.
+
+**복구(권한 회수 이력이 있는 경우).** SQL 또는 Edge를 되돌리면 구버전은 상태 열을 보지 않으므로 차단된 상담사의 접근이 다시 열린다. 따라서:
+1. 복구 전 `select count(*) from public.user_profiles where role='counselor' and (counselor_status<>'active' or counselor_sessions_revoked_at is not null)`와 `counselor_access_events`를 확인한다. 0건(회수 이력 없음)일 때만 아래 SQL·Edge 되돌리기를 허용한다.
+2. 1건 이상이면 SQL·Edge 롤백을 하지 않고 앞으로 고친다(forward fix). 먼저 `SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED`를 꺼 신규 변경을 멈추고, 문제는 새 버전으로 수정한다. 어쩔 수 없이 되돌려야 하면 별도 승인을 받아 비활성·삭제 상담사의 Auth 계정을 먼저 정지(`banned_until`)하고 세션을 제거한 뒤 진행하며, 정지 목록과 해제 절차를 기록한다. 계정 정지는 이 작업의 승인 범위 밖이다.
+3. 이력이 없는 경우의 SQL 복구: `counselor_access_gate` 정책 제거 → 백업한 RPC 정의 복원 → 신규 함수·스키마 제거. 상태 열과 감사 이력은 별도 승인 없이 삭제하지 않는다.
+4. 잘못 비활성화한 계정은 재활성화 후 새로 로그인한다(이전 세션은 계속 무효). 삭제 계정은 복구할 수 없다.
+
+**활성화 차단 조건(STEP 3-D).** 실제 구형 경로 차단과 신규 인증 서버 검증이 완료될 때까지 상담사 상태 관리 설정을 켜지 않는다.
+
+**미해결·미검증 경로.** 구형 v7 서버 두 개, Supabase Auth 토큰 갱신(갱신은 되지만 보호 데이터 접근은 차단), 8개 외 테이블·Storage·Realtime의 직접 접근 여부, 실제 DB의 잠금 경합과 `session_id` 클레임은 실제 환경에서 확인하지 않았다.
+
+**A-05 적용 이력.** `20261202081435 / a05_counselor_access_lifecycle`, 기준 커밋 `f119f0e`. 신규 컬럼 3개, restrictive RLS 8개, 기존 RLS 15개 유지, 기존 RPC 가드 3개를 반영했다. 실제 PostgreSQL에서 합성 세션으로 상태 전이, 만료·이전 세션 차단, RLS, 배정 제한, 감사 이력, 멱등성·충돌, 역할·조직 경계를 검증했고 검증 데이터는 롤백했다. 실제 로그인·JWT 발급·갱신, Auth 계정 정지·삭제 조건, 잠금 경합, 백업 복원은 미검증이다. 위 적용 순서 중 Edge 재배포와 기능 설정은 STEP 3-D 예정이며 구형 v7 서버 보호·제거 전에는 활성화하지 않는다.
+
+### STEP 3-D-2 구형 Edge 경로 종료 (2026-12-03)
+
+- 구형 서버 두 개에 물리적 삭제 대신 HTTP 410 종료 정책을 적용한다. 요청 메서드만 읽고, OPTIONS는 본문 없이 204, HEAD는 본문 없이 410, 나머지는 410과 `{"error":"LEGACY_ENDPOINT_RETIRED"}`를 반환한다. CORS와 `Cache-Control: no-store`를 적용한다. 두 함수에 한해 저장소 설정에 `verify_jwt = false`를 명시했다.
+- 사용자 전달 사전 조사에서 실제 배포 서버 20개와 원본 파일 142개를 조회하고 해시를 확인했다. 원본 ZIP 저장 여부는 별도 확인 대상이다. 최근 24시간 로그에서는 두 구형 경로 호출 근거가 발견되지 않았으며 외부 사용 여부는 확정되지 않았다.
+- 이 단계에서 종료 코드를 구현했다. 기존 서버 원본 백업을 완료한 뒤 별도로 승인된 배포를 진행한다. 실제 구형 경로 차단과 신규 인증 서버 검증을 완료하기 전에는 상담사 권한 관리를 활성화하지 않는다. 종료된 구형 서버의 데이터 접근 코드는 복구 목적으로 재배포하지 않는다.
+
+### STEP 3-D-4~6 접근 경계 확인 (2026-12-03)
+
+A-05와 최신 Edge 권한 검사 배포를 확인했다. 구형 read·save-draft v8의 실제 GET·POST 410과 OPTIONS 204, 23개 public 테이블 RLS·21개 업무 RPC 직접 실행 차단·8개 상담사 restrictive RLS는 사용자 전달 검증이다. 이번 실제 HTTP에서 공식과 개발 Origin의 관리 OPTIONS 204, 인증 없음·무효 인증 관리 GET 401을 확인했다. 유효한 비허용 역할, 직접 DB·RPC 재검증과 실제 Auth 세션 발급·갱신·회수는 대기 중이다. [시나리오별 근거](step-3d-integration-verification.md)
+
+상담사 권한 회수 후에는 구형 검사를 사용하는 코드로 롤백하지 않는다. 회수 이후 장애는 권한 차단을 유지하는 새 버전으로 수정하고, 종료한 구형 두 함수의 데이터 접근 코드는 재배포하지 않는다. 실제 고객 서비스 전 환경 분리와 개인정보 보호 조건을 확인한다.
+
+### STEP 3-C 설문 링크 관리 경계 (2026-12-02)
+
+- 링크 관리 API는 `authenticateAdmin`으로 확인한 관리자의 조직만 사용한다. 요청은 조직·진단 유형 변경 필드를 받지 않으며 대상 고객사·프로젝트는 같은 조직·소속 관계·활성 상태를 서버가 확인한다. 응답은 링크 메타데이터와 같은 조직의 활성 후보 이름뿐이며 접수 토큰·응답 원문·개인정보를 포함하지 않는다.
+- 사후 링크는 서버와 A-03 DB 제약이 모두 활성화를 거부하며 화면은 URL을 만들지 않는다. 이 제한은 STEP 4의 사후 인증·권한 검증 이후에 해제한다.
+- **경합:** 활성화 시 연결 대상 상태를 읽고 저장하는 사이에 대상이 비활성화될 수 있다. 접수 시작·제출을 처리하는 A-03 RPC가 매번 활성 대상을 다시 확인하므로 접수 보호는 DB 쪽에서 유지된다. 이 경합은 막지 않고 문서화한다.

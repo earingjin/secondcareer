@@ -37,6 +37,7 @@ export function createAPI(onExpired,env=runtimeEnv()){
   }
   async function request(path,{body,anonymous=false,method=body?'POST':'GET'}={}){
     const epoch=generation;
+    const intakeLinks=path===publicIntakeLinksPath||path.startsWith(publicIntakeLinksPath+'?');
     const accountRead=path===accountPath&&method==='GET';
     const reportRead=path.startsWith('/functions/v1/secondcareer-assessment?id=')&&method==='GET';
     const unavailable=()=>Object.assign(Error('계정 상태 서비스를 사용할 수 없습니다.'),{accountUnavailable:true});
@@ -47,20 +48,29 @@ export function createAPI(onExpired,env=runtimeEnv()){
     try{response=await fetch(target,{method,headers:{apikey:config.key,...(!anonymous?{Authorization:'Bearer '+session.access_token}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',credentials:'omit',...(config.mode==='test'?{redirect:'error'}:{}),signal:AbortSignal.timeout(20000)})}
     catch{if(accountRead)throw unavailable();throw Error('서비스에 연결하지 못했습니다. 저장 여부를 확인한 뒤 다시 시도해 주세요.')}
     if(epoch!==generation)throw Error('세션이 변경되어 요청을 취소했습니다.');
-    if(path===publicIntakeLinksPath&&response.status===401){
+    if(intakeLinks&&response.status===401){
       // The optional function's gateway can reject a valid session. Confirm with the
       // existing account endpoint, whose 401 still follows the normal expiry path.
       try{await request(accountPath)}catch{}
-      throw Error('공용 사전진단 링크 인증을 확인하지 못했습니다.');
+      throw Object.assign(Error('공용 사전진단 링크 인증을 확인하지 못했습니다.'),{code:'AUTH_UNCONFIRMED'});
     }
     if(response.status===401&&!anonymous&&(path===accountPath||path.startsWith('/functions/v1/secondcareer-assessment'))){clear();onExpired();throw Object.assign(Error('세션이 만료되었습니다. 다시 로그인해 주세요.'),{status:401})}
     let data;try{data=await response.json()}catch{if(accountRead&&(response.status===404||response.status>=500))throw unavailable();if(response.status===403&&(accountRead||path.startsWith('/functions/v1/secondcareer-assessment')))throw Object.assign(Error('접근 권한을 확인할 수 없습니다.'),{status:403});throw Error('처리 결과를 확인할 수 없습니다.')}
     if(epoch!==generation)throw Error('세션이 변경되어 요청을 취소했습니다.');
     if(!response.ok){
+      if(!anonymous&&response.status===403&&data?.error==='COUNSELOR_ACCESS_REVOKED'){
+        clear();onExpired('상담사 접근권한이 종료되었습니다. 관리자에게 문의하거나 다시 로그인해 주세요.');
+        throw Object.assign(Error('상담사 접근권한이 종료되었습니다.'),{status:403,code:data.error});
+      }
       if(response.status===401&&!anonymous){clear();onExpired()}
       if(accountRead&&(response.status===404||response.status>=500))throw unavailable();
-      if(path===publicIntakeLinksPath&&response.status===403){
-        throw Object.assign(Error('공용 사전진단 링크를 조회할 권한이 없습니다.'),{forbidden:true});
+      if(intakeLinks&&response.status===403){
+        throw Object.assign(Error('공용 사전진단 링크를 조회할 권한이 없습니다.'),{forbidden:true,code:'FORBIDDEN'});
+      }
+      if(intakeLinks&&method!=='GET'){
+        // Stored or not is decided by the code. Server-side failures can be a lost response, so say so.
+        const messages={LINK_OUTCOME_UNKNOWN:'처리 결과를 확인하지 못했습니다. 같은 요청으로 다시 확인하거나 목록을 다시 조회해 주세요.'};
+        throw Object.assign(Error(messages[data?.error]||(response.status>=500?messages.LINK_OUTCOME_UNKNOWN:'링크 요청을 처리하지 못했습니다.')),{code:response.status>=500&&data?.error!=='LINK_OUTCOME_UNKNOWN'?'LINK_OUTCOME_UNKNOWN':data?.error,status:response.status});
       }
       if(reportRead){
         const messages={400:'보고서 종류 또는 조회 요청을 확인해 주세요.',401:'세션이 만료되었습니다. 다시 로그인해 주세요.',403:'보고서를 조회할 권한이 없거나 최종 제출이 완료되지 않았습니다.',404:'보고서를 찾을 수 없습니다.'};
@@ -81,15 +91,20 @@ export function createAPI(onExpired,env=runtimeEnv()){
       }
       if(path.startsWith('/functions/v1/secondcareer-admin-companies')&&response.status!==401){
         const errors={INVALID_REQUEST:'필수값·날짜·이메일·연락처와 조회 조건을 확인해 주세요.',COMPANY_NAME_UNAVAILABLE:'같은 이름의 고객사가 이미 등록되어 있습니다. 비활성 고객사도 확인해 주세요.',COMPANY_CONFLICT:'다른 변경이 먼저 저장되었습니다. 상세를 다시 조회한 뒤 수정해 주세요.',FORBIDDEN:'이 고객사에 접근할 권한이 없습니다.'};
-        throw Error(errors[data?.error]||'고객사 요청을 처리하지 못했습니다. 저장 여부를 조회한 뒤 다시 시도해 주세요.');
+        throw Object.assign(Error(errors[data?.error]||'고객사 요청을 처리하지 못했습니다. 저장 여부를 조회한 뒤 다시 시도해 주세요.'),{code:data?.error});
+      }
+      if(path.startsWith('/functions/v1/secondcareer-admin-projects')&&response.status!==401){
+        const errors={INVALID_REQUEST:'프로젝트 필수값·날짜·이메일·연락처와 조회 조건을 확인해 주세요.',PROJECT_CONFLICT:'다른 변경이 먼저 저장되었습니다. 프로젝트 상세를 다시 조회해 주세요.',PROJECT_COMPANY_INACTIVE:'비활성 고객사의 프로젝트는 새로 등록하거나 재활성화할 수 없습니다.',FORBIDDEN:'이 프로젝트에 접근할 권한이 없습니다.'};
+        throw Error(errors[data?.error]||'프로젝트 요청을 처리하지 못했습니다. 목록을 다시 조회해 주세요.');
       }
       if(path.startsWith('/functions/v1/secondcareer-company-manager-progress?')&&response.status!==401){
         const errors={PASSWORD_CHANGE_REQUIRED:'먼저 임시 비밀번호를 변경해 주세요.',FORBIDDEN:'이 고객사 현황을 조회할 권한이 없습니다.',MANAGER_NOT_CONFIGURED:'고객사 현황 기능을 사용할 수 없습니다.',INVALID_REQUEST:'고객사 선택을 확인해 주세요.'};
         throw Object.assign(Error(errors[data?.error]||'고객사 현황을 불러오지 못했습니다. 잠시 후 새로고침해 주세요.'),{forbidden:response.status===403});
       }
       if(path.startsWith('/functions/v1/secondcareer-admin-counselors')&&response.status!==401){
-        const errors={LOGIN_ID_UNAVAILABLE:'이미 사용 중인 로그인 아이디입니다.',COUNSELOR_ALREADY_REQUESTED:'이미 발급 요청되었습니다. 요청 ID로 처리 결과를 확인하세요.',COUNSELOR_NOT_CONFIGURED:'상담사 발급은 서버 설정과 DB 검증 후 사용할 수 있습니다.',INVALID_REQUEST:'상담사 이름과 로그인 아이디를 확인해 주세요.',FORBIDDEN:'상담사 계정을 관리할 권한이 없습니다.'};
-        throw Object.assign(Error(errors[data?.error]||'상담사 처리 결과를 확인하지 못했습니다. 다시 발급하지 말고 서버 기록을 확인하세요.'),{code:data?.error});
+        const errors={LOGIN_ID_UNAVAILABLE:'이미 사용 중인 로그인 아이디입니다.',COUNSELOR_DELETED_LOGIN_ID:'이전에 삭제된 상담사 계정의 아이디입니다. 기존 업무 이력 보존을 위해 해당 아이디는 재사용할 수 없습니다. 새로운 로그인 아이디를 입력해 주세요.',COUNSELOR_ALREADY_REQUESTED:'이미 발급 요청되었습니다. 요청 ID로 처리 결과를 확인하세요.',COUNSELOR_NOT_CONFIGURED:'상담사 발급은 서버 설정과 DB 검증 후 사용할 수 있습니다.',INVALID_REQUEST:'상담사 이름과 로그인 아이디를 확인해 주세요.',FORBIDDEN:'상담사 계정을 관리할 권한이 없습니다.'};
+        const lifecycle={COUNSELOR_LIFECYCLE_DISABLED:'계정 상태 관리는 배포 검증 후 활성화됩니다.',COUNSELOR_STATUS_CONFLICT:'다른 변경이 먼저 반영됐습니다. 목록을 다시 조회해 주세요.',COUNSELOR_STATUS_DENIED:'해당 계정 상태로 변경할 수 없습니다.',COUNSELOR_STATUS_UNCONFIRMED:'상태 변경 결과를 확인하지 못했습니다. 같은 변경을 다시 요청해 확인해 주세요.'};
+        throw Object.assign(Error(lifecycle[data?.error]||errors[data?.error]||'상담사 처리 결과를 확인하지 못했습니다. 다시 발급하지 말고 서버 기록을 확인하세요.'),{code:data?.error});
       }
       if(path.startsWith('/functions/v1/secondcareer-admin-company-managers')&&response.status!==401){
         const errors={MANAGER_ALREADY_REQUESTED:'이미 발급 요청된 이메일입니다. 재발급하지 말고 처리 결과를 확인해 주세요.',MANAGER_NOT_CONFIGURED:'담당자 계정 연동 검증 전에는 사용할 수 없습니다.',INVALID_REQUEST:'담당자 이름·이메일·연락처를 확인해 주세요.',FORBIDDEN:'고객사 담당자를 관리할 권한이 없습니다.'};
@@ -158,7 +173,9 @@ export function createAPI(onExpired,env=runtimeEnv()){
       return read();
     },
     updateAssessmentUrl:assessmentUrl=>request('/functions/v1/secondcareer-account',{body:{action:'update-assessment-url',assessmentUrl}}),
-    adminPublicIntakeLinks:()=>request(publicIntakeLinksPath),
+    adminPublicIntakeLinks:({management=false}={})=>request(publicIntakeLinksPath+(management?'?view=management':'')),
+    createIntakeLink:body=>request(publicIntakeLinksPath,{body,method:'POST'}),
+    updateIntakeLink:body=>request(publicIntakeLinksPath,{body,method:'PATCH'}),
     // REQ-A-004: counts only; the server derives the scope from the signed-in profile.
     adminProgress:(companyId=null)=>request('/functions/v1/secondcareer-admin-progress'+(companyId?'?companyId='+encodeURIComponent(companyId):'')),
     // REQ-A-001/002 read only: organization, companies, counselors and participants in the server-checked scope.
@@ -167,7 +184,13 @@ export function createAPI(onExpired,env=runtimeEnv()){
     companies:({search='',status='all',page=1,pageSize=20}={})=>request('/functions/v1/secondcareer-admin-companies?'+new URLSearchParams({search,status,page:String(page),pageSize:String(pageSize)})),
     company:id=>request('/functions/v1/secondcareer-admin-companies?id='+encodeURIComponent(id)),
     saveCompany:(id,body)=>request('/functions/v1/secondcareer-admin-companies'+(id?'?id='+encodeURIComponent(id):''),{body,method:id?'PATCH':'POST'}),
-    adminCounselors:()=>request('/functions/v1/secondcareer-admin-counselors'),
+    projects:(companyId,{search='',status='all',page=1,pageSize=20}={})=>request('/functions/v1/secondcareer-admin-projects?'+new URLSearchParams({companyId,search,status,page:String(page),pageSize:String(pageSize)})),
+    project:id=>request('/functions/v1/secondcareer-admin-projects?id='+encodeURIComponent(id)),
+    saveProject:(id,body)=>request('/functions/v1/secondcareer-admin-projects'+(id?'?id='+encodeURIComponent(id):''),{body,method:id?'PATCH':'POST'}),
+    adminCounselors:(status='current')=>request('/functions/v1/secondcareer-admin-counselors'+(status==='current'?'':'?status='+encodeURIComponent(status))),
+    counselorHistory:id=>request('/functions/v1/secondcareer-admin-counselors?counselorId='+encodeURIComponent(id)),
+    counselorAssignmentCount:id=>request('/functions/v1/secondcareer-admin-counselors?counselorId='+encodeURIComponent(id)+'&view=assignment-count'),
+    changeCounselorStatus:body=>request('/functions/v1/secondcareer-admin-counselors',{method:'PATCH',body}),
     issueCounselor:body=>request('/functions/v1/secondcareer-admin-counselors',{body}),
     companyManagers:id=>request('/functions/v1/secondcareer-admin-company-managers?companyId='+encodeURIComponent(id)),
     availableCompanyManagers:id=>request('/functions/v1/secondcareer-admin-company-managers?companyId='+encodeURIComponent(id)+'&view=available'),

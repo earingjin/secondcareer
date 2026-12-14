@@ -17,7 +17,9 @@ test('anonymous submitted participant follows admin assignment and reassignment 
   const p={id,organization_id:ids.org,auth_user_id:null,counselor_user_id:null,company_id:null,company_name:'입력 기업',display_name:'합성 내담자'};
   h.state.tables.participants.push(p);
   h.state.tables.assessments.push({id:randomUUID(),participant_id:id,phase:'pre',status:'submitted',answers,result:{...fixture.result,snapshot:{counselor:null}},updated_at:time,submitted_at:time});
-  h.db.rpc=async(_,args)=>{expect(args.p_org).toBe(ids.org);expect(p.counselor_user_id).toBe(args.p_expected);p.counselor_user_id=args.p_target;return {data:{requestId:args.p_request}}};
+  // A-05: counselor session checks stay on the harness model while business RPCs are stubbed.
+  const sessionRpc=h.db.rpc,keepSession=f=>async(name,args)=>name==='secondcareer_counselor_session_v1'?sessionRpc(name,args):f(name,args);
+  h.db.rpc=keepSession(async(_,args)=>{expect(args.p_org).toBe(ids.org);expect(p.counselor_user_id).toBe(args.p_expected);p.counselor_user_id=args.p_target;return {data:{requestId:args.p_request}}});
   const change=async(target,expected)=>h.call(h.assignment.handleParticipantAssignment,ids.admin,{participantId:id,kind:'counselor',targetId:target,expectedId:expected,requestId:randomUUID()});
   const list=actor=>h.call(h.assessment,actor,null,'GET');
   const report=actor=>h.call(h.assessment,actor,null,'GET','https://fixture.invalid/?id='+id+'&kind=c');
@@ -27,7 +29,7 @@ test('anonymous submitted participant follows admin assignment and reassignment 
   expect((await report(ids.counselor)).status).toBe(200);
   h.state.postEnabled=true;
   const readsBefore=h.state.reads.length,assignmentRpc=h.db.rpc;
-  h.db.rpc=async()=>{throw Error('Unexpected approval RPC')};
+  h.db.rpc=keepSession(async()=>{throw Error('Unexpected approval RPC')});
   const approval=await h.call(h.assessment,ids.counselor,{action:'post-approve',participantId:id});
   expect(approval.status).toBe(403);
   expect(approval.data.error).toBe('POST_NOT_AVAILABLE');

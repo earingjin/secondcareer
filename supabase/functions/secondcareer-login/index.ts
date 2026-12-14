@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
+import {counselorSession} from '../_shared/counselor-access.ts';
 const h={"Content-Type":"application/json","Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS","Cache-Control":"no-store"};
 const out=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:h});
 const fail=()=>out({error:"INVALID_CREDENTIALS"},401);
@@ -45,9 +46,16 @@ Deno.serve(async(req:Request)=>{
    mapping=linked;
  }
  if(!mapping)return fail();
+ const {data:profile,error:profileError}=await admin.from('user_profiles').select('role,counselor_status').eq('user_id',mapping.user_id).maybeSingle();
+ if(profileError)return out({error:"AUTH_TEMPORARILY_UNAVAILABLE"},503);
+ if(profile?.role==='counselor'&&profile.counselor_status!=='active')return fail();
  const client=createClient(url,pub,{auth:{persistSession:false,autoRefreshToken:false}});
  const {data:session,error:signError}=await client.auth.signInWithPassword({email:mapping.internal_email,password});
  if(signError||!session.session||session.user?.id!==mapping.user_id)return fail();
+ if(profile?.role==='counselor'){
+  try{if(!await counselorSession(admin,mapping.user_id,session.session.access_token))return fail()}
+  catch{return out({error:"AUTH_TEMPORARILY_UNAVAILABLE"},503)}
+ }
  await admin.from("login_attempt_limits").delete().eq("login_hash",hash);
  return out({access_token:session.session.access_token,refresh_token:session.session.refresh_token,expires_at:session.session.expires_at,token_type:"bearer"});
 });

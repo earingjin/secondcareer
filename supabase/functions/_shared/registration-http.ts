@@ -1,4 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.95.0';
+import {counselorSession,COUNSELOR_REVOKED} from './counselor-access.ts';
 
 export const headers = {'Content-Type':'application/json','Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, apikey, content-type','Access-Control-Allow-Methods':'GET, POST, OPTIONS','Cache-Control':'no-store','Pragma':'no-cache'};
 export const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), {status, headers});
@@ -37,6 +38,7 @@ export async function authenticate(req: Request, allowedRoles = ['admin','counse
   const {data:profile, error:profileError} = await admin.from('user_profiles').select('user_id,role,organization_id,display_name').eq('user_id', user.id).maybeSingle();
   if (profileError) throw new APIError('PROFILE_QUERY_FAILED', 503);
   if (!profile || !profile.organization_id || !allowedRoles.includes(profile.role)) throw new APIError('FORBIDDEN', 403);
+  if(profile.role==='counselor'&&!await counselorSession(admin,user.id,token))throw new APIError(COUNSELOR_REVOKED,403);
   return {user, profile, admin};
 }
 export function failure(error: unknown) {

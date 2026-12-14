@@ -9,6 +9,7 @@ import {S} from "./shared/state.js";
 import {createProfile} from "./shared/profile.js";
 import {report as renderReport} from "./shared/report.ts";
 import {participantAccessError} from "./shared/participant-access.ts";
+import {counselorSession,COUNSELOR_REVOKED} from "../_shared/counselor-access.ts";
 const h={"Content-Type":"application/json","Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Cache-Control":"no-store"};
 const out=(x,status=200)=>new Response(JSON.stringify(x),{status,headers:h});
 const REQUIRED=qdRequired(),C_CODES=qdStepCodes(3),stepOf=c=>QUESTION_DEFS.find(q=>q.code===c)?.step;
@@ -219,11 +220,13 @@ Deno.serve(async(req)=>{
  if(!url||!pub||!secret)return out({error:'SERVER_CONFIG'},503);
  const auth=createClient(url,pub,{auth:{persistSession:false,autoRefreshToken:false}});
  const {data:{user},error:authError}=await auth.auth.getUser(token);if(authError||!user)return out({error:'AUTH_INVALID'},401);
- const accessError=participantAccessError(user);if(accessError)return out({error:accessError},403);
  const db=createClient(url,secret,{auth:{persistSession:false,autoRefreshToken:false}});
  const {data:me,error:meError}=await db.from('user_profiles').select('user_id,organization_id,role,display_name').eq('user_id',user.id).maybeSingle();
  if(meError)return out({error:'QUERY_FAILED'},500);
  if(!me||!['participant','counselor'].includes(me.role))return out({error:'FORBIDDEN'},403);
+ const sessionId=me.role==='counselor'?await counselorSession(db,user.id,token):null;
+ if(me.role==='counselor'&&!sessionId)return out({error:COUNSELOR_REVOKED},403);
+ const accessError=participantAccessError(user);if(accessError)return out({error:accessError},403);
  const reportId=req.method==='GET'?new URL(req.url).searchParams.get('id'):null;
  if(reportId&&me.role!=='counselor')return out({error:'FORBIDDEN'},403);
  const compareId=req.method==='GET'&&!reportId?new URL(req.url).searchParams.get('compare'):null;
@@ -325,7 +328,10 @@ Deno.serve(async(req)=>{
    if(existing)return out({participantId:part.id,approvedAt:existing.approved_at,source:existing.source==='backfill'?'backfill':'counselor'});
    const {data:post,error:postError}=await readPostDraft(db,part.id);if(postError)return out({error:'QUERY_FAILED'},500);
    if(post?.status==='submitted')return out({error:'LOCKED'},409);
-   const {data,error}=await db.rpc('secondcareer_post_approve_v1',{actor:user.id,target:part.id});
+   const {data,error}=await db.rpc('secondcareer_counselor_operation_v1',{
+     p_actor:user.id,p_session:sessionId,p_target:part.id,p_operation:'post-approve',p_payload:null,p_calculated:null,p_expected:null
+   });
+   if(error?.message===COUNSELOR_REVOKED)return out({error:COUNSELOR_REVOKED},403);
    if(error)return rpcError(error);
    if(!data||!validTime(data.approved_at)||!['counselor','backfill'].includes(data.source))return out({error:'APPROVE_UNCONFIRMED'},500);
    return out({participantId:part.id,approvedAt:data.approved_at,source:data.source});
@@ -359,7 +365,10 @@ Deno.serve(async(req)=>{
   p.preDate=input.preDate;result=computeResult(p);result.evaluationVersion=EVAL_VERSION;
   result.snapshot={counselor:counselors[p.counselor]?Object.assign({code:p.counselor},counselors[p.counselor]):null,generatedAt:new Date().toISOString()};
  }
- const {data,error}=await db.rpc('secondcareer_write_v1',{actor:user.id,target:part.id,operation:action,payload:input,calculated:result,expected_updated_at:body.expectedUpdatedAt||null});
+ const {data,error}=sessionId?await db.rpc('secondcareer_counselor_operation_v1',{
+   p_actor:user.id,p_session:sessionId,p_target:part.id,p_operation:action,p_payload:input,p_calculated:result,p_expected:body.expectedUpdatedAt||null
+ }):await db.rpc('secondcareer_write_v1',{actor:user.id,target:part.id,operation:action,payload:input,calculated:result,expected_updated_at:body.expectedUpdatedAt||null});
+ if(error?.message===COUNSELOR_REVOKED)return out({error:COUNSELOR_REVOKED},403);
  if(error)return out({error:error.code==='40001'?'CONFLICT':'WRITE_FAILED'},error.code==='40001'?409:500);
  return out(data);
  }catch(error){return out({error:error instanceof SyntaxError||error?.message==='INPUT'?'INVALID_INPUT':'SERVER_ERROR'},error instanceof SyntaxError||error?.message==='INPUT'?400:500)}

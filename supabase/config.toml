@@ -3,3 +3,9 @@ verify_jwt = false
 
 [functions.secondcareer-admin-public-intake-links]
 verify_jwt = true
+
+[functions.secondcareer-read]
+verify_jwt = false
+
+[functions.secondcareer-save-draft]
+verify_jwt = false

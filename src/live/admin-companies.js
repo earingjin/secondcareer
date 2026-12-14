@@ -1,4 +1,5 @@
 import {createAdminCompanyManagers} from './admin-company-managers.js';
+import {createAdminProjects,projectTypeOptions} from './admin-projects.js';
 import {esc} from './fields.js';
 
 const BASIC_FIELDS=[['name','고객사명','text',200],['start_date','사업 시작일','date'],['end_date','사업 종료일','date']];
@@ -8,10 +9,11 @@ const blank=()=>Object.fromEntries(FIELDS.map(([key])=>[key,'']));
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const rowOK=c=>c&&uuid(c.id)&&['name','start_date','end_date','pm_name','created_at'].every(k=>typeof c[k]==='string')&&['active','inactive'].includes(c.status);
 const detailOK=c=>rowOK(c)&&['pm_email','pm_phone','updated_at'].every(k=>typeof c[k]==='string'&&c[k]);
-const initial=()=>({data:null,working:false,message:'',query:{search:'',status:'all',page:1,pageSize:20},search:'',status:'all',form:null,detail:null,linkage:null});
+const initial=()=>({data:null,working:false,message:'',query:{search:'',status:'all',page:1,pageSize:20},search:'',status:'all',form:null,detail:null,linkage:null,firstProject:null,creationUnconfirmed:false});
 export function createAdminCompanies({api,canUse,onOpenDashboard}){
   let state=initial(),container=null,generation=0,initialLoadStarted=false;
   const managers=createAdminCompanyManagers({api,canUse});
+  const projects=createAdminProjects({api,canUse});
   const statusLabel=s=>s==='active'?'활성':'비활성';
   function draw(){
     if(!container)return;
@@ -33,11 +35,19 @@ export function createAdminCompanies({api,canUse,onOpenDashboard}){
           ${s.linkage?`<p class="hintline" data-company-linkage>이 고객사에 분류된 내담자 ${s.linkage.linkedParticipants}명 · 조직 전체 미분류 ${s.linkage.unlinkedParticipants}명. 미분류 내담자는 자동 이관되지 않습니다.</p>`:''}
         </fieldset>
         <fieldset class="admin-settings-group"><legend>담당 PM 정보</legend><div class="admin-settings-fields">${fields(PM_FIELDS)}</div></fieldset>
-        <button class="btn" ${off}>${s.detail?'고객사 정보 저장':'고객사 저장'}</button>
+        ${s.firstProject?`<fieldset class="admin-settings-group"><legend>최초 프로젝트</legend><div class="admin-settings-fields">
+          <div class="field"><label for="company-project-name">최초 프로젝트명 *</label><input class="in" id="company-project-name" data-first-project-field="name" maxlength="200" required value="${esc(s.firstProject.name)}" ${off}></div>
+          <div class="field"><label for="company-project-type">최초 프로젝트 유형 *</label><select class="in" id="company-project-type" data-first-project-field="project_type" required ${off}>${projectTypeOptions(s.firstProject.project_type)}</select></div>
+          </div><p class="hintline">입력한 사업 기간과 PM 정보를 최초 프로젝트에도 적용합니다.</p></fieldset>`:''}
+        <button class="btn" ${s.creationUnconfirmed?'disabled':off}>${s.detail?'고객사 정보 저장':'고객사 저장'}</button>
       </form>`:''}
-      ${s.detail?`<section class="admin-settings-group" data-company-manager-host></section>
+      ${s.detail?`<section class="admin-settings-group" data-project-host></section>
+      <section class="admin-settings-group" data-company-manager-host></section>
       <section class="admin-settings-group"><h3>운영 상태 변경</h3><button class="btn ghost" type="button" data-company-action="status" ${off}>${s.detail.status==='active'?'고객사 비활성화':'고객사 재활성화'}</button></section>`:''}`;
-    if(s.detail)managers.mount(container.querySelector('[data-company-manager-host]'),s.detail.id);
+    if(s.detail){
+      projects.mount(container.querySelector('[data-project-host]'),s.detail,s.working);
+      managers.mount(container.querySelector('[data-company-manager-host]'),s.detail.id);
+    }else projects.reset();
   }
   function checkList(data,q){
     if(!data||!Array.isArray(data.companies)||!data.companies.every(rowOK)||!Number.isSafeInteger(data.total)||data.total<0||data.page!==q.page||data.pageSize!==q.pageSize||data.search!==q.search||data.status!==q.status||data.companies.length>q.pageSize)throw Error('고객사 목록 응답을 확인하지 못했습니다. 다시 조회해 주세요.');
@@ -59,16 +69,26 @@ export function createAdminCompanies({api,canUse,onOpenDashboard}){
     if(e.id==='company-search')state.search=e.value;
     if(e.id==='company-status')state.status=e.value;
     if(state.form&&FIELDS.some(([key])=>key===e.dataset.companyField))state.form[e.dataset.companyField]=e.value;
+    if(state.firstProject&&['name','project_type'].includes(e.dataset.firstProjectField))state.firstProject[e.dataset.firstProjectField]=e.value;
   }
   async function onSubmit(event){
     event.preventDefault();if(state.working||!canUse())return;
     if(event.target.matches('[data-company-search]')){await list({...state.query,search:state.search.trim().replace(/\s+/gu,' '),status:state.status,page:1});return}
-    if(!event.target.matches('[data-company-form]')||!state.form||(event.target.dataset.id||'')!==(state.detail?.id||''))return;
+    if(!event.target.matches('[data-company-form]')||!state.form||state.creationUnconfirmed||(event.target.dataset.id||'')!==(state.detail?.id||''))return;
     if(state.form.end_date<state.form.start_date){state.message='종료일은 시작일보다 빠를 수 없습니다.';draw();return}
-    const id=state.detail?.id,body={...state.form,...(id?{expectedUpdatedAt:state.detail.updated_at}:{})};
+    const id=state.detail?.id,body={...state.form,...(id?{expectedUpdatedAt:state.detail.updated_at}:{firstProject:{...state.firstProject}})};
     await operate(async run=>{
-      const data=await api.saveCompany(id,body);if(!current(run))return;
-      if(!detailOK(data?.company)||(id&&data.company.id!==id))throw Error('저장 결과를 확인하지 못했습니다. 목록을 다시 조회해 주세요.');
+      let data;
+      try{
+        data=await api.saveCompany(id,body);if(!current(run))return;
+        if(!detailOK(data?.company)||(id&&data.company.id!==id))throw Error('저장 결과를 확인하지 못했습니다. 목록을 다시 조회해 주세요.');
+      }catch(error){
+        if(!current(run))return;
+        if(id||['INVALID_REQUEST','COMPANY_NAME_UNAVAILABLE','FORBIDDEN'].includes(error.code))throw error;
+        state.creationUnconfirmed=true;
+        throw Error('저장 결과를 확인하지 못했습니다. 다시 등록하기 전에 고객사 목록을 다시 조회해 주세요.');
+      }
+      state.firstProject=null;
       state.linkage=null;state.detail=data.company;state.form=Object.fromEntries(FIELDS.map(([k])=>[k,data.company[k]]));
       // A successful write is acknowledged independently from a subsequent list failure.
       state.message='고객사 정보를 저장했습니다.';state.data=null;
@@ -81,9 +101,12 @@ export function createAdminCompanies({api,canUse,onOpenDashboard}){
     const button=event.target.closest('[data-company-action]');if(!button||button.disabled||state.working||!canUse())return;
     const action=button.dataset.companyAction;
     if(action==='dashboard'){const company=state.data?.companies.find(c=>c.id===button.dataset.id);if(company)onOpenDashboard({id:company.id,name:company.name,status:company.status});return}
-    if(action==='new'){state.linkage=null;state.detail=null;state.form=blank();state.message='';draw();return}
+    if(action==='new'){state.linkage=null;state.detail=null;state.form=blank();state.firstProject={name:'',project_type:''};state.creationUnconfirmed=false;state.message='';draw();return}
     if(action==='close'){
-      const id=state.detail?.id;state.linkage=null;state.detail=null;state.form=null;draw();
+      const id=state.detail?.id,refresh=state.creationUnconfirmed;
+      state.linkage=null;state.detail=null;state.form=null;state.firstProject=null;state.creationUnconfirmed=false;draw();
+      if(refresh)await list({...state.query,search:'',status:'all',page:1});
+      if(!container)return;
       const previous=[...container.querySelectorAll('[data-company-action="detail"]')].find(button=>button.dataset.id===id);
       (previous||container.querySelector('[data-company-action="new"]'))?.focus();
       return;
@@ -104,6 +127,6 @@ export function createAdminCompanies({api,canUse,onOpenDashboard}){
         const q={...state.query,page:1};try{const data=await load(q);if(current(run)){state.data=data;state.query=q;state.search=q.search;state.status=q.status}}catch{if(current(run))state.message='상태는 변경했지만 목록을 불러오지 못했습니다. 다시 조회해 주세요.'}});
     }
   }
-  function unmount(){managers.unmount();if(container){container.removeEventListener('input',onInput);container.removeEventListener('change',onInput);container.removeEventListener('click',onClick);container.removeEventListener('submit',onSubmit)}container=null}
+  function unmount(){managers.unmount();projects.reset();if(container){container.removeEventListener('input',onInput);container.removeEventListener('change',onInput);container.removeEventListener('click',onClick);container.removeEventListener('submit',onSubmit)}container=null}
   return {mount(el){unmount();if(!el||!canUse())return;container=el;draw();el.addEventListener('input',onInput);el.addEventListener('change',onInput);el.addEventListener('click',onClick);el.addEventListener('submit',onSubmit);if(!initialLoadStarted){initialLoadStarted=true;void list({...state.query})}},unmount,reset(){unmount();managers.reset();generation++;state=initial();initialLoadStarted=false}};
 }

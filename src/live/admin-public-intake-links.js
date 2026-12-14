@@ -4,7 +4,7 @@ const linkIdPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const timestamp=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)&&Number.isFinite(Date.parse(value));
 const seoul=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'medium',timeStyle:'medium'});
 const format=value=>esc(seoul.format(new Date(value)));
-const statusLabels={active:'접수 가능',disabled:'비활성',expired:'만료',stopped:'접수 중지',invalid:'기준 주소 오류'};
+export const statusLabels={unverified:'상태 확인 필요',active:'접수 가능',disabled:'비활성',expired:'만료',stopped:'접수 중지',invalid:'기준 주소 오류',targetInactive:'연결 대상 비활성',post:'사후 개발 대기'};
 
 function validBaseUrl(value){
   // A non-null base URL has passed the authenticated API's server-side origin allowlist.
@@ -26,8 +26,13 @@ export function validPublicIntakeLinks(data){
 }
 
 export function publicIntakeStatus(data,link,now){
+  // Post-assessment links are a disabled management structure only (real intake starts in STEP 4).
+  if(link.phase==='post')return 'post';
+  // After an unclear save or a failed reread nothing may be copied or opened from old state.
+  if(data.stale)return 'unverified';
   if(!link.enabled)return 'disabled';
   if(link.expiresAt!==null&&Date.parse(link.expiresAt)<=now)return 'expired';
+  if(link.companyActive===false||link.projectActive===false)return 'targetInactive';
   if(!data.intakeEnabled)return 'stopped';
   return data.baseUrl?'active':'invalid';
 }
@@ -41,7 +46,7 @@ export function publicIntakeUrl(data,link,now){
 }
 
 export function publicIntakeView({data,loading,error,feedback},now,{dashboard=false}={}){
-  const actions=dashboard?'<button type="button" class="btn ghost" data-admin-menu="admin-assessment-url">진단 링크 관리</button>':
+  const actions=dashboard?`<button type="button" class="btn ghost" data-admin-menu="admin-assessment-url">진단 링크 관리</button>${data?.stale?'<button type="button" class="btn ghost" data-intake-refresh>상태 다시 확인</button>':''}`:
     `<button type="button" class="btn ghost sm" data-intake-refresh aria-disabled="${loading}">다시 조회</button>`;
   const head=`<div class="admin-section-head"><h3>공용 사전진단 링크</h3>${actions}</div>`;
   const message=loading?'공용 링크를 조회하고 있습니다.':error;
@@ -49,6 +54,7 @@ export function publicIntakeView({data,loading,error,feedback},now,{dashboard=fa
 
   const active=data.links.filter(link=>publicIntakeStatus(data,link,now)==='active');
   const notices=[
+    data.stale?'링크 상태를 확인하지 못했습니다. 다시 확인하기 전까지 복사·열기를 사용할 수 없습니다.':'',
     !data.links.length?'등록된 공용 링크가 없습니다.':'',
     !data.intakeEnabled?'공용 사전진단 접수가 중지되어 있습니다.':'',
     !data.baseUrl?'배포용 기준 주소를 확인해 주세요.':'',
@@ -72,4 +78,27 @@ export function publicIntakeView({data,loading,error,feedback},now,{dashboard=fa
         ${dashboard?'':`<a class="btn ghost sm" data-intake-open href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-describedby="intake-open-notice">설문 새 탭에서 열기</a>`}</div>`:''}
       </article>`;
     }).join('')+`<p role="status" data-intake-feedback>${esc(feedback||'')}</p>`;
+}
+
+// Management response (GET ?view=management). Timestamps stay as the server's text; updatedAt is an exact token.
+const exactTime=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)&&Number.isFinite(Date.parse(value));
+const idOrNull=v=>v===null||(typeof v==='string'&&linkIdLoose.test(v));
+const linkIdLoose=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const textOrNull=v=>v===null||(typeof v==='string'&&v.length>0);
+const boolOrNull=v=>v===null||typeof v==='boolean';
+export function validManagedLinks(data){
+  if(!data||!timestamp(data.serverTime)||typeof data.intakeEnabled!=='boolean'||!(data.baseUrl===null||validBaseUrl(data.baseUrl))||
+     !Array.isArray(data.links)||!Array.isArray(data.companies)||!Array.isArray(data.projects))return false;
+  const companies=data.companies.every(c=>c&&linkIdLoose.test(c.id)&&typeof c.name==='string'&&c.name);
+  const projects=data.projects.every(p=>p&&linkIdLoose.test(p.id)&&linkIdLoose.test(p.companyId)&&typeof p.name==='string'&&p.name);
+  const links=data.links.every(l=>l&&linkIdPattern.test(l.id)&&typeof l.name==='string'&&l.name&&['pre','post'].includes(l.phase)&&
+    idOrNull(l.companyId)&&idOrNull(l.projectId)&&(l.projectId===null||l.companyId!==null)&&typeof l.enabled==='boolean'&&
+    (l.phase==='pre'||!l.enabled)&&(l.expiresAt===null||timestamp(l.expiresAt))&&timestamp(l.createdAt)&&exactTime(l.updatedAt)&&
+    textOrNull(l.companyName)&&textOrNull(l.projectName)&&boolOrNull(l.companyActive)&&boolOrNull(l.projectActive));
+  return companies&&projects&&links&&new Set(data.links.map(l=>l.id.toLowerCase())).size===data.links.length;
+}
+export function validManagedLink(link){
+  return !!link&&linkIdPattern.test(link.id)&&typeof link.name==='string'&&['pre','post'].includes(link.phase)&&
+    typeof link.enabled==='boolean'&&(link.phase==='pre'||!link.enabled)&&idOrNull(link.companyId)&&idOrNull(link.projectId)&&
+    (link.expiresAt===null||timestamp(link.expiresAt))&&timestamp(link.createdAt)&&exactTime(link.updatedAt);
 }

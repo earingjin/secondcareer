@@ -1,5 +1,110 @@
 # 요구사항별 구현 현황 점검
 
+## 2026-12-03 STEP 3-D-5 상담사 관리 UX 보완
+
+기준 `d09605569d197ea89f1c6e2c7554af71a59e5451`. REQ-A-002 실제 업무 검증에서 삭제 상담사의 보존된 로그인 ID가 일반 중복으로 표시되고 삭제 전 재배정 안내가 부족한 문제가 확인됐다. 동일 조직 삭제 상담사 ID에 한해 409 `COUNSELOR_DELETED_LOGIN_ID`를 반환하고 별도 안내한다. 삭제 직전 서버 검증 조직·상담사 기준으로 전체 배정 인원을 조회해 확인창에 표시하며 조회 실패 시 삭제를 차단한다. 인원은 조회 시점 기준이며 이후 배정이 바뀔 수 있다. 기존 ID 중복·삭제·이력 보존 정책은 유지한다.
+
+서버 `secondcareer-admin-counselors`, 화면 `admin-counselors.js`·`api.js` 및 관련 테스트가 근거다. 선별 서버·모의 Chromium 29건 통과(종료 0). 최초 26건 실행에서는 변경된 확인 문구에 대한 기존 기대 1건이 실패해 기대를 보완했다. 실제 Edge 배포 및 실제 브라우저 검증은 대기한다. 최초 44건 조사 기준과 집계는 유지한다.
+
+## 2026-12-03 STEP 3-D-4~6 배포 대조 및 통합 검증
+
+기준 `a4c5fd45403083003c946f3516dfd345d17d89df`. 3-D-3C에서 보류했던 `admin-public-intake-links` v3·`admin-counselors` v4와 3-D-3D의 10개를 포함해 전체 21개 활성 버전과 마이그레이션 28건을 관리 API로 대조했다. A-01~A-05의 적용·SQL 검증과 기존 12개 테이블의 배포 전후 보존은 사용자 전달 이력으로 연결한다. 두 사이트 Origin의 실제 관리 OPTIONS 204와 무인증·무효 인증 GET 401을 직접 확인했다. [전체 배포 버전과 시나리오별 결과](step-3d-integration-verification.md)
+
+| 관련 ID | 최신 수용 기준과 추가 검증 근거 | 남은 검증 |
+|---|---|---|
+| REQ-A-001·004 | 고객사·프로젝트·링크 관리와 조직 범위 진행 현황. 관리 GET 사전 요청 및 인증 거부는 실제 HTTP 확인. 범위별 목록과 생성·수정은 로컬 모의 확인 | 양쪽 사이트 관리자 세션의 관리·공용 링크 조회와 복사, 진행·완료율·미완료 및 실제 업무 저장 |
+| REQ-A-002, REQ-C-001·008 | 개별 발급, 분류·배정 독립 처리, 담당 범위 제한과 회수는 로컬 모의. A-05 DB 가드 검증과 구형 경로 종료는 전달 근거 | 실제 발급·최초 로그인, 담당 내담자만 접근 및 이전 세션 차단, 직접 DB·RPC 역할별 재검증. 엑셀 일괄등록 판정 유지 |
+| REQ-C-005·006, REQ-P-008, REQ-N-001 | 허용 범위의 응답 저장·재계산·이력과 상담사 개인 보고서, 참여자 직접 조회·인쇄 차단이 수용 기준. 모의 프로토콜·브라우저 회귀는 상세 기록 참조 | 실제 담당 응답 저장·재계산, 개인 보고서 3종 조회·인쇄 및 참여자 직접 URL/API 거부 |
+| REQ-P-001~006 | A-03 DB 분류·만료·중복 검증은 전달 근거. 동의·기본정보·문항·이어쓰기·제출 제어를 로컬 모의 검증 | 세 유형의 실제 URL에서 무로그인 접수·자동 분류 및 동의 저장·최종 제출 제약. 사후 인증 경로 정책은 미확정 |
+| REQ-N-002 | 관리 API 배포 메타데이터, 실제 HTTP 사전 요청·세션 없는 요청 거부, RLS·RPC 제한 전달 이력 | 실제 Auth 세션·조직·역할·권한 회수와 양쪽 사이트의 보호 데이터 표시 검증 |
+
+기존 44건 최초 조사 기준선·구현 판정·역할별 집계는 유지한다. 실제 계정이 없고 이번 범위가 쓰기 없이 진행됐으므로 STEP 3 수용 판정은 보류한다.
+
+## 2026-12-03 STEP 3-D-3C CORS 수정 및 배포 이력
+
+기준 `232ce430746d75467471e87842d1c16c51f76613` 위 작업본. REQ-A-001·004 링크 관리에서 OPTIONS는 쿼리와 무관하게 본문 없는 204를 반환한다. 실제 요청의 인증·쿼리 검증은 유지한다. 실제 핸들러 사전 요청과 기존 관리 조회·권한·화면 회귀를 포함해 `admin-intake-link-management` 19건과 `admin-public-intake-links` 11건 통과(종료 0). 기존 44건 기준선과 상태 집계는 유지한다.
+
+사용자 전달 실제 Supabase 적용 이력(2026-12-03):
+
+- 3-D-2 원본 ZIP 백업 및 무결성 확인 완료.
+- 3-D-3A `read` v8, `save-draft` v8 배포. 실제 GET·POST 410, OPTIONS 204 확인.
+- 3-D-3B `login` v8, `account` v11, `assessment` v15 배포. 전체 23개 원본 일치, DB 12개 테이블 내용 해시 유지.
+- 3-D-3C `admin-projects` v1, `admin-companies` v6, `admin-participant-assignment` v4, `admin-directory` v7 배포. 전체 20개 원본 일치, DB 12개 테이블 내용 해시 유지.
+- `admin-public-intake-links` v2는 CORS 결함으로 신규 배포 보류. `admin-counselors` v3은 상담사 상태 관리 플래그 확인 전 배포 보류. 실제 로그인·관리자 화면·권한 회수 통합 검증 대기. 이번 수정 코드는 실제 배포하지 않았다.
+
+## 2026-12-03 STEP 3-D-2 구형 Edge 경로 종료
+
+기준 `a696d594225f0f9e4f95765c9b07868acea2ec85` 위 작업본. REQ-C-008의 직접 API 경로와 관련된 보안 보완이다. 기존 44건 기준선과 요구사항별 판정·역할별 집계는 유지한다.
+
+- **구현:** 물리적 삭제 대신 `secondcareer-read/index.ts`·`secondcareer-save-draft/index.ts`에 HTTP 410 종료 함수를 추가했다. OPTIONS는 본문 없이 204, HEAD는 본문 없이 410이며 CORS와 `no-store`를 적용한다. `supabase/config.toml`에서 두 함수에만 `verify_jwt = false`를 추가했다.
+- **사전 조사(사용자 전달):** 실제 배포 서버 20개와 원본 파일 142개를 조회하고 해시를 확인했다. 원본 ZIP 저장 여부는 별도 확인 대상이다.
+- **로컬 검증:** 모의 `retired-workflows` 4건과 `counselor-lifecycle-server` 7건 통과(종료 0). 추가 `public-intake`는 첫 실행에서 Windows 샌드박스의 esbuild 경로 접근 제한으로 수집에 실패했고, 해당 제한을 해제한 재실행에서 8건 통과(종료 0). 구형 요청의 종료 응답·부작용 없음, 기존 관리자 종료 기능의 인증·권한 조건, 참여자 사전진단 호환과 무로그인 사전진단 접수를 확인했다.
+- **실제 배포·검증 대기:** 기존 서버 원본 백업 완료 후 승인된 배포를 진행한다. 실제 구형 경로 차단과 신규 인증 서버 검증 전에는 상담사 권한 관리를 활성화하지 않는다. 종료된 구형 서버의 데이터 접근 코드는 복구 목적으로 재배포하지 않는다.
+
+## 2026-12-02 STEP 3-C 잔여 결함 수정
+
+기준 `a2c24da` 위 작업본. 요구사항별 구현 상태와 집계는 변경하지 않는다.
+
+- **고객사 담당자 권한 회수 화면:** `app.js` `refresh()`에서 company_manager 접근 확인이 실패하면 세션과 고객사 데이터를 지우고 `busy`를 해제한 뒤 오류 안내와 함께 즉시 로그인 화면을 그리고 분기를 종료한다. `reset()`이 epoch를 올려도 finally에 의존하지 않으며, 늦게 도착한 기존 요청은 기존 epoch 가드로 계속 무시한다. 다른 역할의 새로고침 처리는 바꾸지 않았다. 이전 보완 기록의 "서비스 결함(미수정)"은 이 수정으로 해결됐다.
+- **링크 시각 비교:** 서버 `sameTime`과 화면 `sameInstant`가 `Date.parse()`만 쓰지 않고, 초 단위 시각(시간대 반영)과 소수점 이하 최대 6자리를 마이크로초로 정확히 비교한다. 시간대 표기가 달라도 같은 시각은 같고, 밀리초가 같아도 마이크로초가 다르면 다르다. `updatedAt` 원문 비교, NULL 만료, 한국시간 종료일 정책은 그대로다.
+- **충돌 처리:** 링크 수정에서 `LINK_CONFLICT`·`NOT_FOUND`가 오면 `markStale`로 목록을 '상태 확인 필요'로 바꿔 두 화면의 복사·열기를 막고, 다시 조회가 성공할 때까지 유지한다.
+- **검증(합성 데이터 모의 서버·모의 HTTP Chromium, 실제 DB·Edge 아님):** 선별 9개 spec 파일 114건 모두 통과(종료 0). `company-managers-browser` 3건, `admin-intake-link-management` 19건(시각 비교 단위·서버 2건과 충돌·미존재 차단 포함), `admin-public-intake-links` 10건, 그 밖에 `company-managers-server`·`login-fallback`·`counselor-registration-browser`·`admin-companies-browser`·`admin-directory`·`counselor-ux`. 첫 실행에서 새 화면 테스트의 입력 선택자 모호성 1건이 실패해 테스트 선택자를 좁혀 재실행했다(검증 조건은 그대로).
+- 미검증: 실제 DB·Edge·브라우저, 실제 시계·세션 만료와 결합한 회수 흐름.
+
+## 2026-12-02 STEP 3-C 최종 보완
+
+기준 `d730f96` 위 작업본. REQ-A-001·004 링크 관리의 구현 상태·집계는 변경하지 않는다.
+
+- 서버: 사후진단 링크에 고객사만 지정하고 프로젝트가 없는 생성 요청을 거부한다(공용·프로젝트별 사후 링크만 허용). 사후 활성화 금지는 유지했다.
+- 화면: 저장이 확인되면 서버 응답을 공유 목록(대시보드·관리 화면)에 즉시 반영한다. 저장 결과가 불명확하거나 재조회에 실패하면 목록을 '상태 확인 필요'로 표시하고 두 화면 모두 복사·열기를 막으며, 대시보드의 '상태 다시 확인'과 관리 화면의 '다시 조회'로 재확인한다. 이미 확인된 저장은 실패로 표시하지 않는다.
+- 생성 재확인: 같은 ID뿐 아니라 이름·진단 유형·고객사·프로젝트·만료 시각이 요청과 같아야 성공으로 처리한다. 시간은 표기·시간대와 무관하게 같은 시각(밀리초 이하 절삭)으로 비교하며, 다른 내용의 같은 ID는 성공으로 처리하지 않는다.
+- 테스트: `company-managers-browser.spec.mjs` 모의 라우터에 `secondcareer-admin-projects` 경로를 추가했다(검증 조건은 그대로). 실패 3건 중 2건은 이 누락 경로가 원인이었고 수정 후 통과했다.
+- **서비스 결함(미수정, 별도 승인 필요):** 고객사 담당자 계정이 정지된 뒤 '새로고침'을 누르면 `src/live/app.js`의 `refresh()` catch에서 `reset()`이 epoch를 올려 finally가 실행되지 않아 화면이 로그인으로 돌아가지 않고 `busy` 상태로 멈춘다(버튼 비활성). 나머지 1건(`uses existing login/session contract...`)은 이 결함 때문에 실패하며, 임시로 render를 추가한 실험에서 통과했으나 서비스 코드는 되돌렸다. 이번 범위에서 수정하지 않았다.
+- 검증(합성 데이터 모의 서버·모의 HTTP Chromium): 선별 8개 spec 파일 90건 중 89건 통과·1건 실패(종료 1). 신규·보완 `admin-intake-link-management` 17건과 `admin-public-intake-links` 10건, `company-managers-browser` 3건 중 2건, `company-managers-server`·`admin-directory`·`counselor-registration-browser`·`admin-companies-browser`·`public-intake`가 통과했다. 실패 1건은 위 서비스 결함이다.
+- 미검증: 실제 DB·Edge·브라우저, 실제 저장 결과 유실 상황.
+
+## 2026-12-02 STEP 3-C 설문 링크 생성·관리
+
+기준 `f119f0e` 위 작업본. REQ-A-001·004 관련 공용·고객사별·프로젝트별 사전 링크 생성, 이름 수정, 무기한·한국시간 종료일, 활성·비활성, 상태별 목록과 복사·새 탭, 사후 링크 비활성 관리 구조를 구현했다. 서버(`secondcareer-admin-public-intake-links`), 화면(`admin-intake-link-manager.js`·`admin-public-intake-links.js`·`app.js`·`api.js`)이 근거다. 구현 상태와 역할별·전체 집계는 변경하지 않는다.
+
+- 검증(합성 데이터 모의 서버·모의 HTTP Chromium, 실제 DB·Edge 아님): `admin-public-intake-links.spec.mjs` 10건(기존 계약을 새 응답에 맞게 조정)과 신규 `admin-intake-link-management.spec.mjs` 13건 통과. 범위 생성·조직 및 대상 불일치·비활성 대상, 생성 재시도·충돌, 마이크로초 수정 시각 충돌, 대상 변경·삭제 거부, 사후 링크 활성화 차단, 무기한·만료·비활성 상태, 대시보드 공용 링크 호환, 입력·포커스 보존을 확인했다.
+- 영향 회귀(선별 18개 spec 파일): 위 2개 외 `admin-directory`·`counselor-registration-browser`·`counselor-lifecycle-server`·`admin-companies-browser`·`admin-progress-browser`·`public-intake`·`retired-workflows`·`login-fallback`와 집계·보고서·모바일·등록 화면 spec을 합쳐 176건 통과. `company-managers-browser` 3건은 이번 변경 전 기준 `f119f0e`에서도 같은 실패(모의 라우터에 `secondcareer-admin-projects` 경로 없음 등)라 이번 범위에서 수정하지 않았다.
+- 변경한 기존 테스트 기대: 호환 GET이 공용 사전 링크만 반환하고, 메서드 허용 목록이 `GET, POST, PATCH, OPTIONS`로 바뀌었으며, 설정 화면이 한 번의 관리 조회로 대시보드와 같은 데이터를 쓴다. 기존 접수·분류 로직과 44건 기준선은 변경하지 않았다.
+- 미검증: 실제 DB의 INSERT·조건부 UPDATE·트리거·마이크로초 비교, 배포된 Edge와 실제 브라우저, 연결 대상 비활성화와 저장 사이의 경합, 실제 URL 접수 흐름.
+- 갱신 판단: 구현 범위가 확장됐으므로 이 항목을 추가했다. REQ별 상태 판정은 실제 DB·서버 검증 전이라 유지한다.
+
+### A-05 실제 적용 이력 (사용자 전달)
+
+- **A-05 실제 적용 이력:** 마이그레이션 `20261202081435 / a05_counselor_access_lifecycle`, 기준 커밋 `f119f0e`. 신규 컬럼 3개, restrictive RLS 8개를 추가했고 기존 RLS 15개는 유지했으며 기존 RPC 가드 3개를 반영했다. 실제 PostgreSQL에서 합성 세션으로 활성·비활성·재활성화·논리적 삭제, 만료·이전 세션 차단, RLS, 배정 제한, 감사 이력, 멱등성·충돌, 역할·조직 경계를 검증했다. 검증 데이터는 롤백했고 기존 데이터 건수는 유지했으며 실제 Auth 계정은 변경하지 않았다.
+- **A-05 미검증:** 실제 로그인·JWT 발급·갱신, Auth 계정 정지·삭제 조건, 잠금 경합, 백업 복원. 실제 Edge 배포와 기능 설정은 STEP 3-D에서 수행한다.
+- **활성화 금지 조건:** 구형 `secondcareer-read` v7과 `secondcareer-save-draft` v7을 보호하거나 제거하기 전에는 상담사 상태 관리 기능(`SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED`)을 활성화하지 않는다.
+- 위 STEP 3-B-2의 "A-05 SQL 실행 미검증"은 최초 작성 시점의 기록이며 실제 적용·검증 범위는 이 절을 따른다.
+
+## 2026-12-02 STEP 3-B-2 상담사 계정 상태와 접근권한 회수
+
+기준 2aa9655 위 작업본. REQ-A-002의 상담사 계정 상태 관리(활성·비활성·논리적 삭제), 상태별 목록·변경 이력, 신규 배정 후보 제한과 재배정 필요 표시를 구현했다. 접근 차단은 `secondcareer-login`, 공통 `authenticate`(`secondcareer-account` 등), `secondcareer-assessment`와 A-05 제안 SQL의 restrictive RLS·쓰기 RPC 가드·배정 RPC 조건에 적용했다. 구현 상태(REQ-A-002 부분 구현)와 역할별·전체 집계는 변경하지 않는다.
+
+- 검증: 합성 데이터 모의 서버(A-05 RPC·`auth.sessions` 모델 포함) 신규 7건과 모의 HTTP Chromium 신규 2건을 포함한 선별 실행(최초 기준 46410c4: 117건 중 115 통과, 2 실패).
+- 최종 보안 보완(기준 46410c4): A-05 `session_valid`에 `not_after` 만료와 Auth 계정 삭제·정지 조건, 기존 RPC 3개 본문 MD5 사전 검증, 회수 이력 존재 시 복구 절차를 추가했다. SQL은 작성만 했고 실행하지 않았다(정적 확인). `admin-directory` 실패 2건은 3-B에서 프로젝트 열이 추가되고(열 수 9) 버튼 문구가 '분류 저장'으로 바뀐 데 따른 테스트 기대값 불일치였다. 화면은 되돌리지 않고 테스트만 수정했고 `admin-directory.spec.mjs` 22건이 모두 통과했다(종료 0). 선별 10개 spec 재실행: 117건 모두 통과(종료 0). 모의 서버는 `not_after`·Auth 정지·삭제 조건과 MD5 검사를 모델링하지 않으므로 해당 SQL 동작은 미검증이다(실제 DB 실행 필요).
+- 미검증: A-05 SQL 실행(정적 작성만), 실제 `auth.sessions`·JWT `session_id`, RLS·RPC 잠금 경합, 배포된 Edge와 실제 브라우저, 구형 `secondcareer-read` v7·`secondcareer-save-draft` v7 경로.
+
+## 2026-12-02 STEP 3-B 내담자 분류와 상담사 후보 갱신
+
+기준 cd60924 위에서 REQ-A-001·002의 조직 내담자 프로젝트 표시·필터, 고객사·프로젝트 동시 분류·해제, 별도 상담사 배정, 발급 성공 후 목록·후보 재조회를 연결했다. 선별 모의 서버 5건과 모의 HTTP Chromium 6건이 통과했다(종료 0). 최초 실행의 기대 열·모의 경로 불일치 2건은 수정 후 재실행했다. DB 호출과 실제 배포·브라우저 통합, 실제 발급 및 최초 로그인은 미검증이다. 사용자 전달로 발급 Edge v3, 완료 RPC 및 DB RLS가 확인됐으며 기존 SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED 설정과 44건 기준선은 유지한다.
+
+사용자 전달 A-04 실제 적용 기록은 20261202064624 / a04_company_first_project, 기준 커밋 cd60924다. 실제 DB에서 동시 등록, 프로젝트 저장 실패 시 고객사 롤백, 중복 고객사 차단, 조직 불일치·상담사·일반 사용자 RPC 실행 차단을 검증했다. 검증용 데이터를 롤백하고 기존 데이터 건수를 유지했다. 배포된 Edge 경로 및 실제 브라우저 통합은 STEP 3-D에서 확인한다.
+
+## 2026-12-02 STEP 3-A 고객사·프로젝트 관리
+
+기준 d40d85b 위에서 REQ-A-001의 고객사 설정에 복수 프로젝트 조회·추가·수정·상태 변경을 연결했다. 기존 고객사 API의 계약을 유지하면서 최초 프로젝트가 있는 등록은 A-04 서비스 전용 RPC를 한 번 호출한다. 근거는 secondcareer-admin-projects/index.ts, secondcareer-admin-companies/index.ts, supabase/proposals/a04-company-first-project.sql, src/live/admin-companies.js와 admin-projects.js다.
+
+선별 검증은 고객사·프로젝트 모의 서버 13/13, 모의 HTTP Chromium 핵심 화면 8/8 통과(각 종료 0)다. 조직 밖 접근, 수정 충돌, 비활성 고객사 제한, 고객사·프로젝트 독립 변경, 등록 결과 미확인 후 목록 재조회와 기존 고객사 기능을 확인했다. A-04 실제 적용, PostgreSQL 원자성·권한 및 배포된 Edge·브라우저 경로는 미검증이다. 프로젝트 생성·재활성화에는 부모 고객사 상태 조회와 저장 사이 경합이 남는다. 과거 44건 기준선은 그대로 둔다.
+
+### 전달된 A-01~A-03 적용·검증 이력
+
+- 테스트용 Supabase 적용 기록은 20261202055655 / a01_client_projects, 20261202055724 / a02_participant_classification, 20261202060356 / a03_public_intake_project_links이다. 사용자 전달 결과로 적용 구조와 권한을 확인했고 A-03 공용·고객사·프로젝트 분류, NULL 만료, 중복 제출, 접근 차단을 검증한 뒤 검증 트랜잭션을 롤백했다.
+- 실제 Edge 경유 및 전체 브라우저 검증, A-02 업무 호출, 백업 복원은 미검증이다. 2026-12-02 예외적 main 병합은 d40d85b523d936a5588302ba2a8c604350c7887e이며 전달된 Vercel 상태는 READY다. 기존 주소와 개발 브랜치는 유지됐다.
+
 ## STEP 2-7-4 A-03 설문 링크·자동 분류·무기한 접수 (2026-12-02)
 
 기준 8ba2a9c 위에서 REQ-A-001·004, REQ-P-001·005·006 및 REQ-N-002 관련 적용 대기 SQL supabase/proposals/a03-public-intake-project-links.sql을 작성했다. 사전 링크의 조직·고객사·프로젝트 제약 및 발급 대상 변경 금지, 비활성 대상 신규 시작·제출 차단, 지정 링크 자동 분류와 신규 접수 NULL 만료를 정의했다. 기존 유한 만료·토큰·요청 영수증 및 상담사·Auth 미배정 계약을 보존한다. 사후 링크는 비활성으로 제한한다.
