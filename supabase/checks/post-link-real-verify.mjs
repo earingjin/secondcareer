@@ -1,6 +1,6 @@
 // STEP 4 real-environment verification of the no-login post link (synthetic data only).
 // Run from the repository root: node supabase/checks/post-link-real-verify.mjs <stage>
-//   stages: core | blocked | expired | resumed | admin
+//   stages: core | finish | blocked | expired | resumed | admin   (finish = resume of core steps 6 after a partial run)
 // Nothing secret is stored in this file. Everything comes from the environment or a local JSON file that must stay
 // outside Git. The pepper is a server secret and is never needed here. Names, phone numbers and birth dates used here
 // must be synthetic records created for this test.
@@ -63,9 +63,10 @@ async function core(){
  r=await post(a,'read');check('read returns the saved draft',r.status===200&&same(r.data?.answers,A1),JSON.stringify(r));
  // 2. re-match by a new session returns the existing draft and ends the old session
  const b=session();
- r=await match(b,IDS.p1);check('re-match returns the previous draft (policy: resume)',r.status===200&&r.data?.status==='draft'&&same(r.data?.answers,A1)&&r.data?.version===v1,JSON.stringify(r));
+ r=await match(b,IDS.p1);check('re-match returns the previous draft (policy: resume)',r.status===200&&r.data?.status==='draft'&&same(r.data?.answers,A1),JSON.stringify(r));
+ const vb=r.data?.version??0;// versions are per session: the new session has its own counter
  r=await draft(a,v1,A2);check('old session can no longer write',r.status===403,JSON.stringify(r));
- r=await draft(b,v1,A2);check('new session saves from the latest version',r.status===200&&r.data?.version===v1+1,JSON.stringify(r));
+ r=await draft(b,vb,A2);check('new session saves from its own version',r.status===200&&r.data?.version===vb+1,JSON.stringify(r));
  const v2=r.data?.version;
  // 3. non-matching requests all fail the same way
  const x=session();
@@ -87,17 +88,34 @@ async function core(){
  const [sc,sd]=await Promise.all([submit(c,mc.data?.version??0,A1),submit(d,md.data?.version??0,A1)]);
  const wins=[sc,sd].filter(s=>s.status===200&&s.data?.status==='submitted').length;
  check('exactly one of two racing sessions submits',okMatches>=1&&wins===1,JSON.stringify({mc,md,sc,sd}));
- // 6. parallel duplicate submit in one session, then the final lock
- const sets=await Promise.all([submit(b,v2,A2),submit(b,v2,A2),submit(b,v2,A2)]);
- const ok=sets.filter(s=>s.status===200&&s.data?.status==='submitted').length;
- check('parallel duplicate submits: at least one submitted, the rest 200/409 only',ok>=1&&sets.every(s=>s.status===200||s.status===409),JSON.stringify(sets));
- r=await draft(b,v2+1,A1);check('submitted post is locked against drafts',r.status===409,JSON.stringify(r));
- r=await match(session(),IDS.p1);check('matching a submitted participant is refused',r.status===409&&r.data?.error==='ALREADY_SUBMITTED',JSON.stringify(r));
- state.p1Final={answers:A2};
+ await finalize(b,v2,A2,IDS.p1);
  // 7. attempt limit on a dedicated identity (6th attempt of the same phone is limited)
  const rl=[];for(let i=0;i<6;i++)rl.push((await match(session(),{...IDS.pRl,birthDate:`19${60+i}-01-01`})).status);
  check('attempt limit: five refusals then 429',rl.slice(0,5).every(s=>s===403)&&rl[5]===429,JSON.stringify(rl));
  save();
+}
+
+// parallel duplicate submit in one session, then the final lock and the refusal to match a submitted participant
+async function finalize(sess,version,A2,identity){
+ const sets=await Promise.all([submit(sess,version,A2),submit(sess,version,A2),submit(sess,version,A2)]);
+ const ok=sets.filter(s=>s.status===200&&s.data?.status==='submitted').length;
+ check('parallel duplicate submits: at least one submitted, the rest 200/409 only',ok>=1&&sets.every(s=>s.status===200||s.status===409),JSON.stringify(sets));
+ let r=await draft(sess,version+1,answers(1));check('submitted post is locked against drafts',r.status===409,JSON.stringify(r));
+ r=await match(session(),identity);check('matching a submitted participant is refused',r.status===409&&r.data?.error==='ALREADY_SUBMITTED',JSON.stringify(r));
+ state.p1Final={answers:A2};save();
+}
+// Resume after a partial core run (match attempts per phone/identity are limited per hour, so core cannot simply be rerun):
+// p1 already has a draft saved by core, p2 was submitted by the racing sessions.
+async function finish(){
+ const A2=answers(3);
+ const c=session();
+ let r=await match(c,IDS.p1);
+ check('p1 re-match returns the existing server draft',r.status===200&&r.data?.status==='draft'&&Array.isArray(r.data?.answers?.post),JSON.stringify(r).slice(0,200));
+ const vc=r.data?.version??0;
+ r=await draft(c,vc,A2);check('saving from the new session own version works',r.status===200&&r.data?.version===vc+1,JSON.stringify(r));
+ if(r.status!==200)return;
+ // p2 was submitted by core, so matching p2 is refused (the identity of p1 is not matched again: its hourly attempt budget is nearly used)
+ await finalize(c,r.data.version,A2,IDS.p2);
 }
 
 async function blocked(){
@@ -158,8 +176,8 @@ async function admin(){
 }
 
 const stage=process.argv[2];
-const stages={core,blocked,expired,resumed,admin};
-if(!stages[stage]){console.error('usage: node supabase/checks/post-link-real-verify.mjs core|blocked|expired|resumed|admin');process.exit(2)}
+const stages={core,finish,blocked,expired,resumed,admin};
+if(!stages[stage]){console.error('usage: node supabase/checks/post-link-real-verify.mjs core|finish|blocked|expired|resumed|admin');process.exit(2)}
 await stages[stage]();
 console.log(`\n${stage}: ${pass} passed, ${fail} failed`);
 process.exit(fail?1:0);
