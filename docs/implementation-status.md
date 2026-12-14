@@ -1,5 +1,11 @@
 # 요구사항별 구현 현황 점검
 
+## 2026-12-14 STEP 4 후속: Edge 4종 실제 배포 결과
+
+기준 `9d3e3a3`. 사용자 전달 결과(ChatGPT가 실제 Supabase에 배포·원본 대조): `secondcareer-public-post` v1(17/17 파일 일치, verify_jwt=false), `secondcareer-admin-post-compare` v1(12/12, true), `secondcareer-assessment` v20→v21(16/16, false), `secondcareer-admin-directory` v12→v13(5/5, false). 배포 파일 50개의 Git blob SHA-1이 저장소와 일치한다. 복구 원본: 배포 전 20개 파일을 대조해 assessment v20 진입 파일은 `fbcd78b`, 나머지 의존 파일과 admin-directory v12는 `5250bcb`와 일치한다. DB 구조·환경변수 변경 없음, 사후 링크 활성화 차단 제약 유지, 활성 사후 링크 0건.
+
+이 작업이 직접 수행한 비인증 HTTP 확인(2026-12-14, 합성 환경, 읽기 전용): `public-post` POST → 503 `NOT_CONFIGURED`(플래그·pepper 미설정이라 비활성), `admin-post-compare` 인증 없음 → 401(게이트웨이), `assessment?compare=` 인증 없음 → 401 `AUTH_REQUIRED`, `admin-directory` 인증 없음 → 401. 인증된 상담사의 `?compare=` 403과 관리자 비교·목록, 기존 사전진단·로그인 사후진단 호환은 계정·세션이 필요해 **미확인**이다(사전진단 코드 `public-assessment`·`pre-validation`·`public-survey`는 `5250bcb` 이후 변경 없음). REQ 상태·집계 변경 없음.
+
 ## 2026-12-14 STEP 4 후속: 최신 코드·실제 DB 대조와 배포 준비
 
 기준 `bb4f872`. 사용자 전달 검증(읽기 전용): `b01` 함수 4종 해시·RLS·제한 정책 PASS, post_link 테이블 4종 최소 권한 수정 후 재검증 PASS, `assessments` UNIQUE(participant_id, phase) 존재, 활성화 차단 제약 유지, 별도 Supabase 개발 DB 브랜치 없음, Vercel 연동 success. 이 작업은 이를 재조회하지 않았다. DB 구조 근거는 위 범위이며 매칭·제한·잠금·재매칭 **동작**은 여전히 미검증이다. REQ 상태·집계 변경 없음.
