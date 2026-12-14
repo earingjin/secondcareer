@@ -2,7 +2,7 @@ import {APIError,failure,headers,readBody,secretDigest} from '../_shared/registr
 import {authenticateAdmin,chunks,readAll,readOrganizationCounselors} from '../_shared/admin-access.ts';
 import {generateTemporaryPassword} from '../_shared/temporary-password.ts';
 
-const cors={...headers,'Access-Control-Allow-Methods':'GET, POST, PATCH, OPTIONS'};
+const cors={...headers,'Access-Control-Allow-Methods':'GET, POST, PATCH, PUT, OPTIONS'};
 const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:cors});
 const uuid=(v:unknown)=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const statuses=['active','suspended','deleted'];
@@ -10,7 +10,7 @@ const timestamp=(v:unknown)=>typeof v==='string'&&v.length<=40&&
   /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(v)&&Number.isFinite(Date.parse(v));
 export async function handleAdminCounselors(req:Request){
   if(req.method==='OPTIONS')return new Response(null,{status:204,headers:cors});
-  if(!['GET','POST','PATCH'].includes(req.method))return reply({error:'METHOD_NOT_ALLOWED'},405);
+  if(!['GET','POST','PATCH','PUT'].includes(req.method))return reply({error:'METHOD_NOT_ALLOWED'},405);
   try{
     const {admin,profile,user,params}=await authenticateAdmin(req,req.method==='GET'?['status','counselorId','view']:[]);
     const lifecycleAvailable=Deno.env.get('SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED')==='true';
@@ -29,6 +29,50 @@ export async function handleAdminCounselors(req:Request){
       if(error||data?.requestId!==b.requestId.toLowerCase()||data.counselorId!==b.counselorId.toLowerCase()||
          data.status!==b.status||!timestamp(data.updatedAt))throw new APIError('COUNSELOR_STATUS_UNCONFIRMED',503);
       return reply({requestId:data.requestId,counselorId:data.counselorId,status:data.status,updatedAt:data.updatedAt});
+    }
+    if(req.method==='PUT'){
+      // Temporary password reissue for an ACTIVE counselor of the administrator's organization. The Auth user id,
+      // login id, assignments and records stay. The password only travels in this response; Auth stores its hash and
+      // app_metadata only a keyed digest. requestId makes a retry safe: the same id never reissues twice.
+      if(!lifecycleAvailable)throw new APIError('COUNSELOR_LIFECYCLE_DISABLED',503);
+      const b=await readBody(req);
+      if(Object.keys(b).length!==2||!uuid(b.counselorId)||!uuid(b.requestId))throw new APIError('INVALID_REQUEST');
+      const id=b.counselorId.toLowerCase(),requestId=b.requestId.toLowerCase();
+      const {data:target,error:targetError}=await admin.from('user_profiles').select('user_id,counselor_status,counselor_sessions_revoked_at').eq('user_id',id)
+        .eq('organization_id',profile.organization_id).eq('role','counselor').maybeSingle();
+      if(targetError)throw new APIError('COUNSELOR_QUERY_FAILED',503);
+      if(!target)throw new APIError('FORBIDDEN',403);
+      if(target.counselor_status!=='active')throw new APIError('COUNSELOR_NOT_ACTIVE',409);
+      const found=await admin.auth.admin.getUserById(id);
+      if(found.error||found.data?.user?.id!==id)throw new APIError('COUNSELOR_QUERY_FAILED',503);
+      const meta=found.data.user.app_metadata||{};
+      // Every processed request id is remembered (last 50), not only the latest one, so A then B then A cannot reissue twice.
+      const seen:string[]=Array.isArray(meta.password_reissue_ids)?meta.password_reissue_ids.filter((x:unknown)=>typeof x==='string'):[];
+      if(seen.includes(requestId)){
+        // The only retry that may proceed is the last request whose session revocation never completed. That attempt always
+        // ended in an error, so its password was never shown and a fresh one can be issued for the same request.
+        const at=Date.parse(meta.password_reissued_at||''),revokedAt=Date.parse(target.counselor_sessions_revoked_at||'');
+        const unfinished=meta.password_reissue_request_id===requestId&&Number.isFinite(at)&&!(Number.isFinite(revokedAt)&&revokedAt>=at);
+        if(!unfinished)throw new APIError('PASSWORD_REISSUE_ALREADY_PROCESSED',409);
+      }
+      const password=generateTemporaryPassword(),digest=await secretDigest(password),issuedAt=new Date();
+      // After this point every failure is ambiguous: say so, never reveal or log the password.
+      try{
+        const changed=await admin.auth.admin.updateUserById(id,{password,app_metadata:{...meta,must_change_password:true,temporary_password_digest:digest,
+          password_reissue_request_id:requestId,password_reissue_ids:[...seen.filter(x=>x!==requestId),requestId].slice(-50),
+          password_reissued_at:issuedAt.toISOString(),password_reissued_by:user.id}});
+        if(changed.error)throw Error();
+        // Revoke every session that started before this moment (same boundary the status change uses). It also fails if the
+        // account stopped being active meanwhile, so a suspended or deleted account never gets a password back.
+        const revoked=await admin.from('user_profiles').update({counselor_sessions_revoked_at:new Date(Math.max(Date.now(),issuedAt.getTime()+1)).toISOString()})
+          .eq('user_id',id).eq('organization_id',profile.organization_id).eq('role','counselor').eq('counselor_status','active').select('user_id');
+        if(revoked.error||!Array.isArray(revoked.data)||revoked.data.length!==1)throw Error();
+        // Last step, after every write of this request: a concurrent reissue may have replaced the password meanwhile. Only the
+        // request whose digest is still stored holds the valid password; the other one answers "unconfirmed" and shows nothing.
+        const check=await admin.auth.admin.getUserById(id);
+        if(check.error||check.data?.user?.app_metadata?.temporary_password_digest!==digest||check.data.user.app_metadata.password_reissue_request_id!==requestId)throw Error();
+      }catch{throw new APIError('COUNSELOR_PASSWORD_UNCONFIRMED',503)}
+      return reply({requestId,counselorId:id,temporaryPassword:password});
     }
     if(req.method==='GET'){
       if(params.has('counselorId')){

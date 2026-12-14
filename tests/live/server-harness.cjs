@@ -45,6 +45,7 @@ function harness(){
     const match=(r,[k,v,op])=>op==='is'?(r[k]??null)===v:op==='in'?v.includes(r[k]):op==='gt'?r[k]>v:op==='ilike'?new RegExp('^'+v.replace(/\\([\\%_])|[%_]|[.*+?^${}()|[\]\\]/g,(m,literal)=>literal?literal.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'):m==='%'?'.*':m==='_'?'.':m.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))+'$','iu').test(r[k]||''):r[k]===v;
     async function run(single){
       if(name==='user_profiles'&&state.failProfile)return {error:{code:'QUERY_ERROR'},data:null};
+      if(name==='user_profiles'&&update&&state.failProfileUpdate)return {error:{code:'QUERY_ERROR'},data:null};
       if(!tables[name])return {error:{code:'MISSING_TABLE'},data:null};
       if(name==='counselor_registration_requests'){
         if(insert){
@@ -154,9 +155,15 @@ function harness(){
       if(!state.created.some(u=>u.id===id)||tables.user_profiles.some(p=>p.user_id===id))throw Error('Unsafe Auth cleanup');
       delete users[id];credentials.delete(id);(state.deleted??=[]).push(id);return {error:null};
     },
+    async getUserById(id){
+      if(state.failGetUser)return {data:{user:null},error:{message:'private upstream error'}};
+      return users[id]?{data:{user:structuredClone(users[id])},error:null}:{data:{user:null},error:{message:'not found'}};
+    },
     async updateUserById(id,input){
       if(state.failUpdate)return {data:{user:null},error:{message:'private upstream error'}};
-      state.updated.push({id,...input});credentials.set(id,input.password);users[id].app_metadata={...input.app_metadata};return {data:{user:users[id]},error:null};
+      state.updated.push({id,...input});credentials.set(id,input.password);users[id].app_metadata={...input.app_metadata};
+      if(state.afterUpdate){const hook=state.afterUpdate;state.afterUpdate=null;await hook(id,input)}// one-shot: lets a test run a competing request right after this write
+      return {data:{user:users[id]},error:null};
     }
   }},async rpc(name,args){
     // A-05 models. Status changes take the same order of checks as the SQL function.
@@ -308,7 +315,7 @@ function harness(){
     return u?{data:{user:u,session:{access_token:isCounselor(u.id)?issueSession(u.id):u.id,refresh_token:'refresh-'+u.id,expires_at:Math.floor(Date.now()/1000)+3600}},error:null}:{data:{},error:{code:'INVALID'}};
   };
   const cache=new Map(),root=path.resolve('supabase/functions');
-  const context=vm.createContext({Request,Response,URL,TextEncoder,TextDecoder,Uint8Array,btoa,atob,crypto:webcrypto,Deno:{env:{get:key=>key==='SECONDCAREER_PUBLIC_INTAKE_ALLOWED_ORIGINS'?state.publicIntakeAllowedOrigins:key==='SECONDCAREER_PUBLIC_INTAKE_ENABLED'?(state.publicIntakeEnabled?'true':'false'):key==='SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED'?(state.lifecycleEnabled?'true':'false'):key==='SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED'?(state.counselorEnabled?'true':'false'):key==='SECONDCAREER_COMPANY_MANAGER_ENABLED'?(state.managerEnabled?'true':'false'):key==='SECONDCAREER_REGISTRATION_ENABLED'?(state.enabled?'true':'false'):key==='SECONDCAREER_POST_DRAFT_ENABLED'?(state.postEnabled?'true':'false'):'fixture'},serve:f=>{served=f}}});
+  const context=vm.createContext({Request,Response,URL,TextEncoder,TextDecoder,Uint8Array,btoa,atob,crypto:webcrypto,Deno:{env:{get:key=>key==='SECONDCAREER_PUBLIC_INTAKE_ALLOWED_ORIGINS'?state.publicIntakeAllowedOrigins:key==='SECONDCAREER_PUBLIC_INTAKE_ENABLED'?(state.publicIntakeEnabled?'true':'false'):key==='SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED'?(state.lifecycleEnabled?'true':'false'):key==='SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED'?(state.counselorEnabled?'true':'false'):key==='SECONDCAREER_COMPANY_MANAGER_ENABLED'?(state.managerEnabled?'true':'false'):key==='SECONDCAREER_REGISTRATION_ENABLED'?(state.enabled?'true':'false'):key==='SECONDCAREER_POST_DRAFT_ENABLED'?(state.postEnabled?'true':'false'):key==='SECONDCAREER_POST_LINK_ENABLED'?(state.postLinkEnabled?'true':'false'):'fixture'},serve:f=>{served=f}}});
   let served=null;
   function load(filename){
     filename=path.resolve(filename);if(cache.has(filename))return cache.get(filename).exports;
@@ -328,6 +335,7 @@ function harness(){
   const unlinked=load(path.join(root,'secondcareer-admin-unlinked/index.ts'));
   const unlinkedLink=load(path.join(root,'secondcareer-admin-unlinked-link/index.ts'));
   const adminReport=load(path.join(root,'secondcareer-admin-report/index.ts'));
+  const adminPostCompare=load(path.join(root,'secondcareer-admin-post-compare/index.ts'));
   const aggregate=load(path.join(root,'secondcareer-admin-aggregate/index.ts'));
   const companies=load(path.join(root,'secondcareer-admin-companies/index.ts'));
   const projects=load(path.join(root,'secondcareer-admin-projects/index.ts'));
@@ -358,6 +366,6 @@ function harness(){
     const user=mapping&&Object.values(users).find(u=>u.email===mapping.internal_email);
     return user&&user.id===mapping.user_id&&credentials.get(user.id)===password?user:null;
   }
-  return {state,issueSession,tokenFor,assignment,db,ids,login,registration,account,access,progress,directory,publicIntakeLinks,unlinked,unlinkedLink,adminReport,aggregate,companies,projects,counselors,managers,manager,managerProgress,assessment,call,signIn,completeCounselor:args=>db.rpc('secondcareer_complete_counselor_registration',args),recoverCompany:args=>db.rpc('secondcareer_recover_company_registration',args)};
+  return {state,issueSession,tokenFor,assignment,db,ids,login,registration,account,access,progress,directory,publicIntakeLinks,unlinked,unlinkedLink,adminReport,adminPostCompare,aggregate,companies,projects,counselors,managers,manager,managerProgress,assessment,call,signIn,completeCounselor:args=>db.rpc('secondcareer_complete_counselor_registration',args),recoverCompany:args=>db.rpc('secondcareer_recover_company_registration',args)};
 }
 module.exports={harness,ids};

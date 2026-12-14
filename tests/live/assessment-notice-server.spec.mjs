@@ -18,17 +18,21 @@ function setup({extraParts=[],extraAssessments=[],extraLookup=[],cap=Infinity,fa
     {id:'cross-org',auth_user_id:'p4',organization_id:'org2',counselor_user_id:'c1',display_name:'다른 조직'}]:[]),...extraParts];
   const lookup=[{user_id:'p1',login_id:'my-id',internal_email:'private@example.invalid'},...['p2','p3','p4'].map(user_id=>({user_id,login_id:'secret-'+user_id,internal_email:'private@example.invalid'})),...extraLookup];
   const calls=[];let handler,failedReads=0;
-  const db={auth:{getUser:async token=>({data:{user:profiles.some(p=>p.user_id===token)?{id:token,app_metadata:{}}:null},error:null})},async rpc(name,args){calls.push({name,values:[args.target],args});return {data:{assessmentId:'fixture',status:'submitted',updatedAt:'new-revision'},error:null}},from(name){
+  const db={auth:{getUser:async token=>{const id=token.split('.').length===3?JSON.parse(atob(token.split('.')[1])).sub:token;return {data:{user:profiles.some(p=>p.user_id===id)?{id,app_metadata:{}}:null},error:null}}},async rpc(name,args){
+    // A-05 counselor session model: counselor JWTs carry session_id and the session is active; counselor writes go through the operation RPC.
+    if(name==='secondcareer_counselor_session_v1')return {data:true,error:null};
+    if(name==='secondcareer_counselor_operation_v1'){args={actor:args.p_actor,target:args.p_target,operation:args.p_operation,payload:args.p_payload,calculated:args.p_calculated,expected_updated_at:args.p_expected};name='secondcareer_write_v1'}
+    calls.push({name,values:[args.target],args});return {data:{assessmentId:'fixture',status:'submitted',updatedAt:'new-revision'},error:null}},from(name){
     let rows=({participants:parts,user_profiles:profiles,server_login_lookup:lookup,assessments:extraAssessments,assessment_history:[]})[name]||[],columns='*',limit=Infinity,order;
     const q={select(c){columns=c;return q},eq(k,v){rows=rows.filter(r=>r[k]===v);return q},gt(k,v){rows=rows.filter(r=>r[k]>v);return q},order(k){order=k;return q},in(k,v){calls.push({name,key:k,values:[...v]});rows=rows.filter(r=>v.includes(r[k]));return q},limit(n){limit=n;return q},maybeSingle:async()=>({data:rows[0]||null,error:null}),then(resolve,reject){const fields=columns.split(',');const sorted=order?[...rows].sort((a,b)=>a[order]<b[order]?-1:a[order]>b[order]?1:0):rows;return Promise.resolve(failTable===name&&failedReads++>=failAfter?{data:null,error:{code:'TEST_ERROR'}}:{data:sorted.slice(0,Math.min(limit,cap)).map(row=>Object.fromEntries(fields.map(k=>[k,row[k]]))),error:null}).then(resolve,reject)}};return q;
   }};
-  const context=vm.createContext({Request,Response,URL,TextEncoder,TextDecoder,Uint8Array,Date,Math,Deno:{env:{get:()=> 'fixture'},serve:f=>{handler=f}}});
+  const context=vm.createContext({Request,Response,URL,TextEncoder,TextDecoder,Uint8Array,Date,Math,atob,btoa,Deno:{env:{get:()=> 'fixture'},serve:f=>{handler=f}}});
   const cache=new Map(),root=path.resolve('supabase/functions/secondcareer-assessment');
   function load(file){file=path.resolve(file);if(cache.has(file))return cache.get(file).exports;const module={exports:{}};cache.set(file,module);
     const code=transformSync(fs.readFileSync(file,'utf8'),{loader:file.endsWith('.ts')?'ts':'js',format:'cjs',target:'es2022'}).code;
     vm.runInContext('(function(require,module,exports){'+code+'\n})',context,{filename:file})(s=>s.startsWith('npm:')?{createClient:()=>db}:load(path.resolve(path.dirname(file),s)),module,module.exports);return module.exports;}
   load(path.join(root,'index.ts'));
-  return {calls,options:load(path.join(root,'js/03-options.js')).OPT,async request(token,id,body){const r=await handler(new Request('https://example.invalid/'+(id?'?id='+encodeURIComponent(id):''),{method:body?'POST':'GET',headers:{authorization:'Bearer '+token},...(body?{body:JSON.stringify(body)}:{})}));return {status:r.status,data:await r.json()}}};
+  return {calls,options:load(path.join(root,'js/03-options.js')).OPT,async request(token,id,body){const r=await handler(new Request('https://example.invalid/'+(id?'?id='+encodeURIComponent(id):''),{method:body?'POST':'GET',headers:{authorization:'Bearer '+(profiles.find(p=>p.user_id===token)?.role==='counselor'?'h.'+btoa(JSON.stringify({sub:token,session_id:'00000000-0000-4000-8000-000000000001'}))+'.s':token)},...(body?{body:JSON.stringify(body)}:{})}));return {status:r.status,data:await r.json()}}};
 }
 
 test('assessment only returns login IDs for filtered assigned participants',async()=>{
@@ -103,9 +107,10 @@ test('anonymous assigned participant appears without login notices and opens the
    return route.fulfill({status:result.status,contentType:'application/json',body:JSON.stringify(result.data)});
   });
   await page.goto(server.url);await page.locator('#lg-id').fill('consult01');await page.locator('#lg-pw').fill('fixture-password');await page.getByRole('button',{name:'로그인',exact:true}).click();
-  const row=page.locator('[data-participant="fixture-0000"]');await expect(row).toContainText('무로그인 설문 참여자');
+  // The counselor list (UX 1st pass, commit 898322e) shows the participant's own name; the old "무로그인 설문 참여자" label no longer exists.
+  const row=page.locator('[data-participant="fixture-0000"]');await expect(row).toContainText('대상 0');await expect(row).not.toContainText('무로그인 설문 참여자');
   await expect(row).not.toContainText('로그인 ID가 없습니다');await expect(row.locator('[data-copy-notice]')).toHaveCount(0);
-  await row.locator('button[onclick^="openRes"]').first().click();await expect(page.locator('.sheet')).toHaveCount(5);
+  await row.getByText('결과물 조회').click();await row.locator('button[onclick^="openRes"]').first().click();await expect(page.locator('.sheet')).toHaveCount(5);
  }finally{await server.close()}
 });
 
@@ -123,11 +128,18 @@ test('250-person live list searches duplicate names, filters status and opens th
    return route.fulfill({status:result.status,contentType:'application/json',body:JSON.stringify(result.data)});
   });
   await page.goto(server.url);await page.locator('#lg-id').fill('consult01');await page.locator('#lg-pw').fill('fixture-password');await page.getByRole('button',{name:'로그인',exact:true}).click();
-  await expect(page.locator('#plist tbody tr[data-participant]')).toHaveCount(250);
-  await page.locator('#cns-name').fill('동명');await page.locator('#plist button[type="submit"]').click();
-  await expect(page.locator('#plist tbody tr[data-participant]')).toHaveCount(125);
-  await page.locator('#cns-status').selectOption('submitted');await expect(page.locator('#plist tbody tr[data-participant]')).toHaveCount(125);
-  await page.locator('[data-participant="fixture-0249"] button[onclick^="openRes"]').first().click();
+  // REQ-C-004 (confirmed): the list is paginated, 20 rows a page; search and filters apply to the whole list and the count shows all matches.
+  const rows=page.locator('#plist tbody tr[data-participant]');
+  await expect(rows).toHaveCount(20);await expect(page.locator('#plist')).toContainText('검색 결과 250명 / 담당 내담자 250명');
+  await expect(page.locator('.counselor-pagination')).toContainText('1 / 13');
+  await page.locator('#cns-name').fill('동명');await page.locator('#plist').getByRole('button',{name:'검색',exact:true}).click();
+  await expect(page.locator('#plist')).toContainText('검색 결과 125명 / 담당 내담자 250명');await expect(rows).toHaveCount(20);await expect(page.locator('.counselor-pagination')).toContainText('1 / 7');
+  await page.locator('#cns-status').selectOption('submitted');await expect(page.locator('#plist')).toContainText('검색 결과 125명 / 담당 내담자 250명');
+  // The last participant is on a later page: walk the pages (the same list, not a different query).
+  const last=page.locator('[data-participant="fixture-0249"]');
+  for(let i=0;i<7&&!(await last.count());i++)await page.getByRole('button',{name:'다음',exact:true}).click();
+  await expect(last).toHaveCount(1);
+  await last.getByText('결과물 조회').click();await last.locator('button[onclick^="openRes"]').first().click();
   await expect(page.locator('.sheet')).toHaveCount(5);await expect(page.locator('.sheet').first()).toContainText('동명');
   await page.evaluate(()=>{window.printCalls=0;window.print=()=>window.printCalls++});
   await page.getByRole('button',{name:'PDF로 저장(인쇄)',exact:true}).click();expect(await page.evaluate(()=>window.printCalls)).toBe(1);

@@ -1,5 +1,7 @@
 # 로그인 없는 사전진단 서버 접수 — STEP 1
 
+> 사후진단 링크(식별정보 일치 매칭)는 별도 문서 [post-identity-link.md](post-identity-link.md)를 따른다. 이 문서의 접수 API·테이블은 사전진단 전용이며 STEP 4에서 변경하지 않았다.
+
 ## 2026-12-03 STEP 3-D 접수 배포 및 검증
 
 `secondcareer-public-assessment` v4 ACTIVE와 gateway `verify_jwt=false`를 실제 관리 API로 확인했다. 3-D-3D 원본 일치는 사용자 전달 이력이다. A-03 DB의 공용·고객사별·프로젝트별 자동 분류, NULL 만료, 중복 제출 및 접근 제한은 앞선 전달 검증에 기록돼 있다. 배포된 v4를 통한 세 유형의 실제 접수·분류, 임시저장·이어쓰기·제출·멱등성·만료·토큰 제한은 쓰기 없는 이번 검증 범위에서 실행하지 않았다. [시나리오별 근거](step-3d-integration-verification.md)

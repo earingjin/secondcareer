@@ -318,7 +318,7 @@ test.describe('link management screen',()=>{
   }
   const mutations=calls=>calls.filter(c=>c.path===apiPath&&c.method!=='GET');
 
-  test('creates scoped links with KST end dates; company change clears the project; new links start disabled',async({page})=>{
+  test('creates scoped links with KST end dates; company change clears the project; new links start disabled',async({page,context})=>{
     const h=fixture(),calls=await open(page,h);
     const form=settings(page).locator('[data-intake-create]');
     await form.getByLabel('링크 이름').fill('  프로젝트 공지  ');
@@ -350,17 +350,29 @@ test.describe('link management screen',()=>{
     // The list is reloaded once (no extra dashboard-only read) and the form is ready for another link.
     await expect(form.getByLabel('링크 이름')).toHaveValue('');
     expect(calls.filter(c=>c.path===apiPath&&c.method==='GET')).toHaveLength(2);
-    // Post links: no company-wide scope, never a URL or activation control.
+    // Post links: no company-wide scope. STEP 4: URL, copy and open are offered (the link stays disabled); activation is not.
     await form.getByLabel('링크 이름').fill('사후 공용');
     await form.getByLabel('진단 유형').selectOption('post');
     await expect(form.getByLabel('연결 대상').locator('option')).toHaveText(['공용 (조직 전체)','프로젝트별']);
     await form.getByLabel('연결 대상').selectOption('public');
     await form.getByRole('button',{name:'링크 생성'}).click();
     const post=settings(page).locator('[data-intake-link]',{hasText:'사후 공용'});
-    await expect(post).toContainText('사후 개발 대기');
+    await expect(post).toContainText('활성화 대기 (접수 불가)');
     await expect(post).toContainText('사후진단');
-    await expect(post.locator('[data-intake-copy],[data-intake-open],[data-intake-url],[data-intake-toggle]')).toHaveCount(0);
+    await expect(post.locator('[data-intake-toggle]')).toHaveCount(0);
+    await expect(post.locator('[data-post-activation-note]')).toContainText('별도 승인');
+    const postId=mutations(calls).at(-1).body.linkId;
     expect(mutations(calls).at(-1).body).toMatchObject({phase:'post',companyId:null,projectId:null});
+    await expect(post.locator('[data-intake-url]')).toHaveValue(`${baseUrl}?entry=post&linkId=${postId}`);
+    await expect(post.locator('[data-intake-open]')).toHaveAttribute('href',`${baseUrl}?entry=post&linkId=${postId}`);
+    await expect(settings(page)).toContainText('열어도 접수되지 않습니다');
+    // The post link was never enabled: the server row stays disabled and no enable request exists.
+    expect(row(h,postId)).toMatchObject({enabled:false,phase:'post'});
+    expect(mutations(calls).filter(c=>c.body?.enabled===true)).toHaveLength(0);
+    // Copy works and says that the link is not active yet.
+    await post.locator('[data-intake-copy]').click();
+    await expect(settings(page).getByRole('status')).toContainText('아직 활성화되지 않아 접수되지 않습니다');
+    expect(await page.evaluate(()=>window.copiedLink)).toBe(`${baseUrl}?entry=post&linkId=${postId}`);
   });
 
   test('activation enables copy and open with the unchanged entry URL; deactivation removes them; dashboard keeps public links only',async({page,context})=>{

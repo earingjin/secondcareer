@@ -7,7 +7,7 @@ const date=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
 export function createAdminCounselors({api,canUse,onIssued}){
   let host=null,generation=0,busy=false,data=null,message='',issued=null,pending=null;
   let filter='current',history=null;
-  const statusRetries=new Map();
+  const statusRetries=new Map(),reissueRetries=new Map();// a kept id means the last outcome is unknown: the same click re-checks the same request
   let form={name:'',loginId:''};
   function draw(){
     if(!host)return;
@@ -17,12 +17,13 @@ export function createAdminCounselors({api,canUse,onIssued}){
       </select></label><button class="btn ghost" type="button" data-counselor-load ${busy?'disabled':''}>상담사 목록 조회</button><p role="status">${esc(message)}</p>
       ${data?`<div class="scroll"><table class="t"><thead><tr><th>상담사 이름</th><th>로그인 아이디</th><th>계정 상태</th><th>관리</th></tr></thead><tbody>${data.counselors.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.loginId||'연결 확인 필요')}</td><td>${statusLabel[c.status]}</td><td>
         <button class="btn ghost sm" type="button" data-counselor-history="${esc(c.id)}" ${busy?'disabled':''}>변경 이력</button>
-        ${data.lifecycleAvailable&&c.status!=='deleted'?`<button class="btn ghost sm" type="button" data-counselor-status="${c.status==='active'?'suspended':'active'}" data-id="${esc(c.id)}" ${busy?'disabled':''}>${c.status==='active'?'비활성화':'재활성화'}</button>
+        ${data.lifecycleAvailable&&c.status==='active'?`<button class="btn ghost sm" type="button" data-counselor-reissue data-id="${esc(c.id)}" ${busy?'disabled':''}>${reissueRetries.has(c.id)?'재발급 결과 확인':'임시비밀번호 재발급'}</button>
+        `:''}${data.lifecycleAvailable&&c.status!=='deleted'?`<button class="btn ghost sm" type="button" data-counselor-status="${c.status==='active'?'suspended':'active'}" data-id="${esc(c.id)}" ${busy?'disabled':''}>${c.status==='active'?'비활성화':'재활성화'}</button>
         <button class="btn ghost sm" type="button" data-counselor-status="deleted" data-id="${esc(c.id)}" ${busy?'disabled':''}>삭제</button>`:''}</td></tr>`).join('')||'<tr><td colspan="4">조건에 맞는 상담사가 없습니다.</td></tr>'}</tbody></table></div>`:''}
       ${history?`<section><h3>${esc(history.name)} · 최근 변경 이력 (최대 50건)</h3><ul>${history.rows.map(row=>`<li>${esc(new Date(row.changed_at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}))} · ${statusLabel[row.before_status]} → ${statusLabel[row.after_status]}</li>`).join('')||'<li>변경 이력이 없습니다.</li>'}</ul></section>`:''}
       ${data?.registrationAvailable?`<form data-counselor-form><div class="row3"><div class="field"><label for="counselor-name">상담사 이름</label><input class="in" id="counselor-name" name="name" maxlength="100" required value="${esc(form.name)}" ${off}></div><div class="field"><label for="counselor-login">로그인 아이디</label><input class="in" id="counselor-login" name="loginId" minlength="6" maxlength="32" pattern="[a-zA-Z0-9][a-zA-Z0-9_-]{5,31}" required value="${esc(form.loginId)}" ${off}><p class="hintline">영문·숫자·밑줄·하이픈 6~32자. 영문은 소문자로 저장합니다.</p></div></div><button class="btn" ${off}>상담사 계정 등록</button></form>`:data?'<p>상담사 계정 발급은 서버 설정과 DB 검증 후 사용할 수 있습니다.</p>':''}
       ${pending?`<p class="hintline">처리 결과 확인 전 다시 발급하지 마세요. 확인용 요청 ID: ${esc(pending)}</p>`:''}
-      ${issued?`<section data-counselor-issued><h3>상담사 계정 발급 완료</h3><p>${esc(issued.name)} · 로그인 아이디: ${esc(issued.loginId)}</p><p>임시 비밀번호: <code>${esc(issued.temporaryPassword)}</code></p><p>안전한 경로로 전달하세요. 최초 로그인 시 비밀번호를 변경해야 합니다. 이 비밀번호는 다시 조회할 수 없습니다.</p><p>내담자 관리의 관리 창에서 신규 상담사를 배정할 수 있습니다.</p><button class="btn ghost" type="button" data-counselor-hide>비밀번호 숨기기</button></section>`:''}`;
+      ${issued?`<section data-counselor-issued><h3>${issued.reissued?'임시 비밀번호 재발급 완료':'상담사 계정 발급 완료'}</h3><p>${esc(issued.name)} · 로그인 아이디: ${esc(issued.loginId)}</p><p>임시 비밀번호: <code>${esc(issued.temporaryPassword)}</code></p><p>안전한 경로로 전달하세요. 최초 로그인 시 비밀번호를 변경해야 합니다. 이 비밀번호는 다시 조회할 수 없습니다.</p>${issued.reissued?'<p>이전 비밀번호와 기존 로그인 세션은 더 이상 사용할 수 없습니다.</p>':'<p>내담자 관리의 관리 창에서 신규 상담사를 배정할 수 있습니다.</p>'}<button class="btn ghost" type="button" data-counselor-hide>비밀번호 숨기기</button></section>`:''}`;
   }
   const current=run=>run===generation&&canUse();
   async function readList(){
@@ -99,6 +100,31 @@ export function createAdminCounselors({api,canUse,onIssued}){
       message=error.message;
     }finally{if(current(run)){busy=false;draw()}}
   }
+  async function reissue(id){
+    const c=data?.counselors.find(row=>row.id===id);
+    if(busy||pending||!canUse()||!data?.lifecycleAvailable||!c||c.status!=='active')return;
+    const resuming=reissueRetries.has(id);
+    const notice=resuming
+      ? '이전 재발급 요청의 결과를 확인합니다. 같은 요청이 이미 처리됐다면 비밀번호는 다시 표시되지 않습니다.'
+      : `${c.name} 상담사의 임시 비밀번호를 재발급합니다.\n\n현재 비밀번호와 기존 로그인 세션은 즉시 사용할 수 없게 되고, 새 임시 비밀번호는 한 번만 표시됩니다. 상담사는 최초 로그인 때 비밀번호를 변경해야 합니다. 상담사 계정, 로그인 아이디, 내담자 배정과 이력은 유지됩니다.`;
+    if(!window.confirm(notice+'\n\n계속하시겠습니까?'))return;
+    const run=generation,requestId=reissueRetries.get(id)||crypto.randomUUID();
+    reissueRetries.set(id,requestId);
+    busy=true;issued=null;message='임시 비밀번호를 재발급하고 있습니다.';draw();
+    try{
+      const d=await api.reissueCounselorPassword({counselorId:id,requestId});
+      if(!d||d.requestId!==requestId||d.counselorId!==id||typeof d.temporaryPassword!=='string'||d.temporaryPassword.length<12||d.temporaryPassword.length>128)throw Error('재발급 응답을 확인하지 못했습니다. 자동으로 반복하지 않습니다. 같은 버튼으로 같은 요청의 결과를 확인해 주세요.');
+      if(!current(run))return;
+      reissueRetries.delete(id);
+      issued={name:c.name,loginId:c.loginId||'',temporaryPassword:d.temporaryPassword,reissued:true};message='임시 비밀번호를 재발급했습니다.';
+    }catch(e){
+      if(!current(run))return;
+      // Only explicit rejections (nothing was changed) or an already processed id end the request. Network errors and
+      // unknown outcomes keep the id; nothing is ever repeated automatically.
+      if(['INVALID_REQUEST','FORBIDDEN','COUNSELOR_NOT_ACTIVE','COUNSELOR_LIFECYCLE_DISABLED','PASSWORD_REISSUE_ALREADY_PROCESSED'].includes(e.code))reissueRetries.delete(id);
+      message=e.message;
+    }finally{if(current(run)){busy=false;draw()}}
+  }
   async function loadHistory(id){
     const c=data?.counselors.find(row=>row.id===id);
     if(busy||!canUse()||!c)return;
@@ -117,6 +143,7 @@ export function createAdminCounselors({api,canUse,onIssued}){
     if(e.target.closest('[data-counselor-load]'))load();
     if(e.target.closest('[data-counselor-hide]')){issued=null;draw()}
     const status=e.target.closest('[data-counselor-status]');if(status)void changeStatus(status.dataset.id,status.dataset.counselorStatus);
+    const again=e.target.closest('[data-counselor-reissue]');if(again)void reissue(again.dataset.id);
     const event=e.target.closest('[data-counselor-history]');if(event)void loadHistory(event.dataset.counselorHistory);
   }
   function change(e){if(e.target.matches('[data-counselor-filter]')&&!busy){filter=e.target.value;void load()}}
@@ -124,6 +151,6 @@ export function createAdminCounselors({api,canUse,onIssued}){
   return {
     mount(el){if(!el||!canUse())return;host=el;host.addEventListener('submit',submit);host.addEventListener('input',input);host.addEventListener('click',click);host.addEventListener('change',change);draw()},
     unmount,
-    reset(){unmount();data=null;issued=null;pending=null;message='';filter='current';history=null;statusRetries.clear();form={name:'',loginId:''}}
+    reset(){unmount();data=null;issued=null;pending=null;message='';filter='current';history=null;statusRetries.clear();reissueRetries.clear();form={name:'',loginId:''}}
   };
 }

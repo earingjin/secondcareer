@@ -4,7 +4,7 @@ const linkIdPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const timestamp=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)&&Number.isFinite(Date.parse(value));
 const seoul=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'medium',timeStyle:'medium'});
 const format=value=>esc(seoul.format(new Date(value)));
-export const statusLabels={unverified:'상태 확인 필요',active:'접수 가능',disabled:'비활성',expired:'만료',stopped:'접수 중지',invalid:'기준 주소 오류',targetInactive:'연결 대상 비활성',post:'사후 개발 대기'};
+export const statusLabels={unverified:'상태 확인 필요',active:'접수 가능',disabled:'비활성',expired:'만료',stopped:'접수 중지',invalid:'기준 주소 오류',targetInactive:'연결 대상 비활성',post:'활성화 대기 (접수 불가)'};
 
 function validBaseUrl(value){
   // A non-null base URL has passed the authenticated API's server-side origin allowlist.
@@ -26,10 +26,11 @@ export function validPublicIntakeLinks(data){
 }
 
 export function publicIntakeStatus(data,link,now){
-  // Post-assessment links are a disabled management structure only (real intake starts in STEP 4).
-  if(link.phase==='post')return 'post';
   // After an unclear save or a failed reread nothing may be copied or opened from old state.
   if(data.stale)return 'unverified';
+  // STEP 4: post links can be managed (URL, copy, open) but stay disabled; activation needs a separate approval and
+  // verification. The server refuses to enable them, so this status never becomes 'active'.
+  if(link.phase==='post')return data.baseUrl?'post':'invalid';
   if(!link.enabled)return 'disabled';
   if(link.expiresAt!==null&&Date.parse(link.expiresAt)<=now)return 'expired';
   if(link.companyActive===false||link.projectActive===false)return 'targetInactive';
@@ -38,9 +39,11 @@ export function publicIntakeStatus(data,link,now){
 }
 
 export function publicIntakeUrl(data,link,now){
-  if(!data||!link||publicIntakeStatus(data,link,now)!=='active')return null;
+  if(!data||!link)return null;
+  const status=publicIntakeStatus(data,link,now);
+  if(status!==(link.phase==='post'?'post':'active'))return null;
   const url=new URL(data.baseUrl);
-  url.searchParams.set('entry','pre');
+  url.searchParams.set('entry',link.phase==='post'?'post':'pre');
   url.searchParams.set('linkId',link.id);
   return url.href;
 }
