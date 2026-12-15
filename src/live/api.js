@@ -206,6 +206,10 @@ export function createAPI(onExpired,env=runtimeEnv()){
     // REQ-A-006/007: server-side aggregate; company narrows inside the server-checked organization.
     adminAggregate:(company=null)=>request('/functions/v1/secondcareer-admin-aggregate'+(company?'?company='+encodeURIComponent(company):'')),
     adminCompanyAggregate:companyId=>request('/functions/v1/secondcareer-admin-aggregate?companyId='+encodeURIComponent(companyId)),
+    adminAnalysis:(body,companyId=null,candidates=false)=>{
+      const params=new URLSearchParams();if(companyId)params.set('companyId',companyId);if(candidates)params.set('view','candidates');
+      return request('/functions/v1/secondcareer-admin-aggregate'+(params.size?'?'+params:''),{body});
+    },
     // REQ-A-005: the server re-checks the participant's organization and final submission.
     adminReport:(id,kind='c',companyId=null)=>{if(!['c','p','i'].includes(kind))throw Error('보고서 종류를 확인해 주세요.');return request('/functions/v1/secondcareer-admin-report?id='+encodeURIComponent(id)+'&kind='+kind+(companyId?'&companyId='+encodeURIComponent(companyId):''))},
     // REQ-C-010: administrator-only. The server re-checks organization/company scope and that both sides are final.

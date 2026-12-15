@@ -1,6 +1,7 @@
 import {APIError, failure, headers, readBody, respond} from '../_shared/registration-http.ts';
-import {authenticateAdmin} from '../_shared/admin-access.ts';
-import type {AnalysisFilters, ComparisonAxis} from '../_shared/admin-analysis-targets.ts';
+import {authenticateAdmin, readAll} from '../_shared/admin-access.ts';
+import {loadAnalysisTargets, type AnalysisFilters, type ComparisonAxis} from '../_shared/admin-analysis-targets.ts';
+import {readOfficialCompanies} from '../_shared/official-companies.ts';
 import type {TrendGranularity} from '../_shared/admin-analysis-periods.ts';
 import {loadAggregateReport} from '../_shared/admin-aggregate.ts';
 
@@ -52,7 +53,9 @@ export async function handleAdminAggregate(req: Request) {
   if (req.method !== 'GET' && req.method !== 'POST') return respond({error:'METHOD_NOT_ALLOWED'}, 405);
   try {
     const isPost = req.method === 'POST';
-    const {profile, admin, params} = await authenticateAdmin(req, isPost ? ['companyId'] : ['company','companyId']);
+    const {profile, admin, params} = await authenticateAdmin(req, isPost ? ['companyId','view'] : ['company','companyId']);
+    const candidateView = params.get('view') === 'candidates';
+    if (params.has('view') && !candidateView) throw new APIError('INVALID_REQUEST');
     if(params.has('company')&&params.has('companyId'))throw new APIError('INVALID_REQUEST',400);
     const analysisRequest = isPost ? await readAnalysisRequest(req) : undefined;
     let selectedCompany: {id:string,name:string}|null=null;
@@ -68,6 +71,18 @@ export async function handleAdminAggregate(req: Request) {
     if (params.has('company')) {
       company = (params.get('company') || '').trim();
       if (!company || company.length > 200) throw new APIError('INVALID_REQUEST', 400);
+    }
+    if (candidateView) {
+      const {filters, comparisonAxis, trendGranularity} = analysisRequest!;
+      if (filters.participantIds !== undefined || comparisonAxis || trendGranularity) throw new APIError('INVALID_REQUEST');
+      const org = profile.organization_id, companyId = selectedCompany?.id;
+      const {candidateRows, appliedFilters} = await loadAnalysisTargets(admin, org, {filters, companyId, includeLegacyCompanies:false, includeCandidates:true});
+      const companies = [...(await readOfficialCompanies(admin, org, companyId ? [companyId] : undefined)).values()];
+      const projects = await readAll(() => {
+        const query = admin.from('client_projects').select('id,name,company_id,status').eq('organization_id',org);
+        return companyId ? query.eq('company_id',companyId) : query;
+      }, 'id');
+      return respond({companyId:companyId ?? null, filters:appliedFilters, candidates:candidateRows, companies, projects});
     }
     const {companies, report, appliedFilters, targetCount, comparison, trend} = await loadAggregateReport(admin, profile.organization_id, {
       company, companyId:selectedCompany?.id, ...analysisRequest,

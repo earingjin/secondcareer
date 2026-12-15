@@ -20,7 +20,7 @@ export type AnalysisFilters = {
 export type ComparisonAxis = 'company' | 'project' | 'projectType' | 'industry';
 
 type Project = {id: string; name?: string; company_id: string; project_type: string; start_date: string; end_date: string};
-type Participant = {id: string; company_name: string | null; company_id?: string | null; project_id?: string | null};
+type Participant = {id: string; display_name?: string | null; company_name?: string | null; company_id?: string | null; project_id?: string | null};
 type Group = {key: string | null; label: string; ids: string[]};
 
 function idSet(values: readonly string[] | undefined) {
@@ -105,9 +105,9 @@ function buildComparison(axis: ComparisonAxis, participants: Participant[], {
 // The caller supplies the organization from authenticateAdmin and an already authorized fixed customer scope.
 // Filters apply to participant IDs before the caller selects the eligible population for each statistic.
 export async function loadAnalysisTargets(admin: any, organizationId: string, {
-  company = null, companyId = null, filters = {}, includeLegacyCompanies = true, preColumns, postColumns, comparisonAxis, trendGranularity,
+  company = null, companyId = null, filters = {}, includeLegacyCompanies = true, preColumns, postColumns, comparisonAxis, trendGranularity, includeCandidates = false,
 }: {company?: string | null; companyId?: string | null; filters?: AnalysisFilters; includeLegacyCompanies?: boolean; preColumns?: string; postColumns?: string;
-  comparisonAxis?: ComparisonAxis; trendGranularity?: TrendGranularity} = {}) {
+  comparisonAxis?: ComparisonAxis; trendGranularity?: TrendGranularity; includeCandidates?: boolean} = {}) {
   const companyIds = idSet(filters.companyIds), projectIds = idSet(filters.projectIds), participantIds = idSet(filters.participantIds);
   const types = filters.projectTypes && new Set(filters.projectTypes);
   const industries = filters.industries && new Set(filters.industries);
@@ -127,7 +127,7 @@ export async function loadAnalysisTargets(admin: any, organizationId: string, {
   const participantGroups = participantIds && company === null ? chunks([...participantIds].sort()) : [null];
   const needsCompanyNames = includeLegacyCompanies || company !== null;
   const needsCompanyIds = companyIds || needsProject || comparisonAxis === 'company';
-  const participantColumns = `id${needsCompanyNames ? ',company_name' : ''}${needsCompanyIds ? ',company_id' : ''}${needsProject ? ',project_id' : ''}`;
+  const participantColumns = `id${includeCandidates ? ',display_name' : ''}${needsCompanyNames ? ',company_name' : ''}${needsCompanyIds ? ',company_id' : ''}${needsProject ? ',project_id' : ''}`;
   for (const group of participantGroups) {
     const rows = await readAll(() => {
       const query = admin.from('participants').select(participantColumns).eq('organization_id', organizationId);
@@ -169,8 +169,8 @@ export async function loadAnalysisTargets(admin: any, organizationId: string, {
 
   let ids = candidates.map(p => p.id);
   const needsIndustry = industries || comparisonAxis === 'industry';
-  const preProjection = [preColumns, needsIndustry && 'industry:answers->reg->industry', period?.basis === 'pre' && 'submitted_at'].filter(Boolean).join(',');
-  const pre = preColumns !== undefined || needsIndustry || period?.basis === 'pre' ? await phaseRows(admin, ids, 'pre', preProjection) : new Map();
+  const preProjection = [preColumns, needsIndustry && 'industry:answers->reg->industry', (includeCandidates || period?.basis === 'pre') && 'submitted_at'].filter(Boolean).join(',');
+  const pre = preColumns !== undefined || preProjection ? await phaseRows(admin, ids, 'pre', preProjection) : new Map();
   ids = ids.filter(id => {
     const row = pre.get(id);
     if (period?.basis === 'pre' && !submittedIn(row, period)) return false;
@@ -216,5 +216,9 @@ export async function loadAnalysisTargets(admin: any, organizationId: string, {
     ...(participantIds && {participantSelectionCount: participantIds.size}),
     ...(period && {period: {startDate: period.startDate, endDate: period.endDate, basis: period.basis}}),
   };
-  return {ids, companies, pre, post, appliedFilters, comparison, trend};
+  const candidateRows = includeCandidates ? candidates.filter(p => selected.has(p.id)).map(p => {
+    const row = pre.get(p.id);
+    return {id:p.id, name:p.display_name || '이름 미등록', submittedAt:row?.status === 'submitted' ? row.submitted_at ?? null : null};
+  }) : undefined;
+  return {ids, companies, pre, post, appliedFilters, comparison, trend, candidateRows};
 }

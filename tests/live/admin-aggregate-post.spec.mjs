@@ -280,3 +280,50 @@ test('breakdowns require one permitted axis and a bounded valid trend period, pr
     expect(response.data.trend).toBeUndefined();
   }
 });
+
+test('candidate view lists only scoped, filtered people with names and pre submission dates, never answers or scores', async () => {
+  const h = seed();
+  const all = await post(h, {}, '?view=candidates');
+  expect(all.status).toBe(200);
+  expect(all.headers.get('cache-control')).toBe('no-store');
+  expect(all.data.companyId).toBeNull();
+  expect(all.data.candidates.map(c => c.id).sort()).toEqual([p1,p2,p3,p4,p5,p6,p7].sort());
+  expect(all.data.candidates.every(c => c.name === '개인 원문' && c.submittedAt === midnight)).toBe(true);
+  expect(all.data.companies.map(c => c.id).sort()).toEqual([a,b].sort());
+  expect(all.data.projects.map(p => p.id).sort()).toEqual([pa,pb].sort());
+  const text = JSON.stringify(all.data);
+  for (const word of ['01012341234','answers','pre-p','organization_id','other-org']) expect(text).not.toContain(word);
+  // Without an A9 filter the candidate read never projects answers.
+  const candidateReads = h.state.reads.filter(row => row.table === 'assessments');
+  expect(candidateReads.length).toBeGreaterThan(0);
+  expect(candidateReads.some(row => /answers/.test(row.columns))).toBe(false);
+  // The same filters used for analysis narrow the candidates; the count matches the later analysis target count.
+  const filters = {companyIds:[b],projectTypes:['outplacement'],industries:['금융'],period:day};
+  const narrowed = await post(h, filters, '?view=candidates');
+  expect(narrowed.data.candidates.map(c => c.id).sort()).toEqual([p2,p3,p4,p5,p6,p7].sort());
+  expect(narrowed.data.filters).toMatchObject({companyIds:[b],projectTypes:['outplacement'],industries:['금융'],period:{...day,basis:'pre'}});
+  expect((await post(h, filters)).data.targetCount).toBe(narrowed.data.candidates.length);
+  expect((await post(h, {companyIds:[a]}, '?view=candidates')).data.candidates.map(c => c.id)).toEqual([p1]);
+  expect((await post(h, {projectTypes:['corporate_consulting']}, '?view=candidates')).data.candidates).toEqual([]);
+  // A fixed customer scope narrows people, official companies and projects together.
+  const fixed = await post(h, {}, `?companyId=${a}&view=candidates`);
+  expect(fixed.data).toMatchObject({companyId:a,candidates:[{id:p1}]});
+  expect(fixed.data.companies.map(c => c.id)).toEqual([a]);
+  expect(fixed.data.projects.map(p => p.id)).toEqual([pa]);
+});
+
+test('candidate view keeps roles and request shape closed', async () => {
+  const h = seed();
+  h.state.tables.user_profiles.push({user_id:'manager-user',organization_id:ids.org,role:'company_manager'});
+  h.state.users['manager-user'] = {id:'manager-user',app_metadata:{}};
+  for (const [actor,status] of [[null,401],[ids.counselor,403],[ids.participant,403],['manager-user',403]]) {
+    expect((await post(h,{},'?view=candidates',actor)).status).toBe(status);
+  }
+  for (const [filters,query] of [[{participantIds:[p1]},'?view=candidates'],[{participantIds:[]},'?view=candidates'],
+    [{comparisonAxis:'company'},'?view=candidates'],[{trendGranularity:'month',period:day},'?view=candidates'],[{},'?view=other'],[{},'?view=candidates&view=candidates']]) {
+    expect((await post(h,filters,query)).status).toBe(400);
+  }
+  expect((await get(h,'?view=candidates')).status).toBe(400);
+  expect(await post(h,{companyIds:[foreignCompany]},'?view=candidates')).toMatchObject({status:403,data:{error:'FORBIDDEN'}});
+  expect((await post(h,{},`?companyId=${foreignCompany}&view=candidates`)).status).toBe(403);
+});

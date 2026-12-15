@@ -133,7 +133,7 @@ STEP 5 종료 시 확정 요구사항과 결정, 구현·검증 및 미검증 �
 | 5-C · 2026-12-15 | 구현·로컬 검증, 5-D 대기 | `supabase/functions/_shared/admin-analysis-targets.ts`, `supabase/functions/_shared/admin-aggregate.ts`, `tests/live/admin-analysis-targets.spec.mjs`, `tests/live/server-harness.cjs`, `docs/step5-workflow.md`, `docs/implementation-status.md`, `docs/development-plan.md` | 기존 44건 전부 통과. 새 합성 테스트 최종 8 통과·0 실패·0 미실행. 명령별 내역은 아래 참조. | 실제 PostgREST 투영·RLS·조직 경계·동시 조회 시점 일관성·대량 성능 미검증. | 5-D에서 외부 집계 API 조건 전달 및 접수·기존 제출 집계 분리. |
 | 5-D · 2026-12-15 | 구현·로컬 검증 | 아래 5-D 변경 파일 참조 | 기존 집계 44, 5-C 추출 8, 신규 POST 6, 로그인 접수·관리자 비교·STEP 4 후속 36건 통과. 무로그인 접수 차단 별도 2개 확인. | 무로그인 접수 전체 파일 로딩 차단. 실제 서버·DB 조회·RLS·동시성·대량 성능 및 실제 인쇄 장치 미검증. | 5-E 비교 축·기간 추이 연결 대기. |
 | 5-E · 2026-12-15 | 서버 구현·로컬 검증 | 아래 5-E 변경 파일 참조 | 5-E 신규 5건과 기존 집계·인쇄·필터 58건, 총 63건 통과. | 실제 DB 권한·동시성, 대량 데이터의 응답 크기와 성능 미검증. | 5-F에서 선택 조건·집단·추이와 빈 상태를 관리자 화면에 연결. |
-| 5-F | 미착수 | — | — | 화면·결과 계약 대기 | 관리자 조건 선택 및 결과 화면 연결 |
+| 5-F · 2026-12-15 | 구현·로컬 검증(미커밋 작업본, 서버 후보 조회는 미배포) | 아래 5-F 변경 파일 참조 | 집계·분석 대상 추출·관리자 화면·디렉터리·비교 영향 96건 통과, 종료 코드 0. | 실제 서버(Edge Function) 후보 조회 배포·실제 DB 권한·대량 후보 성능·실제 인쇄 장치·기준 캡처 영향 미검증. 사용자의 새 UX·비교 범위 확인 대기. | 5-G 직접 영향 회귀·권한 검증 |
 | 5-G | 미착수 | — | — | 구현 및 단계별 검증 대기 | 직접 영향 범위 검증 |
 | 5-H | 미착수 | — | — | 검증 결과·종료 승인 대기 | 핵심 문서 이관·임시 지침 정리 |
 
@@ -152,3 +152,10 @@ STEP 5 종료 시 확정 요구사항과 결정, 구현·검증 및 미검증 �
 
 - 서버는 `supabase/functions/secondcareer-admin-aggregate/index.ts`, `supabase/functions/_shared/admin-aggregate.ts`, `supabase/functions/_shared/admin-analysis-targets.ts`, 신규 `supabase/functions/_shared/admin-analysis-periods.ts`를 변경했다. 직접 영향 테스트는 `tests/live/admin-aggregate-post.spec.mjs`에 추가했다. 진행과 구현 근거는 `docs/step5-workflow.md`, `docs/development-plan.md`, `docs/implementation-status.md`에 반영했다.
 - `node node_modules/playwright/cli.js test 'tests/live/admin-(aggregate.*|analysis-targets)\.spec\.mjs' --global-timeout=240000 --reporter=dot`은 27.9초, 종료 코드 0, 63 통과·0 실패·0 미실행이다. 동명 공식 고객사, 크기가 다른 집단의 손계산 기대값과 9종 결과, 미분류·빈 집단, KST 기간 경계, 사업기간 중첩, 타 조직 차단과 기존 GET·POST·인쇄 호환을 확인했다. 실제 Supabase 및 대량 환경은 미검증이다.
+
+**5-F 변경 및 검증 (`92b3779` 기준 미커밋 작업본, Codex 중단 후 Claude Code가 인계·완료).**
+
+- 인계 시점: Codex가 구현을 거의 끝낸 상태였고 새 코드는 보존했다. 클라이언트는 `src/live/admin-analysis-view.js`(신규: 조건 입력, 후보 25명 단위 목록·체크박스, 집단·기간 표, 항목 탭, 인쇄 연결, 응답·조건 불일치 검사, 실행 번호로 오래된 응답 폐기), `src/live/api.js`(`adminAnalysis`), `src/live/app.js`(조직·고객사 화면 연결, 고객사 전환·탭 이동·로그아웃 시 상태 폐기), `src/live/admin-aggregate-view.js`(공용 `tabParts`, 분석 라벨·조건 인쇄 메타)를 변경했다. 서버는 `secondcareer-admin-aggregate/index.ts`에 `POST ?view=candidates`(관리자 전용, 후보 ID·이름·사전 제출일·공식 고객사·프로젝트 목록만 반환, `participantIds`·비교·추이 거부)와 `_shared/admin-analysis-targets.ts`의 후보 투영을 추가했다. 계산식·기존 응답 계약은 변경하지 않았다.
+- 인계 후 추가: 서버 후보 조회 테스트 2건(`tests/live/admin-aggregate-post.spec.mjs`: 범위·필터·건수 일치·응답 최소화, 역할·요청 형식·타 조직 차단)과 후보 조회 실패 화면 테스트 1건(`tests/live/admin-aggregate.spec.mjs`). Codex가 작성한 화면 테스트 3건(복합 선택·집단·추이·인쇄, 오래된 응답 폐기, 고객사 전환 중 요청 폐기)은 그대로 유지했다.
+- `node node_modules/@playwright/test/cli.js test 'tests/live/admin-(aggregate.*|analysis-targets|directory.*|company.*)\.spec\.mjs' tests/live/post-compare-admin-server.spec.mjs --reporter=dot`은 96 통과·0 실패·0 미실행, 46.6초, 종료 코드 0. legacy SHA-256 일치.
+- 한계: `?view=candidates`는 로컬 소스에만 있고 배포된 v16에는 없다(배포 전에는 실제 화면에서 후보 조회가 실패한다). 실제 Supabase 호출·배포·커밋은 하지 않았다. 화면 기준 캡처(`test:visual`)는 실행하지 않았으며 신규 화면만 추가해 기존 캡처 변경은 없다고 보지만 확인하지 않았다.

@@ -20,6 +20,7 @@ import {createIntakeLinkManager} from './admin-intake-link-manager.js';
 import {createAdminCounselors} from './admin-counselors.js';
 import {createAdminCompanies} from './admin-companies.js';
 import {adminAggregateView,adminAggregatePrintView,validAggregate,validCompanyAggregate} from './admin-aggregate-view.js';
+import {createAdminAnalysis} from './admin-analysis-view.js';
 import {managerDashboardView,validManagerProgress} from './company-manager-dashboard.js';
 import {esc,getPath,matchesOfficialCompany,setPath} from './fields.js';
 import {$,toast} from '../browser/dom.js';
@@ -108,7 +109,7 @@ async function loadCompanyDirectory(){
  catch(error){if(run!==companyDirectoryRun||selectedAdminCompany?.id!==id)return;companyDirectory={...companyDirectory,data:null,loading:false,message:error.message}}
  if(adminScope==='company'&&adminCompanyTab==='operations'&&!adminSub())paintDirectory(true);
 }
-function clearCompanyProgress(){clearCompanyDirectory();companyProgressRun++;companyProgress={data:null,loading:false,message:''};companyAggregateRun++;companyAggregate={data:null,loading:false,message:'',tab:'r1',companyId:null};clearAggregatePrint()}
+function clearCompanyProgress(){clearCompanyDirectory();companyProgressRun++;companyProgress={data:null,loading:false,message:''};companyAggregateRun++;companyAggregate={data:null,loading:false,message:'',tab:'r1',companyId:null};adminAnalysis.reset()}
 async function loadCompanyProgress(){
   if(profile?.role!=='admin'||mustChangePassword||!selectedAdminCompany)return;
   const id=selectedAdminCompany.id,run=++companyProgressRun;companyProgress={data:null,loading:true,message:''};render();
@@ -257,9 +258,25 @@ async function recheckManager(run,message){
     api.clear();reset();S.err='접근 권한이 해제되었거나 계정이 정지되었습니다. 다시 로그인해 주세요.';render();
   }
 }
+const adminAnalysis=createAdminAnalysis({api,clearPrint:clearAggregatePrint,repaint:paintAnalysis,print:printAnalysis});
+function aggregateScreen(state,companyId=null){
+  return adminAnalysis.view(companyId)??adminAggregateView(state,{showAnalysis:true});
+}
+function paintAnalysis(){
+  if(adminScope==='company'){
+    const view=$('.admin-company-view');
+    if(view&&adminCompanyTab==='aggregate'&&!adminSub())view.innerHTML=aggregateScreen(companyAggregate,selectedAdminCompany?.id);
+  }else paintAggregate();
+}
+function printAnalysis(data){
+  clearAggregatePrint();
+  const el=document.createElement('div');el.id='admin-aggregate-print';el.hidden=true;el.innerHTML=adminAggregatePrintView(data,{organizationName});
+  document.body.appendChild(el);document.body.classList.add('agg-printing');window.addEventListener('afterprint',clearAggregatePrint,{once:true});
+  try{window.print()}catch{clearAggregatePrint()}
+}
 function paintAggregate(){
   const el=$('#admin-aggregate');if(!el)return;
-  el.innerHTML=adminAggregateView(aggregate);
+  el.innerHTML=aggregateScreen(aggregate);
   if(busy)el.querySelectorAll('button,select').forEach(e=>e.disabled=true);
 }
 async function loadAggregate(company=null){
@@ -282,7 +299,7 @@ async function loadCompanyAggregate(){
   try{const data=await api.adminCompanyAggregate(id);if(run!==companyAggregateRun||selectedAdminCompany?.id!==id)return;if(!validCompanyAggregate(data,id))throw Error('선택한 고객사의 통합 분석 응답을 확인하지 못했습니다.');companyAggregate={...companyAggregate,data,loading:false}}
   catch(error){if(run!==companyAggregateRun||selectedAdminCompany?.id!==id)return;companyAggregate={...companyAggregate,data:null,loading:false,message:error.message}}
   const view=$('.admin-company-view');
-  if(view&&adminCompanyTab==='aggregate'&&!adminSub())view.innerHTML=adminAggregateView(companyAggregate);
+  if(view&&adminCompanyTab==='aggregate'&&!adminSub())view.innerHTML=aggregateScreen(companyAggregate,id);
 }
 function printCompanyAggregate(){
   const id=selectedAdminCompany?.id,data=companyAggregate.data;clearAggregatePrint();
@@ -835,7 +852,7 @@ function render(){
       <div class="admin-company-heading"><h2>${esc(selectedAdminCompany.name)}</h2><span class="admin-status-chip">운영 상태 · ${selectedAdminCompany.status==='active'?'활성':'비활성'}</span></div>
       <nav class="admin-company-tabs" aria-label="고객사 운영 메뉴">${companyTabs.map(([id,label])=>`<button type="button" data-company-dashboard-tab="${id}" aria-pressed="${adminCompanyTab===id}">${label}</button>`).join('')}</nav>
       <section class="admin-company-view" aria-live="polite">
-        ${adminCompanyTab==='progress'?adminCompanyProgressView(companyProgress):adminCompanyTab==='operations'?adminCompanyDirectoryView(companyDirectory):adminAggregateView(companyAggregate)}
+        ${adminCompanyTab==='progress'?adminCompanyProgressView(companyProgress):adminCompanyTab==='operations'?adminCompanyDirectoryView(companyDirectory):aggregateScreen(companyAggregate,selectedAdminCompany.id)}
       </section></section></div>`;
   }
   else if(profile.role==='admin')html=`<div class="wrap admin-workspace">
@@ -845,7 +862,7 @@ function render(){
     <section class="card sec noprint" id="admin-companies"></section>
     <section class="card sec noprint" id="admin-counselors"></section>
     <section class="card sec" id="admin-progress" aria-label="진단 진행 현황">${adminProgressView(progress)}</section>
-    <section class="card sec" id="admin-aggregate" aria-label="통합 분석보고서">${adminAggregateView(aggregate)}</section>
+    <section class="card sec" id="admin-aggregate" aria-label="통합 분석보고서">${aggregateScreen(aggregate)}</section>
     <section id="admin-assessment-url">
       <h2>진단 링크 관리</h2>
       <section class="card sec admin-intake-section" data-intake-settings></section>
@@ -986,6 +1003,7 @@ $('#app').addEventListener('click',event=>{
   if(event.target.closest('[data-company-directory-refresh]')&&!companyDirectory.loading)void loadCompanyDirectory();
   const button=event.target.closest('[data-company-dashboard-tab]');
   if(!button||button.disabled||button.dataset.companyDashboardTab===adminCompanyTab)return;
+  if(adminCompanyTab==='aggregate')adminAnalysis.reset();
   adminCompanyTab=button.dataset.companyDashboardTab;
   if(adminCompanyTab==='operations'&&!companyDirectory.data&&!companyDirectory.loading)void loadCompanyDirectory();
   else if(adminCompanyTab==='aggregate'&&!companyAggregate.data&&!companyAggregate.loading)void loadCompanyAggregate();
@@ -1011,6 +1029,25 @@ $('#app').addEventListener('click',event=>{
   const button=event.target.closest('[data-admin-report]');
   if(!button||button.disabled||busy||profile?.role!=='admin')return;
   openAdminReport(button.dataset.adminReport,button.dataset.kind);
+});
+$('#app').addEventListener('click',event=>{
+  const button=event.target.closest('[data-analysis-open], [data-analysis-action], [data-analysis-detail], [data-analysis-tab]');
+  if(!button||profile?.role!=='admin'||busy||mustChangePassword)return;
+  if(button.hasAttribute('data-analysis-open')){
+    if(adminScope==='company'&&selectedAdminCompany&&adminCompanyTab==='aggregate'){
+      companyAggregateRun++;companyAggregate={...companyAggregate,data:null,loading:false};adminAnalysis.open(selectedAdminCompany.id);
+    }else if(adminScope==='organization'){
+      aggregateRun++;aggregate={...aggregate,data:null,loading:false};adminAnalysis.open(null);
+    }
+  }else if(button.closest('[data-analysis-workspace]'))adminAnalysis.click(button);
+});
+$('#app').addEventListener('change',event=>{
+  const input=event.target.closest('[data-analysis-field], [data-analysis-person], [data-analysis-selection]');
+  if(!input||profile?.role!=='admin'||busy||mustChangePassword)return;
+  adminAnalysis.change(input);
+  const key=['analysisField','analysisPerson','analysisSelection'].find(k=>k in input.dataset);
+  const replacements=$('#app').querySelectorAll('[data-analysis-field], [data-analysis-person], [data-analysis-selection]');
+  [...replacements].find(el=>el.dataset[key]===input.dataset[key])?.focus({preventScroll:true});
 });
 $('#app').addEventListener('click',event=>{
   const button=event.target.closest('[data-admin-aggregate="load"]');
