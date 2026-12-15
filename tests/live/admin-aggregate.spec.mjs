@@ -275,6 +275,112 @@ test.describe('admin aggregate screen',()=>{
     await expect(box.locator('[data-analysis-person]').first()).toHaveAttribute('aria-label','테스트 3 선택');
   });
 
+  // 5-G: 130 people cross the 100-row server page and span six 25-row screen pages.
+  function crowdFixture(total=130){
+    const fx=analysisFixture(), t=fx.h.state.tables, source=t.participants[0];
+    const rows=t.assessments.filter(r=>r.participant_id===source.id);
+    for(let k=3;k<total;k++){
+      const id=crypto.randomUUID();
+      t.participants.push({...source,id,auth_user_id:'u-'+id,display_name:`테스트 ${k+1}`});
+      for(const row of rows)t.assessments.push({...structuredClone(row),id:`${row.phase}-${id}`,participant_id:id});
+    }
+    t.participants.forEach((p,k)=>{for(const row of t.assessments.filter(r=>r.participant_id===p.id))row.submitted_at=new Date(Date.UTC(2026,0,1)+k*3600e3).toISOString()});
+    return fx;
+  }
+
+  test('5-G selection survives page changes across 130 candidates and matches the analysed count',async({page})=>{
+    const {h}=crowdFixture();await open(page,h);await login(page);
+    await sec(page).getByRole('button',{name:'조건별 통합 분석',exact:true}).click();
+    const box=sec(page).locator('[data-analysis-workspace]'), people=box.locator('[data-analysis-person]');
+    await expect(box).toContainText('후보 130명 · 선택 0명');
+    await expect(people).toHaveCount(25);
+    await expect(people.first()).toHaveAttribute('aria-label','테스트 130 선택');
+    await box.getByRole('checkbox',{name:'테스트 130 선택'}).check();
+    const next=box.getByRole('button',{name:'다음 후보'});
+    for(let i=0;i<5;i++)await next.click();
+    await expect(people).toHaveCount(5);await expect(next).toBeDisabled();
+    await expect(box.getByRole('checkbox',{name:'테스트 1 선택'})).not.toBeChecked();
+    await box.getByRole('checkbox',{name:'테스트 1 선택'}).check();
+    await expect(box).toContainText('후보 130명 · 선택 2명');
+    for(let i=0;i<5;i++)await box.getByRole('button',{name:'이전 후보'}).click();
+    await expect(box.getByRole('checkbox',{name:'테스트 130 선택'})).toBeChecked();
+    await box.getByRole('button',{name:'조건으로 분석'}).click();
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 2명');
+    // The same people stay selected through a re-analysis, but changing a filter drops the selection and returns to page one.
+    await box.locator('[data-analysis-field="projectTypes"]').selectOption('reemployment');
+    await box.getByRole('button',{name:'분석 후보 조회'}).click();
+    // The unassigned third person has no project, so the type filter leaves 129 of the 130.
+    await expect(box).toContainText('후보 129명 · 선택 0명');
+    await expect(people).toHaveCount(25);
+    // Without "selected only", every candidate is analysed; an explicit empty selection analyses nobody.
+    await box.getByRole('checkbox',{name:'선택한 내담자만 분석'}).uncheck();
+    await box.getByRole('button',{name:'조건으로 분석'}).click();
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 129명');
+    await box.getByRole('checkbox',{name:'선택한 내담자만 분석'}).check();
+    await box.getByRole('button',{name:'조건으로 분석'}).click();
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 0명');
+  });
+
+  test('5-G empty populations explain themselves and a lost admin role discards figures and printing',async({page})=>{
+    const {h}=analysisFixture();await open(page,h);await login(page);
+    await sec(page).getByRole('button',{name:'조건별 통합 분석',exact:true}).click();
+    const box=sec(page).locator('[data-analysis-workspace]');
+    await expect(box.locator('[data-analysis-person]')).toHaveCount(3);
+    await page.evaluate(()=>{window.print=()=>{}});
+    // No candidate matches this type: analysis and print both stay coherent and show no invented figures.
+    await box.locator('[data-analysis-field="projectTypes"]').selectOption('corporate_consulting');
+    await box.getByRole('button',{name:'분석 후보 조회'}).click();
+    await expect(box).toContainText('후보 0명');await expect(box).toContainText('해당 조건의 후보가 없습니다.');
+    await box.getByRole('checkbox',{name:'선택한 내담자만 분석'}).uncheck();
+    await box.getByRole('button',{name:'조건으로 분석'}).click();
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 0명 · 유효 사전 0명 · 사전·사후 0명 · 만족도 0명');
+    await expect(box.locator('[data-agg-empty], [data-agg-base]').first()).toBeVisible();
+    await expect(box).not.toContainText(/NaN|undefined|null/);
+    await box.getByRole('button',{name:'통합 결과 인쇄'}).click();
+    await expect(page.locator('#admin-aggregate-print [data-aggp]')).toHaveCount(9);
+    await expect(page.locator('#admin-aggregate-print')).not.toContainText(/NaN|undefined|null/);
+    // The server no longer treats this account as an administrator: the next analysis fails and removes the old print copy.
+    h.state.tables.user_profiles.find(r=>r.user_id===ids.admin).role='counselor';
+    await box.getByRole('button',{name:'조건으로 분석'}).click();
+    await expect(box.locator('[data-analysis-count]')).toHaveCount(0);
+    await expect(page.locator('#admin-aggregate-print')).toHaveCount(0);
+    await expect(box.getByRole('button',{name:'통합 결과 인쇄'})).toBeDisabled();
+    await expect(box.getByRole('status')).not.toHaveText('');
+  });
+
+  test('5-G conditioned print keeps names out, carries the condition summary and fits A4 pages',async({page})=>{
+    const {h,a,project}=analysisFixture();await open(page,h);await login(page);
+    await sec(page).getByRole('button',{name:'조건별 통합 분석',exact:true}).click();
+    const box=sec(page).locator('[data-analysis-workspace]');
+    await box.locator('[data-analysis-field="companyIds"]').selectOption(a);
+    await box.locator('[data-analysis-field="comparisonAxis"]').selectOption('project');
+    await box.getByRole('button',{name:'분석 후보 조회'}).click();
+    await expect(box.locator('[data-analysis-person]')).toHaveCount(2);
+    await box.getByRole('checkbox',{name:'선택한 내담자만 분석'}).check();
+    await box.getByRole('checkbox',{name:'테스트 1 선택'}).check();
+    await box.getByRole('button',{name:'조건으로 분석'}).click();
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 1명');
+    await page.evaluate(()=>{window.print=()=>{}});
+    await box.getByRole('button',{name:'통합 결과 인쇄'}).click();
+    const root=page.locator('#admin-aggregate-print');
+    await expect(root.locator('[data-aggp-meta="분석 조건"]')).toContainText('공식 고객사 A');
+    await expect(root.locator('[data-aggp-meta="분석 조건"]')).toContainText('선택 내담자 1명');
+    await expect(root.locator('[data-aggp-meta="기준 인원"]')).toContainText('사전·사후 참여자 1명');
+    const viewport=page.viewportSize();await page.setViewportSize({width:733,height:1000});await page.emulateMedia({media:'print'});
+    const layout=await page.evaluate(()=>{
+      const el=document.getElementById('admin-aggregate-print'),box=el.getBoundingClientRect(),over=[];
+      for(const n of el.querySelectorAll('*')){const r=n.getBoundingClientRect();if(r.width&&r.right>box.right+0.5)over.push(n.tagName+'.'+n.className)}
+      return {over,app:getComputedStyle(document.getElementById('app')).display,shown:getComputedStyle(el).display,text:el.innerText};
+    });
+    const pdf=await page.pdf({preferCSSPageSize:true,printBackground:true});
+    await page.emulateMedia({media:null});await page.setViewportSize(viewport);
+    expect(layout).toMatchObject({over:[],app:'none',shown:'block'});
+    for(const word of ['테스트 1','테스트 2','테스트 3','01012341234','NaN','undefined'])expect(layout.text).not.toContain(word);
+    expect((pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g)||[]).length).toBeGreaterThanOrEqual(9);
+    await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
+    await expect(root).toHaveCount(0);
+  });
+
   test('a failed candidate lookup shows the error and offers no analysis or printing',async({page})=>{
     const {h}=analysisFixture();await open(page,h,{aggregateStatus:503});await login(page);
     await sec(page).getByRole('button',{name:'조건별 통합 분석',exact:true}).click();

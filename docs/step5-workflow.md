@@ -133,8 +133,8 @@ STEP 5 종료 시 확정 요구사항과 결정, 구현·검증 및 미검증 �
 | 5-C · 2026-12-15 | 구현·로컬 검증, 5-D 대기 | `supabase/functions/_shared/admin-analysis-targets.ts`, `supabase/functions/_shared/admin-aggregate.ts`, `tests/live/admin-analysis-targets.spec.mjs`, `tests/live/server-harness.cjs`, `docs/step5-workflow.md`, `docs/implementation-status.md`, `docs/development-plan.md` | 기존 44건 전부 통과. 새 합성 테스트 최종 8 통과·0 실패·0 미실행. 명령별 내역은 아래 참조. | 실제 PostgREST 투영·RLS·조직 경계·동시 조회 시점 일관성·대량 성능 미검증. | 5-D에서 외부 집계 API 조건 전달 및 접수·기존 제출 집계 분리. |
 | 5-D · 2026-12-15 | 구현·로컬 검증 | 아래 5-D 변경 파일 참조 | 기존 집계 44, 5-C 추출 8, 신규 POST 6, 로그인 접수·관리자 비교·STEP 4 후속 36건 통과. 무로그인 접수 차단 별도 2개 확인. | 무로그인 접수 전체 파일 로딩 차단. 실제 서버·DB 조회·RLS·동시성·대량 성능 및 실제 인쇄 장치 미검증. | 5-E 비교 축·기간 추이 연결 대기. |
 | 5-E · 2026-12-15 | 서버 구현·로컬 검증 | 아래 5-E 변경 파일 참조 | 5-E 신규 5건과 기존 집계·인쇄·필터 58건, 총 63건 통과. | 실제 DB 권한·동시성, 대량 데이터의 응답 크기와 성능 미검증. | 5-F에서 선택 조건·집단·추이와 빈 상태를 관리자 화면에 연결. |
-| 5-F · 2026-12-15 | 구현·로컬 검증(미커밋 작업본, 서버 후보 조회는 미배포) | 아래 5-F 변경 파일 참조 | 집계·분석 대상 추출·관리자 화면·디렉터리·비교 영향 96건 통과, 종료 코드 0. | 실제 서버(Edge Function) 후보 조회 배포·실제 DB 권한·대량 후보 성능·실제 인쇄 장치·기준 캡처 영향 미검증. 사용자의 새 UX·비교 범위 확인 대기. | 5-G 직접 영향 회귀·권한 검증 |
-| 5-G | 미착수 | — | — | 구현 및 단계별 검증 대기 | 직접 영향 범위 검증 |
+| 5-F · 2026-12-15 | 구현·로컬 검증. `0c60d7e` 커밋, 후보 조회 포함 v17 배포 | 아래 5-F 변경 파일 참조 | 집계·분석 대상 추출·관리자 화면·디렉터리·비교 영향 96건 통과, 종료 코드 0. | 실제 인증 API 호출·통계 수치·DB 권한·대량 후보 성능·실제 인쇄 장치·기준 캡처 영향 미검증. 사용자의 새 UX·비교 범위 확인 대기. | 5-G 직접 영향 회귀·권한 검증 |
+| 5-G · 2026-12-15 | 로컬 검증 완료(제품 결함 없음, 테스트 3건 추가). 실환경 검증 미완료 | `tests/live/admin-aggregate.spec.mjs` | 직접 영향 131 통과·0 실패, 종료 코드 0, 49.3초. 아래 5-G 절 참조. | 실제 인증 API·통계 수치·DB 권한·대량 성능·실제 인쇄 장치·기준 캡처 미검증. 5-G 종료 판정은 사용자 승인 대기. | 승인 후 5-H 종료 검토 |
 | 5-H | 미착수 | — | — | 검증 결과·종료 승인 대기 | 핵심 문서 이관·임시 지침 정리 |
 
 5-C 검증은 `a30de6c` 기준 변경 작업본에서 수행했다. `npx.cmd`는 경로 오류로 실행되지 않아 설치된 Playwright CLI를 Node로 실행했다.
@@ -158,4 +158,13 @@ STEP 5 종료 시 확정 요구사항과 결정, 구현·검증 및 미검증 �
 - 인계 시점: Codex가 구현을 거의 끝낸 상태였고 새 코드는 보존했다. 클라이언트는 `src/live/admin-analysis-view.js`(신규: 조건 입력, 후보 25명 단위 목록·체크박스, 집단·기간 표, 항목 탭, 인쇄 연결, 응답·조건 불일치 검사, 실행 번호로 오래된 응답 폐기), `src/live/api.js`(`adminAnalysis`), `src/live/app.js`(조직·고객사 화면 연결, 고객사 전환·탭 이동·로그아웃 시 상태 폐기), `src/live/admin-aggregate-view.js`(공용 `tabParts`, 분석 라벨·조건 인쇄 메타)를 변경했다. 서버는 `secondcareer-admin-aggregate/index.ts`에 `POST ?view=candidates`(관리자 전용, 후보 ID·이름·사전 제출일·공식 고객사·프로젝트 목록만 반환, `participantIds`·비교·추이 거부)와 `_shared/admin-analysis-targets.ts`의 후보 투영을 추가했다. 계산식·기존 응답 계약은 변경하지 않았다.
 - 인계 후 추가: 서버 후보 조회 테스트 2건(`tests/live/admin-aggregate-post.spec.mjs`: 범위·필터·건수 일치·응답 최소화, 역할·요청 형식·타 조직 차단)과 후보 조회 실패 화면 테스트 1건(`tests/live/admin-aggregate.spec.mjs`). Codex가 작성한 화면 테스트 3건(복합 선택·집단·추이·인쇄, 오래된 응답 폐기, 고객사 전환 중 요청 폐기)은 그대로 유지했다.
 - `node node_modules/@playwright/test/cli.js test 'tests/live/admin-(aggregate.*|analysis-targets|directory.*|company.*)\.spec\.mjs' tests/live/post-compare-admin-server.spec.mjs --reporter=dot`은 96 통과·0 실패·0 미실행, 46.6초, 종료 코드 0. legacy SHA-256 일치.
-- 한계: `?view=candidates`는 로컬 소스에만 있고 배포된 v16에는 없다(배포 전에는 실제 화면에서 후보 조회가 실패한다). 실제 Supabase 호출·배포·커밋은 하지 않았다. 화면 기준 캡처(`test:visual`)는 실행하지 않았으며 신규 화면만 추가해 기존 캡처 변경은 없다고 보지만 확인하지 않았다.
+- 한계: 이 절의 검증은 로컬 모의 서버 기준이다. 실제 Supabase 호출·배포는 하지 않았다. 배포 이력은 아래 5-G 절 참조. 화면 기준 캡처(`test:visual`)는 실행하지 않았으며 신규 화면만 추가해 기존 캡처 변경은 없다고 보지만 확인하지 않았다.
+
+**배포 이력(ChatGPT 보고, 이 세션에서 직접 확인하지 않음).** 5-E까지의 통계 백엔드는 `92b3779` 기준 `secondcareer-admin-aggregate` v16으로 배포되었고 배포 소스 18개 파일의 일치를 확인했다. 5-F의 후보 조회(`?view=candidates`)를 포함한 `0c60d7e` 기준 v17이 배포되었고, 배포 소스 18개 파일의 GitHub 원본 일치와 기존 DB 구조·사후 링크 차단 제약 유지를 확인했다. 실제 인증 API 호출과 통계 수치 검증은 아직 수행되지 않았다.
+
+**5-G 검증 (`0c60d7e` 기준 작업본).**
+
+- 7절 항목과 기존 테스트를 대조해 누락된 것만 보충했다. 기존 근거: 9종 기준선·독립 기대값(5-A·5-D), 복합 필터·동명·중복·교집합 없음·고정 고객사 오류·A9 모집단(5-C·5-D), 집단·기간·경계·중첩(5-E), 역할·타 조직·최소 응답과 후보 조회 권한(5-D~5-F), 접수 플래그 조합(5-D), 오래된 응답·고객사 전환·오류(5-F).
+- 신규 3건은 `tests/live/admin-aggregate.spec.mjs`에 추가했다. (1) 130명 후보(서버 100행 페이지 경계, 화면 6쪽)에서 쪽 이동 후 선택 유지, 선택 2명이 분석 대상 2명과 일치, 필터 변경 시 선택 초기화, 선택 없음은 0명 분석, 전체 대상은 129명(프로젝트 없는 1명은 유형 필터에서 제외). (2) 빈 후보·0명 분석과 인쇄가 NaN·undefined 없이 표시되고, 분석 중 관리자 권한을 잃으면 응답이 거부되어 이전 결과와 인쇄본이 제거됨. (3) 조건 적용 인쇄가 조건 요약·기준 인원을 담고 이름·전화번호를 담지 않으며 A4 인쇄 폭을 넘지 않고 PDF 9쪽 이상으로 생성됨. 첫 실행의 2건 실패(위 (1)·(3))는 테스트 기대값 오류(129명, 사전진단 완료자 0명)였고 제품 코드는 변경하지 않았다.
+- `node node_modules/@playwright/test/cli.js test 'tests/live/(admin-(aggregate.*|analysis-targets|directory.*|company.*)|post-(draft-server|compare-admin-server|step4-followup-server))\.spec\.mjs' --reporter=dot`은 131 통과·0 실패·0 미실행, 49.3초, 종료 코드 0. legacy SHA-256 일치.
+- 미수행: `post-link-server` 포함 명령(esbuild 상위 디렉터리 제한으로 로딩 불가, 5-D 기록과 동일), `test:visual` 캡처, 실제 서버·DB·인쇄 장치. 한 번에 약 1,700명을 넘게 직접 선택하면 요청 본문 64 KiB 제한으로 400이 되며 화면에 오류가 표시된다(대량 선택 UX는 미결정).
