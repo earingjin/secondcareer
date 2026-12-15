@@ -5,7 +5,7 @@
 -- 적용 순서(요약, 상세는 database-design.md C-01):
 --   1) supabase/checks/c01-counselor-details-preflight.sql (읽기 전용) 결과 검토
 --   2) 격리 시험 DB 또는 승인된 테스트 환경에서 이 파일 실행 -> supabase/checks/c01-counselor-details-verify.sql
---   3) 통과 후 운영 적용은 별도 승인. Edge(6-C2-2)는 DB 적용·검증 뒤에 배포한다.
+--   3) 통과 후 운영 적용은 별도 승인. 후속 Edge는 DB 적용·검증 뒤에 배포한다.
 -- 복구: supabase/proposals/c01-counselor-details.rollback.sql (개인정보가 담긴 행은 삭제하지 않는다).
 --
 -- 호환성(추가만 한다. 기존 데이터·권한·함수를 삭제·변경·확대하지 않는다):
@@ -81,9 +81,9 @@ $uniq$;
 create table public.counselor_details(
   user_id uuid primary key,
   organization_id uuid not null,
-  role text not null default 'counselor' check(role='counselor'),
-  phone text check(phone ~ '^\+?[0-9]{8,15}$'),
-  contact_email text check(char_length(contact_email)<=254 and contact_email=pg_catalog.lower(contact_email)
+  role text not null default 'counselor' constraint counselor_details_role_check check(role='counselor'),
+  phone text constraint counselor_details_phone_check check(phone ~ '^\+?[0-9]{8,15}$'),
+  contact_email text constraint counselor_details_contact_email_check check(char_length(contact_email)<=254 and contact_email=pg_catalog.lower(contact_email)
     and contact_email ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'),
   source_request_id uuid unique references public.counselor_registration_requests(id) on update restrict on delete restrict,
   created_at timestamptz not null default pg_catalog.now(),
@@ -119,8 +119,8 @@ grant update(phone,contact_email) on table public.counselor_details to service_r
 -- 개인정보는 Auth 호출 전에 예약 행에 남아야 결과 불명확 시 같은 요청으로 이어갈 수 있다. 완료되면 같은 트랜잭션에서 NULL로 지워
 -- counselor_details와 중복 보관하지 않는다(CHECK가 완료 행의 개인정보 잔존을 막는다).
 alter table public.counselor_registration_requests
-  add column contact_phone text check(contact_phone ~ '^\+?[0-9]{8,15}$'),
-  add column contact_email text check(char_length(contact_email)<=254 and contact_email=pg_catalog.lower(contact_email)
+  add column contact_phone text constraint counselor_registration_requests_contact_phone_check check(contact_phone ~ '^\+?[0-9]{8,15}$'),
+  add column contact_email text constraint counselor_registration_requests_contact_email_check check(char_length(contact_email)<=254 and contact_email=pg_catalog.lower(contact_email)
     and contact_email ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'),
   add column contact_provided boolean not null default false,
   add constraint counselor_registration_requests_contact_state_check check(
@@ -175,23 +175,80 @@ revoke all on function public.secondcareer_complete_counselor_registration_v2(uu
 grant execute on function public.secondcareer_complete_counselor_registration_v2(uuid,uuid,text) to service_role;
 
 -- ---------------------------------------------------------------- 5. 적용 직후 자체 점검(실패하면 전체 롤백)
+-- 복수 권한은 has_*_privilege에 묶어 넣지 않고 하나씩 검사한다(묶으면 하나라도 있으면 true가 된다).
+-- PUBLIC 권한은 has_*_privilege가 아니라 ACL(grantee=0)로 확인한다. 기본 ACL(NULL)은 acldefault로 풀어서 본다.
 do $post$
+declare
+  priv text; col text; rl text;
+  tbl regclass; fn regprocedure;
 begin
-  if not (select relrowsecurity from pg_catalog.pg_class where oid='public.counselor_details'::regclass)
-     or pg_catalog.has_table_privilege('anon','public.counselor_details','SELECT,INSERT,UPDATE,DELETE')
-     or pg_catalog.has_table_privilege('authenticated','public.counselor_details','SELECT,INSERT,UPDATE,DELETE')
-     or pg_catalog.has_table_privilege('public','public.counselor_details','SELECT,INSERT,UPDATE,DELETE')
-     or pg_catalog.has_table_privilege('service_role','public.counselor_details','DELETE')
-     or not pg_catalog.has_table_privilege('service_role','public.counselor_details','SELECT,INSERT')
-     or pg_catalog.has_function_privilege('anon','public.secondcareer_complete_counselor_registration_v2(uuid,uuid,text)','EXECUTE')
-     or pg_catalog.has_function_privilege('authenticated','public.secondcareer_complete_counselor_registration_v2(uuid,uuid,text)','EXECUTE')
-     or not pg_catalog.has_function_privilege('service_role','public.secondcareer_complete_counselor_registration_v2(uuid,uuid,text)','EXECUTE') then
-    raise exception 'C01_POST_CHECK_FAILED: permissions differ from the reviewed contract';
+  foreach tbl in array array['public.counselor_details'::regclass,'public.counselor_registration_requests'::regclass] loop
+    -- PUBLIC: 표 ACL과 열 ACL 모두 비어 있어야 한다.
+    if exists(select 1 from pg_catalog.pg_class c,pg_catalog.aclexplode(coalesce(c.relacl,pg_catalog.acldefault('r',c.relowner))) a
+              where c.oid=tbl and a.grantee=0)
+       or exists(select 1 from pg_catalog.pg_attribute t,pg_catalog.aclexplode(t.attacl) a
+              where t.attrelid=tbl and t.attacl is not null and a.grantee=0) then
+      raise exception 'C01_POST_CHECK_FAILED: PUBLIC holds privileges on %',tbl;
+    end if;
+  end loop;
+  if not (select relrowsecurity from pg_catalog.pg_class where oid='public.counselor_details'::regclass) then
+    raise exception 'C01_POST_CHECK_FAILED: RLS is off on counselor_details';
   end if;
-  -- 요청 표의 anon·authenticated 권한은 변경 전과 같아야 하며 새 열도 읽을 수 없어야 한다.
-  if pg_catalog.has_column_privilege('anon','public.counselor_registration_requests','contact_phone','SELECT,INSERT,UPDATE')
-     or pg_catalog.has_column_privilege('authenticated','public.counselor_registration_requests','contact_email','SELECT,INSERT,UPDATE') then
-    raise exception 'C01_POST_CHECK_FAILED: client roles can access the new personal data columns';
+  -- anon·authenticated: counselor_details 표 권한과 개인정보 열 권한을 하나씩, 요청 표의 새 개인정보 열도 하나씩.
+  foreach rl in array array['anon','authenticated'] loop
+    foreach priv in array array['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'] loop
+      if pg_catalog.has_table_privilege(rl,'public.counselor_details',priv) then
+        raise exception 'C01_POST_CHECK_FAILED: % has % on counselor_details',rl,priv;
+      end if;
+    end loop;
+    foreach col in array array['phone','contact_email','user_id','organization_id'] loop
+      foreach priv in array array['SELECT','INSERT','UPDATE','REFERENCES'] loop
+        if pg_catalog.has_column_privilege(rl,'public.counselor_details',col,priv) then
+          raise exception 'C01_POST_CHECK_FAILED: % has column % on counselor_details.%',rl,priv,col;
+        end if;
+      end loop;
+    end loop;
+    foreach col in array array['contact_phone','contact_email','contact_provided'] loop
+      foreach priv in array array['SELECT','INSERT','UPDATE','REFERENCES'] loop
+        if pg_catalog.has_column_privilege(rl,'public.counselor_registration_requests',col,priv) then
+          raise exception 'C01_POST_CHECK_FAILED: % has column % on counselor_registration_requests.%',rl,priv,col;
+        end if;
+      end loop;
+    end loop;
+  end loop;
+  -- service_role 최소 권한: 표는 SELECT·INSERT만, 열 UPDATE는 phone·contact_email만.
+  foreach priv in array array['UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'] loop
+    if pg_catalog.has_table_privilege('service_role','public.counselor_details',priv) then
+      raise exception 'C01_POST_CHECK_FAILED: service_role has table-level % on counselor_details',priv;
+    end if;
+  end loop;
+  foreach priv in array array['SELECT','INSERT'] loop
+    if not pg_catalog.has_table_privilege('service_role','public.counselor_details',priv) then
+      raise exception 'C01_POST_CHECK_FAILED: service_role lacks % on counselor_details',priv;
+    end if;
+  end loop;
+  foreach col in array array['user_id','organization_id','role','source_request_id','created_at','updated_at'] loop
+    if pg_catalog.has_column_privilege('service_role','public.counselor_details',col,'UPDATE') then
+      raise exception 'C01_POST_CHECK_FAILED: service_role can update counselor_details.%',col;
+    end if;
+  end loop;
+  foreach col in array array['phone','contact_email'] loop
+    if not pg_catalog.has_column_privilege('service_role','public.counselor_details',col,'UPDATE') then
+      raise exception 'C01_POST_CHECK_FAILED: service_role cannot update counselor_details.%',col;
+    end if;
+  end loop;
+  -- 함수: PUBLIC은 ACL로, anon·authenticated는 개별로, service_role은 v2 실행만.
+  foreach fn in array array['public.secondcareer_complete_counselor_registration_v2(uuid,uuid,text)'::regprocedure,
+                            'public.secondcareer_counselor_details_guard()'::regprocedure] loop
+    if exists(select 1 from pg_catalog.pg_proc p,pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
+              where p.oid=fn and a.grantee=0 and a.privilege_type='EXECUTE')
+       or pg_catalog.has_function_privilege('anon',fn,'EXECUTE') or pg_catalog.has_function_privilege('authenticated',fn,'EXECUTE') then
+      raise exception 'C01_POST_CHECK_FAILED: client roles or PUBLIC can execute %',fn;
+    end if;
+  end loop;
+  if not pg_catalog.has_function_privilege('service_role','public.secondcareer_complete_counselor_registration_v2(uuid,uuid,text)','EXECUTE')
+     or pg_catalog.has_function_privilege('service_role','public.secondcareer_counselor_details_guard()','EXECUTE') then
+    raise exception 'C01_POST_CHECK_FAILED: service_role function privileges differ from the reviewed contract';
   end if;
 end
 $post$;
