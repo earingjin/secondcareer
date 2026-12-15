@@ -2,6 +2,7 @@ import {OPT} from '../js/03-options.js';
 import {AREAS,FACTORS} from '../js/01-areas.js';
 import {AREA_COUNT,ITEM_COUNT,ITEMS_PER_AREA,SCALE_MIN,SCALE_MAX} from '../js/02-eval-config.js';
 import {esc} from './fields.js';
+import {kstDay} from './admin-directory-view.js';
 import {SAT_QUESTIONS,SAT_COMMENT_LABEL} from './sat-defs.js';
 
 // Administrator pre/post comparison (REQ-C-010; counselors have no access). Scores and differences come from the
@@ -15,7 +16,7 @@ export function validCompare(data){
     data.items.pre.every(score)&&data.items.post.every(score)&&(data.sat===undefined||(!!data.sat&&typeof data.sat==='object'&&!Array.isArray(data.sat)));
 }
 const signed=(v,digits)=>{const s=v.toFixed(digits);return v>0?'+'+s:s};
-const date=v=>v?esc(String(v).slice(0,10)):'-';
+const date=v=>v?esc(kstDay(v)||String(v).slice(0,10)):'-';
 function satAnswer(q,t){
   const v=t[q.key];
   if(q.scale)return `${esc(v)}점 / ${SCALE_MAX}점 <span class="hintline">(1 ${esc(q.scale[0])} · ${SCALE_MAX} ${esc(q.scale[1])})</span>`;

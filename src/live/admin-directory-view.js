@@ -108,6 +108,9 @@ export function directoryProjects(data,company){
   return [...projects.values()].filter(p=>company==='all'||company===p.companyId);
 }
 const seoulTime=new Intl.DateTimeFormat('ko-KR',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Seoul'});
+const kstDayFormat=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Seoul'});
+// Calendar day in Korea time (YYYY-MM-DD). A plain date string is already a calendar day; unreadable input gives ''.
+export const kstDay=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)?value:typeof value==='string'&&Number.isFinite(Date.parse(value))?kstDayFormat.format(new Date(value)):'';
 export const submittedDate=value=>Number.isFinite(Date.parse(value))
   ?`<time datetime="${esc(value)}">${esc(seoulTime.format(new Date(value)))}</time>`
   :'<span class="hintline">—</span>';

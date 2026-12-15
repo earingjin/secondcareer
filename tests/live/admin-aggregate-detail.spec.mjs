@@ -161,12 +161,12 @@ test('1·2·3·12 admin only, own organization only, personal data and free text
   expect(r.data.analyses.r3.q1.distribution[4].count).toBe(DATASETS.varied.filter(p=>p.sat&&p.sat.q1===1).length);
 });
 
-test('zero population and a disabled post feature show no figures; failed reads fail closed',async()=>{
+test('zero population shows no figures; closed intake retains detail; failed reads fail closed',async()=>{
   const zero=(await get(seed([]).h,ids.admin)).data;
   expect(zero.population).toEqual({n:0,satN:0,detailN:0,excludedInvalid:1});expect(zero.analyses).toEqual({r1:null,r2:null,r3:null,r4:null,r5:null,r6:null,r7:null,r8:null,r9:null});
   const off=seed(DATASETS.varied,{postEnabled:false}),o=(await get(off.h,ids.admin)).data;
-  expect(o).toMatchObject({post:{available:false},population:null,analyses:{r1:null,r2:null,r3:null}});
-  expect(off.h.state.reads.some(x=>x.table==='assessments'&&x.filters.some(([k,v])=>k==='phase'&&v==='post'))).toBe(false);
+  const enabled=(await get(seed(DATASETS.varied).h,ids.admin)).data;
+  expect(o).toMatchObject({post:{available:true},population:enabled.population,analyses:enabled.analyses});
   for(const table of ['participants','assessments']){const f=seed(DATASETS.varied).h;f.state.failReadsOf=table;const x=await get(f,ids.admin);expect(x.status).toBe(503);expect(x.data).toEqual({error:'QUERY_FAILED'})}
 });
 

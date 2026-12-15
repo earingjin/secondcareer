@@ -179,14 +179,15 @@ test('1·2·9 admin only, own organization only; no personal data or free text i
   expect((await get(h,ids.admin,'?organizationId=other-org')).status).toBe(400);
 });
 
-test('7 zero population, no valid detail answers, a disabled post feature and failed reads show no figures',async()=>{
+test('7 empty detail and failed reads show no figures; closed intake retains submitted figures',async()=>{
   const none={r1:null,r2:null,r3:null,r4:null,r5:null,r6:null,r7:null,r9:null};
   const zero=(await get(seed([]).h,ids.admin)).data;expect(zero.population).toEqual({n:0,satN:0,detailN:0,excludedInvalid:1});expect(zero.analyses).toMatchObject(none);expect(zero.analyses.r8.n).toBe(3);
   // Satisfaction scores valid but the choice answers are not: screen 3 has figures, screens 4-6 do not.
   const noDetail=seed(datasets().varied.map(p=>({...p,sat:{...p.sat,d33:['없는 보기']}}))).h,nd=(await get(noDetail,ids.admin)).data;
   expect(nd.population).toMatchObject({n:9,satN:7,detailN:0});expect(nd.analyses.r3.n).toBe(7);expect([nd.analyses.r4,nd.analyses.r5,nd.analyses.r6]).toEqual([null,null,null]);
   const off=seed(datasets().varied,{postEnabled:false}),o=(await get(off.h,ids.admin)).data;
-  expect(o).toMatchObject({post:{available:false},population:null,analyses:none});expect(off.h.state.reads.some(x=>x.table==='assessments'&&x.filters.some(([k,v])=>k==='phase'&&v==='post'))).toBe(false);
+  const enabled=(await get(seed(datasets().varied).h,ids.admin)).data;
+  expect(o).toMatchObject({post:{available:true},population:enabled.population,analyses:enabled.analyses});
   for(const table of ['participants','assessments']){const f=seed(datasets().varied).h;f.state.failReadsOf=table;const x=await get(f,ids.admin);expect(x.status).toBe(503);expect(x.data).toEqual({error:'QUERY_FAILED'})}
   const dup=seed(datasets().varied);dup.h.state.tables.assessments.push({id:'post-dup',participant_id:'p001',phase:'post',status:'submitted',answers:{post:answers(5,1)[0]}});
   expect((await get(dup.h,ids.admin)).data).toEqual({error:'ASSESSMENT_STATE_INVALID'});
@@ -318,14 +319,14 @@ test.describe('admin aggregate screens 4-6',()=>{
     const s=seed(datasets().varied,{postEnabled:false}),calls=await open(page,s.h);
     const [pre]=answers(22,1);s.add('invalid-pre','가 기업',pre,null,{expRaw:{...person(rng(8)).exp,d36:[]}});
     await login(page);await sec(page).getByRole('button',{name:'통합 분석보고서 열기'}).click();
-    await expect(sec(page).locator('[data-agg-empty]')).toContainText('사후진단 기능');
+    await expect(sec(page).locator('[data-agg-kpi="n"] b')).toHaveText('9명');
     const aggCalls=()=>calls.filter(c=>c.includes('admin-aggregate')).length;
-    await tab(page,'r8').click();await expect(sec(page).locator('[data-agg-base]')).toContainText('사전진단 완료자(n=');
+    await tab(page,'r8').click();await expect(sec(page).locator('[data-agg-base]')).toContainText('8번 유효 사전진단 응답자(n=');
     await expect(sec(page).locator('[data-agg-excluded]')).toContainText('1명');
     await expect(sec(page).locator('.sidechart svg')).toBeVisible();expect(aggCalls()).toBe(1);
     await sec(page).locator('#agg-company').selectOption('가 기업');
     await expect(sec(page).locator('[data-agg-base]')).toContainText('가 기업');await expect(tab(page,'r8')).toHaveAttribute('aria-selected','true');expect(aggCalls()).toBe(2);
-    await tab(page,'r1').click();await expect(sec(page).locator('[data-agg-empty]')).toContainText('사후진단 기능');expect(aggCalls()).toBe(2);
+    await tab(page,'r1').click();await expect(sec(page).locator('[data-agg-kpi="n"] b')).toHaveText('5명');expect(aggCalls()).toBe(2);
   });
 
   test('screen 9 keeps its tab on company reload and shows empty opinions without raw text',async({page})=>{
@@ -387,8 +388,7 @@ test('screen 8 uses pre submissions independently and matches legacy rp8 includi
   }
   const enabled=(await get(h,ids.admin)).data;h.state.postEnabled=false;
   const disabled=(await get(h,ids.admin)).data;
-  expect(disabled.analyses.r8).toEqual(enabled.analyses.r8);expect(disabled.population).toBeNull();
-  for(const k of ['r1','r2','r3','r4','r5','r6','r7'])expect(disabled.analyses[k]).toBeNull();
+  expect(disabled.analyses).toEqual(enabled.analyses);expect(disabled.population).toEqual(enabled.population);
   expect(validAggregate(disabled)).toBe(true);
   const none=(await get(seed([],{extras:false,postEnabled:false}).h,ids.admin)).data;
   expect(none.prePopulation).toEqual({available:true,n:0,excludedInvalid:0});expect(none.analyses.r8).toBeNull();expect(validAggregate(none)).toBe(true);
