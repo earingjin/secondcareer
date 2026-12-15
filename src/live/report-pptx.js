@@ -189,6 +189,8 @@ async function svgToPng(svg,w,h){
 
 export async function buildReportPptx(PptxGenJS,root,{title='세컨플래닝 통합 분석보고서'}={}){
   const {slides,stats}=planReport(root);
+  // A block taller than one slide would be cut off: never hand out such a file as a normal result.
+  if(stats.oversize>0)throw Object.assign(Error('PPT 슬라이드보다 큰 내용이 있습니다.'),{code:'PPT_OVERSIZE',oversize:stats.oversize});
   for(const s of slides)for(const c of s.cmds)if(c.type==='svg')c.data=await svgToPng(c.el,c.w/IN,c.h/IN);
   const pptx=new PptxGenJS();
   pptx.defineLayout({name:'A4_LANDSCAPE',width:SLIDE_W,height:SLIDE_H});pptx.layout='A4_LANDSCAPE';

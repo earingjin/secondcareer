@@ -195,5 +195,35 @@ test.describe('admin aggregate PPTX download',()=>{
     expect(downloads).toBe(0);await expect(pptButton(page)).toBeEnabled();
     expect(await page.evaluate(()=>document.getElementById('admin-aggregate-ppt'))).toBeNull();
   });
+  test('6 a block taller than a slide is never handed out as a normal file',async({page})=>{
+    const h=seed(people(11,9));await open(page,h);await openReport(page);
+    let downloads=0;page.on('download',()=>{downloads++});
+    await page.addStyleTag({content:'#admin-aggregate-ppt .aggp-h{height:900px!important}'});
+    await pptButton(page).click();
+    await expect(sec(page).locator('#admin-aggregate-status')).toContainText('PPT 슬라이드 한 장보다 커서 PPT 파일을 만들지 않았습니다');
+    await page.waitForTimeout(800);expect(downloads).toBe(0);
+    expect(await page.evaluate(()=>document.getElementById('admin-aggregate-ppt'))).toBeNull();
+    await expect(pptButton(page)).toBeEnabled();
+    // Converter level: the build itself refuses, with a code the screen turns into the message.
+    const code=await page.evaluate(async()=>{
+      const [{default:P},{buildReportPptx}]=await Promise.all([import('pptxgenjs'),import('/live/report-pptx.js')]);
+      const holder=document.createElement('div');holder.id='admin-aggregate-ppt';
+      holder.innerHTML='<article class="aggp"><header class="aggp-head"><h1>보고서</h1></header><section class="aggp-sec"><h2 class="aggp-h">1. 사전사후 결과</h2><div style="height:1200px">큼</div></section></article>';
+      document.body.appendChild(holder);
+      try{await buildReportPptx(P,holder.firstElementChild);return 'built'}catch(e){return e.code}finally{holder.remove()}
+    });
+    expect(code).toBe('PPT_OVERSIZE');
+  });
+
+  test('7 logout during generation drops the file',async({page})=>{
+    let release;const hold=new Promise(r=>{release=r});
+    const h=seed(people(11,9));await open(page,h,{pptx:{hold}});await openReport(page);
+    let downloads=0;page.on('download',()=>{downloads++});
+    await pptButton(page).click();
+    await expect(sec(page).locator('#admin-aggregate-status')).toHaveText('PPT 파일을 만들고 있습니다.');
+    await page.evaluate(()=>logout());await expect(page.getByRole('heading',{name:'세컨플래닝 로그인'})).toBeVisible();
+    release();await page.waitForTimeout(1500);expect(downloads).toBe(0);
+    expect(await page.evaluate(()=>document.getElementById('admin-aggregate-ppt'))).toBeNull();
+  });
   // TESTS
 });

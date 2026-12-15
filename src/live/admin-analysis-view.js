@@ -160,7 +160,7 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download}){
       }
       else if(action==='analyze')void analyze(s);
       else if(action==='print'&&s.data&&!s.busy)print({...s.data,analysisLabel:'조건 적용 통합 결과',analysisConditions:conditionText(s)});
-      else if(action==='ppt'&&s.data&&!s.busy)download({...s.data,analysisLabel:'조건 적용 통합 결과',analysisConditions:conditionText(s)});
+      else if(action==='ppt'&&s.data&&!s.busy){const shown=s.data;download({...shown,analysisLabel:'조건 적용 통합 결과',analysisConditions:conditionText(s)},()=>s.data===shown&&!s.busy)}
       else if(action==='prev'||action==='next'){s.page+=action==='prev'?-1:1;repaint()}
       else if(detail||tab){if(detail)s.detail=detail;if(tab)s.tab=tab;repaint()}
     },

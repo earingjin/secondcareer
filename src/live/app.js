@@ -138,7 +138,7 @@ function hydrate(data){
   counselorLoadError=false;
   if(!data.profile||!['participant','counselor','admin','company_manager'].includes(data.profile.role)||!Array.isArray(data.participants)||!Array.isArray(data.assessments))throw Error('권한 또는 조회 응답이 올바르지 않습니다.');
   if(profile&&(profile.user_id!==data.profile.user_id||profile.organization_id!==data.profile.organization_id||
-    profile.role!==data.profile.role||data.mustChangePassword===true))clearPublicIntakeLinks();
+    profile.role!==data.profile.role||data.mustChangePassword===true)){clearPublicIntakeLinks();clearAggregatePrint()}
   managerCompanies=[];
   if(data.profile.role==='company_manager'){
     if(!Array.isArray(data.companies)||!data.companies.every(c=>typeof c.id==='string'&&typeof c.name==='string')||data.participants.length||data.assessments.length)throw Error('고객사 권한 응답을 확인하지 못했습니다.');
@@ -274,20 +274,23 @@ function paintAnalysis(){
 // load only when a download is requested. pptRun changes whenever the print copy is invalidated (new filters, reload, company change,
 // lost role, logout), so a file that finishes after that is dropped and never downloaded.
 function pptStatus(text){const el=document.querySelector('[data-analysis-workspace] [role="status"]')||document.getElementById('admin-aggregate-status');if(el)el.textContent=text}
-async function exportPptx(data){
-  if(pptBusy)return;
-  const run=pptRun,holder=document.createElement('div');pptBusy=true;pptStatus('PPT 파일을 만들고 있습니다.');
+// Valid only while the same signed-in admin (same account, organization, role, no forced password change) still holds the checked result.
+function pptAllowed(who){return !!profile&&profile.role==='admin'&&!mustChangePassword&&profile.user_id===who.user_id&&profile.organization_id===who.organization_id}
+async function exportPptx(data,current=()=>true){
+  if(pptBusy||!pptAllowed(profile??{}))return;
+  const run=pptRun,who={user_id:profile.user_id,organization_id:profile.organization_id},holder=document.createElement('div');pptBusy=true;pptStatus('PPT 파일을 만들고 있습니다.');
+  const stale=()=>run!==pptRun||!pptAllowed(who)||!current();
   try{
     const [{default:PptxGenJS},{buildReportPptx}]=await Promise.all([import('pptxgenjs'),import('./report-pptx.js')]);
-    if(run!==pptRun)return;
+    if(stale())return;
     holder.id='admin-aggregate-ppt';holder.setAttribute('aria-hidden','true');holder.innerHTML=adminAggregatePrintView(data,{organizationName});document.body.appendChild(holder);
     await document.fonts?.ready;
     const {blob}=await buildReportPptx(PptxGenJS,holder.firstElementChild);
-    if(run!==pptRun)return;
+    if(stale())return;
     const url=URL.createObjectURL(blob),link=document.createElement('a');
     link.href=url;link.download=`secondplanning-aggregate-report-${kstDay(data.generatedAt)||'report'}.pptx`;document.body.appendChild(link);link.click();link.remove();
     setTimeout(()=>URL.revokeObjectURL(url),10000);pptStatus('PPT 파일을 내려받았습니다.');
-  }catch{if(run===pptRun)pptStatus('PPT 파일을 만들지 못했습니다. 다시 시도해 주세요.')}
+  }catch(error){if(!stale())pptStatus(error?.code==='PPT_OVERSIZE'?'일부 내용이 PPT 슬라이드 한 장보다 커서 PPT 파일을 만들지 않았습니다. 통합보고서 인쇄(PDF 저장)를 이용해 주세요.':'PPT 파일을 만들지 못했습니다. 다시 시도해 주세요.')}
   finally{holder.remove();pptBusy=false}
 }
 function printAnalysis(data){
@@ -331,12 +334,12 @@ function printCompanyAggregate(){
 function pptCompanyAggregate(){
   const id=selectedAdminCompany?.id,data=companyAggregate.data;
   if(!id||adminCompanyTab!=='aggregate'||companyAggregate.loading||companyAggregate.companyId!==id||!validCompanyAggregate(data,id))return;
-  void exportPptx(data);
+  void exportPptx(data,()=>adminCompanyTab==='aggregate'&&companyAggregate.data===data&&selectedAdminCompany?.id===id&&!companyAggregate.loading);
 }
 function pptAggregate(){
   const data=aggregate.data,select=$('#admin-aggregate [data-aggregate-company]'),status=$('#admin-aggregate-status');
   if(aggregate.loading||!data||!validAggregate(data)||!select||(select.value||null)!==data.company){if(status)status.textContent='현재 기업 선택과 불러온 집계 결과가 일치하지 않아 PPT를 만들 수 없습니다. 통합 분석을 다시 불러와 주세요.';return}
-  void exportPptx(data);
+  void exportPptx(data,()=>aggregate.data===data&&!aggregate.loading&&validAggregate(data)&&($('#admin-aggregate [data-aggregate-company]')?.value||null)===data.company);
 }
 function printAggregate(){
   const data=aggregate.data,select=$('#admin-aggregate [data-aggregate-company]'),status=$('#admin-aggregate-status');
