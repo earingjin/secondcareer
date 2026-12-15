@@ -223,12 +223,24 @@ export function adminAggregateView({data,loading=false,message='',tab='r1'}, {sh
 // REQ-A-016: the whole report for printing or saving as PDF. It takes the same checked server
 // response the screen shows and renders all nine analyses with the screen renderers, whatever tab
 // is open; nothing is recalculated. organizationName is shown only when the server provided it.
+// 6-A: executed group comparison / period trend summary tables (server figures only, no buttons or names of people).
+const summaryLabel=x=>x.label??`${x.key} (${x.startDate}~${x.endDate})`;
+function summaryTable(title,rows,kind){
+  if(!Array.isArray(rows))return '';
+  return `<h3>${title}</h3>${rows.length?`<table class="t" data-aggp-summary-table="${kind}"><thead><tr><th>대상</th><th>기준 인원 (8번 유효 사전진단 / 사전·사후 대응 / 만족도)</th><th>사전 합계</th><th>사후 합계</th><th>변화율</th></tr></thead><tbody>${rows.map(row=>{const t=row.analyses?.r1?.total;return `<tr><td>${esc(summaryLabel(row))}</td><td>${row.prePopulation.n} / ${row.population.n} / ${row.population.satN}명</td>${t?`<td>${t.pre}</td><td>${t.post}</td><td>${t.rate}%</td>`:`<td colspan="3">${row.status==='no_data'?'자료 없음':'대응 자료 없음'}</td>`}</tr>`}).join('')}</tbody></table>`:'<p>자료 없음</p>'}`;
+}
+function summaryView(data){
+  const groups=data.comparison?.groups,buckets=data.trend?.buckets;
+  if(!Array.isArray(groups)&&!Array.isArray(buckets))return '';
+  return `<div class="aggp-summary" data-aggp-summary><h2>집단 비교·기간별 추이 요약</h2>${summaryTable('집단 비교',groups,'comparison')}${data.trend?.membership==='project_overlap'?`<p class="hintline">사업기간이 여러 구간에 걸친 내담자 ${data.trend.overlapTargetCount}명은 해당 구간마다 포함됩니다.</p>`:''}${summaryTable('기간별 성과 추이',buckets,'trend')}</div>`;
+}
 export function adminAggregatePrintView(data,{organizationName=''}={}){
   const p=data.population,org=typeof organizationName==='string'&&organizationName.trim()?esc(organizationName.trim()):'관리자 계정의 소속 조직 (조직명 정보 없음)';
   const counts=[...(Number.isInteger(data.targetCount)?[`분석 대상 ${data.targetCount}명`]:[]),`사전 제출 ${data.prePopulation.n+(data.prePopulation.excludedInvalid||0)}명 · 8번 유효 사전진단 ${data.prePopulation.n}명`,...(data.post.available?[`사전·사후 참여자 ${p.n}명`,`만족도 응답 ${p.satN}명`]:['사전·사후 분석 미집계 (사후진단 기능 사용 안 함)'])].join(' · ');
   const meta=[['대상 조직',org],['선택 기업',data.scope==='company'?esc(data.companyName):data.analysisLabel?esc(data.analysisLabel):data.company===null?'전체':esc(data.company)],['집계 시각',generatedLabel(data)],['기준 인원',counts],...(data.analysisConditions?[['분석 조건',esc(data.analysisConditions)]]:[])].map(([k,v])=>`<div><dt>${k}</dt><dd data-aggp-meta="${k}">${v}</dd></div>`).join('');
   const head=`<header class="aggp-head"><h1>세컨플래닝 통합 분석보고서</h1><dl class="aggp-meta">${meta}</dl>
   <p class="hintline" data-aggp-privacy>서버에서 집계한 인원·평균·비율만 담습니다. 개인별 응답, 이름, 연락처, 로그인 ID, 참여자 ID와 자유 의견 원문은 포함하지 않습니다. 화면과 같은 집계 결과를 그대로 출력하며 다시 계산하지 않습니다.</p></header>`;
+  const summary=summaryView(data);
   const sections=AGGREGATE_TABS.map(([k,l])=>`<section class="aggp-sec" data-aggp="${k}"><h2 class="aggp-h">${esc(l)}</h2>${tabParts(data,k)}</section>`).join('');
-  return `<article class="aggp" data-aggp-company="${data.company===null?'':esc(data.company)}" data-aggp-generated="${esc(data.generatedAt)}">${head}${sections}</article>`;
+  return `<article class="aggp" data-aggp-company="${data.company===null?'':esc(data.company)}" data-aggp-generated="${esc(data.generatedAt)}">${head}${summary}${sections}</article>`;
 }

@@ -251,6 +251,14 @@ test.describe('admin aggregate screen',()=>{
     await expect(report.locator('[data-aggp]')).toHaveCount(9);
     await expect(report.locator('[data-aggp-meta="분석 조건"]')).toContainText('선택 내담자 1명');
     await expect(report).not.toContainText('테스트 2');
+    // 6-A: the executed comparison and trend summary tables carry the same figures as the screen.
+    for(const [title,kind] of [['집단 비교','comparison'],['기간별 성과 추이','trend']]){
+      const screen=await box.locator('h3',{hasText:title}).locator('xpath=following-sibling::*[1]').locator('tbody tr').evaluateAll(r=>r.map(x=>[...x.cells].map(c=>c.textContent.trim()).join('|')));
+      const printed=await report.locator('[data-aggp-summary-table="'+kind+'"] tbody tr').evaluateAll(r=>r.map(x=>[...x.cells].map(c=>c.textContent.trim()).join('|')));
+      expect(printed.length).toBeGreaterThan(0);expect(printed).toEqual(screen);
+    }
+    await expect(report.locator('[data-aggp-summary] h2')).toHaveText('집단 비교·기간별 추이 요약');
+    expect(await report.locator('[data-aggp-summary]').evaluate(e=>e.nextElementSibling.dataset.aggp)).toBe('r1');
     await box.getByRole('checkbox',{name:'테스트 2 선택'}).uncheck();
     await expect(report).toHaveCount(0);await expect(box.getByRole('button',{name:'통합보고서 9종 인쇄'})).toBeDisabled();
     await box.getByRole('button',{name:'조건으로 분석'}).click();
@@ -366,7 +374,7 @@ test.describe('admin aggregate screen',()=>{
     await expect(root.locator('[data-aggp-meta="분석 조건"]')).toContainText('공식 고객사 A');
     await expect(root.locator('[data-aggp-meta="분석 조건"]')).toContainText('선택 내담자 1명');
     await expect(root.locator('[data-aggp-meta="기준 인원"]')).toContainText('사전·사후 참여자 1명');
-    const viewport=page.viewportSize();await page.setViewportSize({width:733,height:1000});await page.emulateMedia({media:'print'});
+    const viewport=page.viewportSize();await page.setViewportSize({width:1062,height:700});await page.emulateMedia({media:'print'});
     const layout=await page.evaluate(()=>{
       const el=document.getElementById('admin-aggregate-print'),box=el.getBoundingClientRect(),over=[];
       for(const n of el.querySelectorAll('*')){const r=n.getBoundingClientRect();if(r.width&&r.right>box.right+0.5)over.push(n.tagName+'.'+n.className)}
@@ -377,6 +385,8 @@ test.describe('admin aggregate screen',()=>{
     expect(layout).toMatchObject({over:[],app:'none',shown:'block'});
     for(const word of ['테스트 1','테스트 2','테스트 3','01012341234','NaN','undefined'])expect(layout.text).not.toContain(word);
     expect((pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g)||[]).length).toBeGreaterThanOrEqual(9);
+    const boxes=[...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g)].map(m=>[+m[1],+m[2]]);
+    expect(boxes.length).toBeGreaterThanOrEqual(9);for(const [w,h] of boxes){expect(w).toBeGreaterThan(h);expect(Math.abs(w-841.9)).toBeLessThan(2)}
     await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
     await expect(root).toHaveCount(0);
   });

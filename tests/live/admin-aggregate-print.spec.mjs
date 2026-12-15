@@ -136,18 +136,19 @@ test.describe('admin aggregate printing in the browser',()=>{
   const openReport=async page=>{await login(page);await sec(page).getByRole('button',{name:'통합 분석보고서 열기'}).click();await expect(sec(page).locator('[data-agg-tabs]')).toBeVisible()};
   const aggCalls=calls=>calls.filter(c=>c.includes('admin-aggregate')).length;
   // Layout in print media: page count, and every analysis block inside the A4 content width and shorter than a page.
+const mediaBoxes=pdf=>[...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g)].map(m=>[+m[1],+m[2]]);
   async function printLayout(page){
-    // A4 portrait minus the 8mm @page margins is about 733 CSS px wide (the width fitSheets also uses).
+    // 6-A: A4 landscape minus the 8mm margins is about 1062 CSS px wide.
     const viewport=page.viewportSize();await page.setViewportSize({width:733,height:1000});await page.emulateMedia({media:'print'});
     const layout=await page.evaluate(()=>{
       const root=document.getElementById('admin-aggregate-print'),box=root.getBoundingClientRect(),over=[],tall=[];
       for(const el of root.querySelectorAll('*')){const r=el.getBoundingClientRect();if(r.width&&r.right>box.right+0.5)over.push(el.tagName+'.'+el.className);}
-      for(const el of root.querySelectorAll('svg,table,.tiles,.sat2>div,.sidechart>div,.hbrow,.topitem'))if(el.getBoundingClientRect().height>1000)tall.push(el.tagName+'.'+el.className);
+      for(const el of root.querySelectorAll('svg,table,.tiles,.sat2>div,.sidechart>div,.hbrow,.topitem'))if(el.getBoundingClientRect().height>700)tall.push(el.tagName+'.'+el.className);
       const scroll=[...root.querySelectorAll('.scroll')].map(e=>e.scrollWidth-e.clientWidth);
-      const svgs=root.querySelectorAll('svg').length,app=getComputedStyle(document.getElementById('app')).display,shown=getComputedStyle(root).display;
+      const summary=root.querySelectorAll('[data-aggp-summary]').length,svgs=root.querySelectorAll('svg').length,app=getComputedStyle(document.getElementById('app')).display,shown=getComputedStyle(root).display;
       const breaks=[...root.querySelectorAll('.aggp-sec')].map(s=>getComputedStyle(s).breakBefore);
       const avoid=[...root.querySelectorAll('svg,table')].every(e=>getComputedStyle(e).breakInside==='avoid');
-      return {width:box.width,over,tall,scroll,svgs,app,shown,breaks,avoid,text:root.innerText};
+      return {summary,width:box.width,over,tall,scroll,svgs,app,shown,breaks,avoid,text:root.innerText};
     });
     const pdf=await page.pdf({preferCSSPageSize:true,printBackground:true});
     await page.emulateMedia({media:null});await page.setViewportSize(viewport);
@@ -179,7 +180,10 @@ test.describe('admin aggregate printing in the browser',()=>{
     expect(layout.app).toBe('none');expect(layout.shown).toBe('block');
     expect(layout.over).toEqual([]);expect(layout.tall).toEqual([]);expect(layout.scroll.every(v=>v<=0)).toBe(true);
     expect(layout.breaks).toEqual(['auto',...Array(8).fill('page')]);expect(layout.avoid).toBe(true);
-    expect(layout.width).toBeLessThanOrEqual(740);
+    expect(layout.width).toBeLessThanOrEqual(1070);
+    const boxes=mediaBoxes(layout.pdf);expect(boxes.length).toBeGreaterThanOrEqual(9);
+    for(const [w,h] of boxes){expect(w).toBeGreaterThan(h);expect(Math.abs(w-841.9)).toBeLessThan(2);expect(Math.abs(h-595.3)).toBeLessThan(2)}
+    expect(layout.summary).toBe(0);
     expect(layout.pages).toBeGreaterThanOrEqual(9);expect(layout.pages).toBeLessThanOrEqual(18);
     for(const t of TITLES)expect(layout.text).toContain(t);
     for(const v of PRIVATE)expect(layout.text,v).not.toContain(v);
