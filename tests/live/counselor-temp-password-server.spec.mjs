@@ -399,3 +399,38 @@ test('SQL review: C-03 keeps the tables closed to clients, ciphertext unreadable
   const account=fs.readFileSync('supabase/functions/secondcareer-account/index.ts','utf8');expect(account).toContain('p_issue:replacedIssue, p_at:changeStartedAt.toISOString()');expect(account).not.toContain('p_issue:null');
   expect(edge.match(/temporaryPassword:/g)).toHaveLength(1);expect(edge.slice(edge.indexOf('async function revealPassword'))).toContain('temporaryPassword:password');
 });
+
+test('setup diagnosis: every missing piece is named by a fixed code and nothing secret is returned',async()=>{
+  const diag=(h,token=ids.admin,url)=>h.call(handler(h),token,null,'GET',url||'https://fixture.invalid/?view=temp-password-diagnostics');
+  const FN=['store_counselor_temp_password','read_counselor_temp_password','record_temp_password_view','discard_counselor_temp_password'];
+  const RAW=['secondcareer_store_counselor_temp_password_v1','secondcareer_read_counselor_temp_password_v1','secondcareer_record_temp_password_view_v1','secondcareer_discard_counselor_temp_password_v1'];
+  // healthy: all steps ok, and the answer holds no key material, digest or password
+  const ok=setup(),r=await diag(ok);expect(r.status).toBe(200);expect(r.data.temporaryPasswordReady).toBe(true);
+  expect(Object.keys(r.data.rpcs).sort()).toEqual([...FN].sort());
+  const flat=JSON.stringify(r.data);expect(flat).not.toContain(ok.state.vaultKeys.V1);expect(flat).not.toMatch(/digest|[A-Za-z0-9+/]{32,}/);
+  for(const s of [...Object.values(r.data.keys),...Object.values(r.data.tables),...Object.values(r.data.rpcs)])expect(s).toEqual({ok:true});
+  expect(ok.state.tempCalls.every(c=>c.args.p_actor===null||c.args.p_org===null)).toBe(true);expect(rows(ok)).toHaveLength(0);
+  // each broken piece yields its own code; steps that depend on it say SKIPPED
+  const code=async(arrange,pick)=>{const h=setup();arrange(h);const d=(await diag(h)).data;expect(d.temporaryPasswordReady).toBe(false);expect(JSON.stringify(d)).not.toContain('QUJD');return pick(d)};
+  expect(await code(h=>{h.state.vaultVersion=undefined},d=>[d.keys.activeVersion.code,d.keys.keyPresent.code])).toEqual(['ACTIVE_VERSION_MISSING','SKIPPED']);
+  expect(await code(h=>{h.state.vaultVersion='V1'},d=>d.keys.activeVersion.code)).toBe('ACTIVE_VERSION_INVALID');
+  expect(await code(h=>{h.state.vaultVersion='v7'},d=>[d.keys.activeVersion.ok,d.keys.keyPresent.code])).toEqual([true,'KEY_MISSING']);
+  expect(await code(h=>{h.state.vaultKeys.V1='not base64!!'},d=>[d.keys.keyPresent.ok,d.keys.keyBase64.code,d.keys.key32Bytes.code])).toEqual([true,'KEY_NOT_BASE64','SKIPPED']);
+  expect(await code(h=>{h.state.vaultKeys.V1='QUJD'},d=>[d.keys.keyBase64.ok,d.keys.key32Bytes.code,d.keys.cryptoImport.code])).toEqual([true,'KEY_LENGTH_INVALID','SKIPPED']);
+  expect(await code(h=>{h.state.tempTableMissing=true},d=>d.tables.counselor_temp_passwords)).toEqual({ok:false,code:'PGRST205'});
+  expect(await code(h=>{h.state.failTempTableRead=true},d=>d.tables.counselor_temp_passwords)).toEqual({ok:false,code:'QUERY_ERROR'});
+  expect(await code(h=>{delete h.state.tables.counselor_temp_password_events},d=>d.tables.counselor_temp_password_events)).toEqual({ok:false,code:'MISSING_TABLE'});
+  for(let i=0;i<4;i++){
+    expect(await code(h=>{h.state.missingTempRpc=RAW[i]},d=>d.rpcs[FN[i]]),'missing '+FN[i]).toEqual({ok:false,code:'RPC_PGRST202'});
+    expect(await code(h=>{h.state.deniedTempRpc=RAW[i]},d=>d.rpcs[FN[i]]),'denied '+FN[i]).toEqual({ok:false,code:'RPC_42501'});
+    expect(await code(h=>{h.state.throwTempProbe=RAW[i]},d=>d.rpcs[FN[i]]),'transport '+FN[i]).toEqual({ok:false,code:'TRANSPORT_ERROR'});
+  }
+  // an unexpected error code is never echoed
+  const odd=setup();odd.state.tempTableMissing=false;odd.state.failTempProbe=RAW[0];const o=(await diag(odd)).data;expect(o.rpcs[FN[0]].ok).toBe(false);expect(o.rpcs[FN[0]].code).toMatch(/^RPC_[A-Za-z0-9_]{1,16}$/);
+  // access rules are unchanged: administrators only, no other parameters, no lookup-style use
+  const h=setup();expect((await diag(h,ids.counselor)).status).toBe(403);expect((await diag(h,'bad-token')).status).toBe(401);
+  expect((await diag(h,ids.admin,'https://fixture.invalid/?view=temp-password-diagnostics&status=active')).status).toBe(400);
+  expect((await diag(h,ids.admin,'https://fixture.invalid/?view=other')).status).toBe(400);
+  // the diagnosis changes nothing: issuing is still closed while a piece is missing
+  h.state.missingTempRpc=RAW[1];expect((await issue(h)).status).toBe(503);expect(h.state.created).toHaveLength(0);
+});

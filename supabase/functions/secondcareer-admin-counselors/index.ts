@@ -1,7 +1,7 @@
 import {APIError,failure,headers,readBody,secretDigest} from '../_shared/registration-http.ts';
 import {authenticateAdmin,chunks,readAll,readOrganizationCounselors} from '../_shared/admin-access.ts';
 import {generateTemporaryPassword} from '../_shared/temporary-password.ts';
-import {open,seal,vaultConfigured} from '../_shared/temp-password-vault.ts';
+import {keyDiagnostics,open,seal,vaultConfigured} from '../_shared/temp-password-vault.ts';
 
 const cors={...headers,'Access-Control-Allow-Methods':'GET, POST, PATCH, PUT, OPTIONS'};
 const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:cors});
@@ -131,6 +131,8 @@ export async function handleAdminCounselors(req:Request){
         if(error||!Array.isArray(data))throw new APIError('COUNSELOR_QUERY_FAILED',503);
         return reply({counselorId:target.user_id,history:data});
       }
+      // D6-06 setup diagnosis: only step names, ok flags and fixed codes (never a key, hash or password).
+      if(params.get('view')==='temp-password-diagnostics'&&params.size===1)return reply(await tempPasswordDiagnostics(admin));
       if(params.has('view'))throw new APIError('INVALID_REQUEST');
       const filter=params.get('status')??'current';
       if(!['current',...statuses].includes(filter))throw new APIError('INVALID_REQUEST');
@@ -279,6 +281,23 @@ async function requireVault(admin:any){
   if(error)throw new APIError('TEMP_PASSWORD_NOT_CONFIGURED',503);
   const probes=await Promise.all(RPC_PROBES.map(([name,args])=>admin.rpc(name,args).then((r:any)=>r?.error?.code==='22023',()=>false)));
   if(!probes.every(Boolean))throw new APIError('TEMP_PASSWORD_NOT_CONFIGURED',503);
+}
+// Error codes are copied only if they look like a Postgres or PostgREST code; anything else is reported as ERROR.
+const safeCode=(e:any)=>typeof e?.code==='string'&&/^[A-Za-z0-9_]{1,16}$/.test(e.code)?e.code:'ERROR';
+async function tempPasswordDiagnostics(admin:any){
+  const keys=await keyDiagnostics();
+  const table=async(name:string,columns:string)=>{
+    try{const {error}=await admin.from(name).select(columns).limit(1);return error?{ok:false,code:safeCode(error)}:{ok:true}}catch{return {ok:false,code:'TRANSPORT_ERROR'}}
+  };
+  const rpc=async(name:string,args:Record<string,unknown>)=>{
+    // 22023 is what the function answers to these null arguments before it reads or writes anything.
+    try{const r=await admin.rpc(name,args);if(r?.error?.code==='22023')return {ok:true};return {ok:false,code:r?.error?'RPC_'+safeCode(r.error):'RPC_UNEXPECTED_SUCCESS'}}catch{return {ok:false,code:'TRANSPORT_ERROR'}}
+  };
+  const [passwords,events,...functions]=await Promise.all([table('counselor_temp_passwords','counselor_id,organization_id,state,issue_id'),
+    table('counselor_temp_password_events','counselor_id,organization_id,result'),...RPC_PROBES.map(([n,a])=>rpc(n,a))]);
+  const rpcs:Record<string,unknown>={};RPC_PROBES.forEach(([n],i)=>{rpcs[n.replace(/^secondcareer_|_v1$/g,'')]=functions[i]});
+  const all=[...Object.values(keys),passwords,events,...functions];
+  return {temporaryPasswordReady:all.every((s:any)=>s.ok),keys,tables:{counselor_temp_passwords:passwords,counselor_temp_password_events:events},rpcs};
 }
 async function storePassword(admin:any,actor:string,org:string,counselor:string,issue:string,password:string,issuedAt:Date):Promise<boolean>{
   try{

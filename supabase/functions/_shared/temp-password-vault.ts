@@ -37,6 +37,28 @@ export async function vaultConfigured():Promise<boolean>{
   const version=activeKeyVersion();
   return !!version&&!!await importKey(version,'encrypt');
 }
+// Setup diagnosis (administrator only, never any value): each step is {ok} or {ok:false,code}. Codes are fixed words, so neither a key, a part of it,
+// a hash nor a length can leave through them. A step that depends on a failed earlier step is reported as SKIPPED.
+export type DiagStep={ok:boolean,code?:string};
+export async function keyDiagnostics():Promise<{activeVersion:DiagStep,keyPresent:DiagStep,keyBase64:DiagStep,key32Bytes:DiagStep,cryptoImport:DiagStep}>{
+  const skip:DiagStep={ok:false,code:'SKIPPED'},fail=(code:string):DiagStep=>({ok:false,code}),pass:DiagStep={ok:true};
+  const out={activeVersion:skip,keyPresent:skip,keyBase64:skip,key32Bytes:skip,cryptoImport:skip};
+  const raw=Deno.env.get('SECONDCAREER_TEMP_PASSWORD_ACTIVE_KEY_VERSION');
+  if(typeof raw!=='string'||!raw)out.activeVersion=fail('ACTIVE_VERSION_MISSING');
+  else if(!VERSION.test(raw))out.activeVersion=fail('ACTIVE_VERSION_INVALID');
+  else out.activeVersion=pass;
+  if(!out.activeVersion.ok)return out;
+  const key=Deno.env.get('SECONDCAREER_TEMP_PASSWORD_KEY_'+raw!.toUpperCase());
+  if(typeof key!=='string'||!key.trim()){out.keyPresent=fail('KEY_MISSING');return out}
+  out.keyPresent=pass;
+  const bytes=fromBase64(key.trim());
+  if(!bytes){out.keyBase64=fail('KEY_NOT_BASE64');return out}
+  out.keyBase64=pass;
+  if(bytes.length!==32){out.key32Bytes=fail('KEY_LENGTH_INVALID');return out}
+  out.key32Bytes=pass;
+  try{await crypto.subtle.importKey('raw',bytes,{name:'AES-GCM'},false,['encrypt']);out.cryptoImport=pass}catch{out.cryptoImport=fail('CRYPTO_IMPORT_FAILED')}
+  return out;
+}
 const aad=(c:SealContext,version:string)=>encoder.encode(['sp-counselor-temp-password',1,c.org,c.counselor,c.issue,version].join('|'));
 
 export async function seal(password:string,c:SealContext):Promise<Sealed>{
