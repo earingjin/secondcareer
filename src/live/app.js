@@ -1042,12 +1042,12 @@ $('#app').addEventListener('click',event=>{
   }else if(button.closest('[data-analysis-workspace]'))adminAnalysis.click(button);
 });
 $('#app').addEventListener('change',event=>{
-  const input=event.target.closest('[data-analysis-field], [data-analysis-person], [data-analysis-selection]');
+  const input=event.target.closest('[data-analysis-field], [data-analysis-person], [data-analysis-selection], [data-analysis-search]');
   if(!input||profile?.role!=='admin'||busy||mustChangePassword)return;
   adminAnalysis.change(input);
-  const key=['analysisField','analysisPerson','analysisSelection'].find(k=>k in input.dataset);
-  const replacements=$('#app').querySelectorAll('[data-analysis-field], [data-analysis-person], [data-analysis-selection]');
-  [...replacements].find(el=>el.dataset[key]===input.dataset[key])?.focus({preventScroll:true});
+  const key=['analysisField','analysisPerson','analysisSelection','analysisSearch'].find(k=>k in input.dataset);
+  const replacements=$('#app').querySelectorAll('[data-analysis-field], [data-analysis-person], [data-analysis-selection], [data-analysis-search]');
+  [...replacements].find(el=>el.dataset[key]===input.dataset[key]&&(key!=='analysisField'||el.value===input.value))?.focus({preventScroll:true});
 });
 $('#app').addEventListener('click',event=>{
   const button=event.target.closest('[data-admin-aggregate="load"]');

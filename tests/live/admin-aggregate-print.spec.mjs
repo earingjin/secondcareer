@@ -100,7 +100,7 @@ test('6·7 zero population and missing satisfaction print reasons; closed intake
   const zero=adminAggregatePrintView((await get(seed([]))).data);
   for(const k of KEYS.filter(k=>k!=='r8')){expect(sectionPart(zero,k),k).toContain('사전·사후를 모두 완료한 참여자가 아직 없습니다.');noFigures(sectionPart(zero,k))}
   expect(sectionPart(zero,'r8')).toContain('유효한 사전진단 완료자가 아직 없습니다.');
-  expect(zero).toContain('사전진단 완료자 0명 · 사전·사후 참여자 0명 · 만족도 응답 0명');
+  expect(zero).toContain('8번 유효 사전진단 0명 · 사전·사후 참여자 0명 · 만족도 응답 0명');
 });
 
 test.describe('admin aggregate printing in the browser',()=>{

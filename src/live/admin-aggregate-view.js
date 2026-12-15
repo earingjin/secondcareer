@@ -225,7 +225,7 @@ export function adminAggregateView({data,loading=false,message='',tab='r1'}, {sh
 // is open; nothing is recalculated. organizationName is shown only when the server provided it.
 export function adminAggregatePrintView(data,{organizationName=''}={}){
   const p=data.population,org=typeof organizationName==='string'&&organizationName.trim()?esc(organizationName.trim()):'관리자 계정의 소속 조직 (조직명 정보 없음)';
-  const counts=[`사전진단 완료자 ${data.prePopulation.n}명`,...(data.post.available?[`사전·사후 참여자 ${p.n}명`,`만족도 응답 ${p.satN}명`]:['사전·사후 분석 미집계 (사후진단 기능 사용 안 함)'])].join(' · ');
+  const counts=[...(Number.isInteger(data.targetCount)?[`분석 대상 ${data.targetCount}명`]:[]),`8번 유효 사전진단 ${data.prePopulation.n}명`,...(data.post.available?[`사전·사후 참여자 ${p.n}명`,`만족도 응답 ${p.satN}명`]:['사전·사후 분석 미집계 (사후진단 기능 사용 안 함)'])].join(' · ');
   const meta=[['대상 조직',org],['선택 기업',data.scope==='company'?esc(data.companyName):data.analysisLabel?esc(data.analysisLabel):data.company===null?'전체':esc(data.company)],['집계 시각',generatedLabel(data)],['기준 인원',counts],...(data.analysisConditions?[['분석 조건',esc(data.analysisConditions)]]:[])].map(([k,v])=>`<div><dt>${k}</dt><dd data-aggp-meta="${k}">${v}</dd></div>`).join('');
   const head=`<header class="aggp-head"><h1>세컨플래닝 통합 분석보고서</h1><dl class="aggp-meta">${meta}</dl>
   <p class="hintline" data-aggp-privacy>서버에서 집계한 인원·평균·비율만 담습니다. 개인별 응답, 이름, 연락처, 로그인 ID, 참여자 ID와 자유 의견 원문은 포함하지 않습니다. 화면과 같은 집계 결과를 그대로 출력하며 다시 계산하지 않습니다.</p></header>`;
