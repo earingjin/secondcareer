@@ -248,8 +248,12 @@ function harness(){
     // C-03 models (c03-counselor-temp-password.sql): same checks, same lock-order intent, one step each. A model of the SQL, not a PostgreSQL proof.
     if(['secondcareer_store_counselor_temp_password_v1','secondcareer_read_counselor_temp_password_v1','secondcareer_record_temp_password_view_v1','secondcareer_discard_counselor_temp_password_v1'].includes(name)){
       (state.tempCalls??=[]).push({name,args:structuredClone(args)});
+      // Setup probes of the Edge function (requireVault) pass null for the identifying arguments; the real function rejects them with 22023 before reading or writing.
+      const probe=args.p_actor===null||args.p_org===null;
+      if(state.missingTempRpc===true||state.missingTempRpc===name)return {data:null,error:{code:'PGRST202',message:'function not found'}};   // true = every function, a name = that one (or an older signature)
+      if(state.deniedTempRpc===name)return {data:null,error:{code:'42501',message:'permission denied for function'}};   // EXECUTE not granted to service_role
+      if(probe){if(state.failTempProbe===name)return {data:null,error:{code:'QUERY_ERROR'}};if(state.throwTempProbe===name)throw Error('transport failure');return {data:null,error:{code:'22023'}}}
       if(state.throwTempRpc===name)throw Error('transport failure');
-      if(state.missingTempRpc)return {data:null,error:{code:'PGRST202',message:'function not found'}};
       if(state.failTempRpc===name)return {data:null,error:{code:'QUERY_ERROR'}};
       const isAdmin=(a,o)=>tables.user_profiles.some(p=>p.user_id===a&&p.organization_id===o&&p.role==='admin');
       const cn=(c,o)=>{const row=tables.user_profiles.find(p=>p.user_id===c&&p.organization_id===o&&p.role==='counselor');return row&&lifecycleOf(row)};
@@ -288,20 +292,26 @@ function harness(){
           if(t.counselor_status!=='active')eff='inactive';else if(!row)eff='not_issued';else if(row.state==='changed')eff='changed';else if(!p_issue||row.issue_id!==p_issue)eff='stale';
         }
         tables.counselor_temp_password_events.push({id:tables.counselor_temp_password_events.length+1,organization_id:p_org,counselor_id:p_counselor,actor_id:p_actor,issue_id:p_issue??null,result:eff,viewed_at:new Date().toISOString()});
-        return {data:{recorded:true,result:eff,allowed:eff==='revealed'},error:null};
+        const allowed=eff==='revealed';
+        if(p_result==='revealed'&&state.afterTempRecord){const hook=state.afterTempRecord;state.afterTempRecord=null;await hook()}// one-shot: a competing request after the database check, before the answer
+        return {data:{recorded:true,result:eff,allowed},error:null};
       }
-      const {p_org,p_counselor,p_reason,p_issue}=args;
-      if(!p_org||!p_counselor||!['changed','stale'].includes(p_reason)||(p_reason==='stale'&&!p_issue))return {data:null,error:{code:'22023'}};
+      // discard: both reasons need the issue id of the row they mean; a row of another issue (a later reissue) is never touched
+      const {p_org,p_counselor,p_reason,p_issue,p_at}=args;
+      if(!p_org||!p_counselor||!['changed','stale'].includes(p_reason)||!p_issue||(p_reason==='changed'&&(!p_at||!(Date.parse(p_at)<=Date.now()+300000))))return {data:null,error:{code:'22023'}};
       if(!cn(p_counselor,p_org))return {data:null,error:{code:'42501'}};
       const row=cur(p_counselor);
       if(p_reason==='changed'){
-        const patch={state:'changed',issue_id:null,issued_at:null,cipher:null,nonce:null,key_version:null,changed_at:new Date().toISOString()};
-        if(row)Object.assign(row,patch);else tables.counselor_temp_passwords.push({counselor_id:p_counselor,organization_id:p_org,...patch});
-        return {data:{counselorId:p_counselor,state:'changed'},error:null};
+        const patch={state:'changed',issue_id:null,issued_at:null,cipher:null,nonce:null,key_version:null,changed_at:p_at};
+        if(!row){tables.counselor_temp_passwords.push({counselor_id:p_counselor,organization_id:p_org,...patch});return {data:{counselorId:p_counselor,state:'changed',applied:true},error:null}}
+        if(row.state==='changed'){row.changed_at=new Date(Math.max(Date.parse(row.changed_at),Date.parse(p_at))).toISOString();return {data:{counselorId:p_counselor,state:'changed',applied:true},error:null}}
+        if(row.issue_id!==p_issue)return {data:{counselorId:p_counselor,state:'active',applied:false},error:null};
+        Object.assign(row,patch);
+        return {data:{counselorId:p_counselor,state:'changed',applied:true},error:null};
       }
       let deleted=0;
       if(row&&row.state==='active'&&row.issue_id===p_issue){tables.counselor_temp_passwords.splice(tables.counselor_temp_passwords.indexOf(row),1);deleted=1}
-      return {data:{counselorId:p_counselor,state:'none',deleted},error:null};
+      return {data:{counselorId:p_counselor,state:'none',deleted,applied:deleted>0},error:null};
     }
     if(name==='secondcareer_counselor_operation_v1'){
       (state.counselorOperations??=[]).push(args);

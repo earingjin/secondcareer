@@ -10,6 +10,7 @@
 -- 동시성: 모든 RPC는 상태 변경·기본정보 수정 RPC와 같은 순서로 잠근다(관리자 FOR SHARE -> 상담사 프로필). 저장·폐기는 FOR UPDATE,
 --   조회 기록은 FOR SHARE이므로 "조회 기록"과 "저장·폐기·삭제"는 직렬화된다. 상담사 삭제(deleted)는 트리거가 같은 트랜잭션에서 암호문을 지운다.
 -- 호환성(추가만 한다): 기존 RPC·표·권한은 바꾸지 않는다. 유일한 기존 객체 변경은 user_profiles에 AFTER UPDATE OF counselor_status 트리거 1개 추가다.
+-- 폐기·변경 완료 표시는 "발급 식별자"로 범위를 제한한다: 지연되거나 중복된 요청이 이후에 재발급된 새 암호문을 지우거나 변경 완료로 바꾸지 않는다.
 -- 오류 코드(SQLSTATE): 42501 권한/대상 없음, 22023 입력 오류, 40001 오래된 발급(더 최신 발급이 있음), 55000 활성 상태가 아님.
 -- 복구: supabase/proposals/c03-counselor-temp-password.rollback.sql (표에 행이 있으면 중단 — 임시 비밀번호 암호문 폐기 절차 선행).
 begin;
@@ -30,7 +31,7 @@ begin
      or pg_catalog.to_regprocedure('public.secondcareer_store_counselor_temp_password_v1(uuid,uuid,uuid,uuid,timestamptz,text,text,text)') is not null
      or pg_catalog.to_regprocedure('public.secondcareer_read_counselor_temp_password_v1(uuid,uuid,uuid)') is not null
      or pg_catalog.to_regprocedure('public.secondcareer_record_temp_password_view_v1(uuid,uuid,uuid,uuid,text)') is not null
-     or pg_catalog.to_regprocedure('public.secondcareer_discard_counselor_temp_password_v1(uuid,uuid,text,uuid)') is not null
+     or pg_catalog.to_regprocedure('public.secondcareer_discard_counselor_temp_password_v1(uuid,uuid,text,uuid,timestamptz)') is not null
      or pg_catalog.to_regprocedure('public.secondcareer_temp_password_on_delete()') is not null then
     raise exception 'C03_REVIEW_REQUIRED: object already exists';
   end if;
@@ -193,28 +194,44 @@ end;
 $body$;
 
 -- ---------------------------------------------------------------- 6. 폐기
--- reason='changed': 상담사가 직접 변경했다(비밀번호 변경 경로). 암호문을 비우고 변경 완료로 표시한다. 행이 없던 기존 계정도 변경 완료가 된다.
--- reason='stale': Auth의 현재 발급과 어긋난 암호문의 정리(p_issue와 같은 발급의 활성 행만 삭제, 더 최신 행은 건드리지 않는다).
-create function public.secondcareer_discard_counselor_temp_password_v1(p_org uuid,p_counselor uuid,p_reason text,p_issue uuid)
+-- 두 사유 모두 p_issue(폐기 대상 발급 식별자)가 필수이며, 행의 현재 발급 식별자와 같을 때만 암호문을 건드린다. 호출 시점이 늦어져 그 사이 재발급된
+-- 새 암호문(다른 발급 식별자)은 어떤 경우에도 지우거나 변경 완료로 바꾸지 않는다(applied=false).
+-- reason='changed': 상담사가 직접 변경했다(비밀번호 변경 경로). p_at은 Edge가 Auth를 바꾸기 직전에 잰 시각이며 changed_at에 기록한다(저장 RPC의 p_issued_at과
+--   같은 시계라서 서로 비교할 수 있다). 행이 없던 기존 계정은 변경 완료 행을 새로 만든다. 이미 변경 완료면 더 늦은 시각만 남긴다.
+-- reason='stale': Auth의 현재 발급과 어긋난 암호문의 정리(p_issue와 같은 발급의 활성 행만 삭제, 더 최신 행은 건드리지 않는다). p_at은 쓰지 않는다.
+create function public.secondcareer_discard_counselor_temp_password_v1(p_org uuid,p_counselor uuid,p_reason text,p_issue uuid,p_at timestamptz)
 returns jsonb language plpgsql security definer set search_path='' as $body$
 declare
   deleted_rows integer;
+  cur public.counselor_temp_passwords%rowtype;
 begin
-  if p_org is null or p_counselor is null or p_reason is null or p_reason not in ('changed','stale') or (p_reason='stale' and p_issue is null) then
+  if p_org is null or p_counselor is null or p_reason is null or p_reason not in ('changed','stale') or p_issue is null
+     or (p_reason='changed' and (p_at is null or p_at>pg_catalog.now()+interval '5 minutes')) then
     raise exception 'INVALID_REQUEST' using errcode='22023';
   end if;
   perform 1 from public.user_profiles where user_id=p_counselor and organization_id=p_org and role='counselor' for update;
   if not found then raise exception 'FORBIDDEN' using errcode='42501'; end if;
   if p_reason='changed' then
-    insert into public.counselor_temp_passwords(counselor_id,organization_id,state,changed_at)
-    values(p_counselor,p_org,'changed',pg_catalog.now())
-    on conflict(counselor_id) do update set state='changed',issue_id=null,issued_at=null,cipher=null,nonce=null,key_version=null,
-      changed_at=pg_catalog.now(),updated_at=pg_catalog.now();
-    return pg_catalog.jsonb_build_object('counselorId',p_counselor,'state','changed');
+    select * into cur from public.counselor_temp_passwords where counselor_id=p_counselor for update;
+    if not found then
+      insert into public.counselor_temp_passwords(counselor_id,organization_id,state,changed_at) values(p_counselor,p_org,'changed',p_at);
+      return pg_catalog.jsonb_build_object('counselorId',p_counselor,'state','changed','applied',true);
+    end if;
+    if cur.state='changed' then
+      update public.counselor_temp_passwords set changed_at=greatest(cur.changed_at,p_at),updated_at=pg_catalog.now() where counselor_id=p_counselor;
+      return pg_catalog.jsonb_build_object('counselorId',p_counselor,'state','changed','applied',true);
+    end if;
+    if cur.issue_id is distinct from p_issue then
+      -- a newer (or different) issue owns the row now: this request is late and must not touch it
+      return pg_catalog.jsonb_build_object('counselorId',p_counselor,'state','active','applied',false);
+    end if;
+    update public.counselor_temp_passwords set state='changed',issue_id=null,issued_at=null,cipher=null,nonce=null,key_version=null,
+      changed_at=p_at,updated_at=pg_catalog.now() where counselor_id=p_counselor;
+    return pg_catalog.jsonb_build_object('counselorId',p_counselor,'state','changed','applied',true);
   end if;
   delete from public.counselor_temp_passwords where counselor_id=p_counselor and state='active' and issue_id=p_issue;
   get diagnostics deleted_rows=row_count;
-  return pg_catalog.jsonb_build_object('counselorId',p_counselor,'state','none','deleted',deleted_rows);
+  return pg_catalog.jsonb_build_object('counselorId',p_counselor,'state','none','deleted',deleted_rows,'applied',deleted_rows>0);
 end;
 $body$;
 
@@ -235,22 +252,22 @@ create trigger secondcareer_temp_password_on_delete after update of counselor_st
 revoke all on function public.secondcareer_store_counselor_temp_password_v1(uuid,uuid,uuid,uuid,timestamptz,text,text,text) from public,anon,authenticated;
 revoke all on function public.secondcareer_read_counselor_temp_password_v1(uuid,uuid,uuid) from public,anon,authenticated;
 revoke all on function public.secondcareer_record_temp_password_view_v1(uuid,uuid,uuid,uuid,text) from public,anon,authenticated;
-revoke all on function public.secondcareer_discard_counselor_temp_password_v1(uuid,uuid,text,uuid) from public,anon,authenticated;
+revoke all on function public.secondcareer_discard_counselor_temp_password_v1(uuid,uuid,text,uuid,timestamptz) from public,anon,authenticated;
 revoke all on function public.secondcareer_temp_password_on_delete() from public,anon,authenticated,service_role;
 grant execute on function public.secondcareer_store_counselor_temp_password_v1(uuid,uuid,uuid,uuid,timestamptz,text,text,text) to service_role;
 grant execute on function public.secondcareer_read_counselor_temp_password_v1(uuid,uuid,uuid) to service_role;
 grant execute on function public.secondcareer_record_temp_password_view_v1(uuid,uuid,uuid,uuid,text) to service_role;
-grant execute on function public.secondcareer_discard_counselor_temp_password_v1(uuid,uuid,text,uuid) to service_role;
+grant execute on function public.secondcareer_discard_counselor_temp_password_v1(uuid,uuid,text,uuid,timestamptz) to service_role;
 
 -- 적용 직후 자체 점검(실패하면 전체 롤백).
 do $post$
-declare fn regprocedure;
+declare fn regprocedure; tbl text; grantee text; priv text; col text;
 begin
   foreach fn in array array[
     'public.secondcareer_store_counselor_temp_password_v1(uuid,uuid,uuid,uuid,timestamptz,text,text,text)'::regprocedure,
     'public.secondcareer_read_counselor_temp_password_v1(uuid,uuid,uuid)'::regprocedure,
     'public.secondcareer_record_temp_password_view_v1(uuid,uuid,uuid,uuid,text)'::regprocedure,
-    'public.secondcareer_discard_counselor_temp_password_v1(uuid,uuid,text,uuid)'::regprocedure]
+    'public.secondcareer_discard_counselor_temp_password_v1(uuid,uuid,text,uuid,timestamptz)'::regprocedure]
   loop
     if exists(select 1 from pg_catalog.pg_proc p,pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
               where p.oid=fn and a.grantee=0 and a.privilege_type='EXECUTE')
@@ -269,12 +286,43 @@ begin
      or exists(select 1 from pg_catalog.pg_policy where polrelid in ('public.counselor_temp_passwords'::regclass,'public.counselor_temp_password_events'::regclass)) then
     raise exception 'C03_POST_CHECK_FAILED: RLS must be enabled without policies';
   end if;
-  if pg_catalog.has_table_privilege('anon','public.counselor_temp_passwords','SELECT') or pg_catalog.has_table_privilege('authenticated','public.counselor_temp_passwords','SELECT')
-     or pg_catalog.has_table_privilege('service_role','public.counselor_temp_passwords','INSERT,UPDATE,DELETE')
-     or pg_catalog.has_column_privilege('service_role','public.counselor_temp_passwords','cipher','SELECT')
-     or pg_catalog.has_table_privilege('anon','public.counselor_temp_password_events','SELECT') or pg_catalog.has_table_privilege('authenticated','public.counselor_temp_password_events','SELECT')
-     or pg_catalog.has_table_privilege('service_role','public.counselor_temp_password_events','INSERT,UPDATE,DELETE') then
-    raise exception 'C03_POST_CHECK_FAILED: table privileges differ from the reviewed contract';
+  -- 권한은 하나씩 확인한다(has_*_privilege에 목록을 주면 "하나라도 있으면 true"라서 개별 누락을 가린다).
+  -- 클라이언트 역할: 두 표 모두 어떤 권한도 없어야 한다. service_role: 암호문 표는 허용 열의 SELECT뿐, 이력 표는 SELECT뿐.
+  foreach tbl in array array['public.counselor_temp_passwords','public.counselor_temp_password_events']
+  loop
+    foreach grantee in array array['anon','authenticated']
+    loop
+      foreach priv in array array['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']
+      loop
+        if pg_catalog.has_table_privilege(grantee,tbl,priv) then
+          raise exception 'C03_POST_CHECK_FAILED: % has % on %',grantee,priv,tbl;
+        end if;
+      end loop;
+    end loop;
+    foreach priv in array array['INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']
+    loop
+      if pg_catalog.has_table_privilege('service_role',tbl,priv) then
+        raise exception 'C03_POST_CHECK_FAILED: service_role has % on %',priv,tbl;
+      end if;
+    end loop;
+  end loop;
+  if pg_catalog.has_table_privilege('service_role','public.counselor_temp_passwords','SELECT') then
+    raise exception 'C03_POST_CHECK_FAILED: service_role has table-wide SELECT on counselor_temp_passwords (only column grants are allowed)';
+  end if;
+  foreach col in array array['cipher','nonce','key_version']
+  loop
+    foreach priv in array array['SELECT','INSERT','UPDATE','REFERENCES']
+    loop
+      if pg_catalog.has_column_privilege('service_role','public.counselor_temp_passwords',col,priv)
+         or pg_catalog.has_column_privilege('anon','public.counselor_temp_passwords',col,priv)
+         or pg_catalog.has_column_privilege('authenticated','public.counselor_temp_passwords',col,priv) then
+        raise exception 'C03_POST_CHECK_FAILED: % privilege on column % is open',priv,col;
+      end if;
+    end loop;
+  end loop;
+  if not pg_catalog.has_table_privilege('service_role','public.counselor_temp_password_events','SELECT')
+     or not pg_catalog.has_column_privilege('service_role','public.counselor_temp_passwords','state','SELECT') then
+    raise exception 'C03_POST_CHECK_FAILED: service_role lost the reviewed read access';
   end if;
 end
 $post$;

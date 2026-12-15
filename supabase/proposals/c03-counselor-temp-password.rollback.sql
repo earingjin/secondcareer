@@ -22,7 +22,7 @@ drop function if exists public.secondcareer_temp_password_on_delete();
 drop function if exists public.secondcareer_store_counselor_temp_password_v1(uuid,uuid,uuid,uuid,timestamptz,text,text,text);
 drop function if exists public.secondcareer_read_counselor_temp_password_v1(uuid,uuid,uuid);
 drop function if exists public.secondcareer_record_temp_password_view_v1(uuid,uuid,uuid,uuid,text);
-drop function if exists public.secondcareer_discard_counselor_temp_password_v1(uuid,uuid,text,uuid);
+drop function if exists public.secondcareer_discard_counselor_temp_password_v1(uuid,uuid,text,uuid,timestamptz);
 drop table if exists public.counselor_temp_password_events;
 drop table if exists public.counselor_temp_passwords;
 commit;

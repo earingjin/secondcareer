@@ -266,10 +266,19 @@ const issueOf=(meta:any):string|null=>typeof meta?.password_reissue_request_id==
   :typeof meta?.registration_request_id==='string'?meta.registration_request_id:null;
 // Issuing or reissuing needs a working key and the C-03 objects. Checked before anything is created or changed, so a missing
 // setup never leaves an account whose password nobody can retrieve.
+// The four C-03 functions are probed too, with arguments their input validation always rejects (SQLSTATE 22023, before any read or write):
+// a missing function or signature (PGRST202/42883), a missing EXECUTE grant (42501) or any other answer closes issuing.
+const RPC_PROBES:[string,Record<string,unknown>][]=[
+  ['secondcareer_store_counselor_temp_password_v1',{p_actor:null,p_org:null,p_counselor:null,p_issue:null,p_issued_at:null,p_cipher:null,p_nonce:null,p_key_version:null}],
+  ['secondcareer_read_counselor_temp_password_v1',{p_actor:null,p_org:null,p_counselor:null}],
+  ['secondcareer_record_temp_password_view_v1',{p_actor:null,p_org:null,p_counselor:null,p_issue:null,p_result:null}],
+  ['secondcareer_discard_counselor_temp_password_v1',{p_org:null,p_counselor:null,p_reason:null,p_issue:null,p_at:null}]];
 async function requireVault(admin:any){
   if(!await vaultConfigured())throw new APIError('TEMP_PASSWORD_NOT_CONFIGURED',503);
   const {error}=await admin.from('counselor_temp_passwords').select('counselor_id').limit(1);
   if(error)throw new APIError('TEMP_PASSWORD_NOT_CONFIGURED',503);
+  const probes=await Promise.all(RPC_PROBES.map(([name,args])=>admin.rpc(name,args).then((r:any)=>r?.error?.code==='22023',()=>false)));
+  if(!probes.every(Boolean))throw new APIError('TEMP_PASSWORD_NOT_CONFIGURED',503);
 }
 async function storePassword(admin:any,actor:string,org:string,counselor:string,issue:string,password:string,issuedAt:Date):Promise<boolean>{
   try{
@@ -279,9 +288,10 @@ async function storePassword(admin:any,actor:string,org:string,counselor:string,
     return !error;
   }catch{return false}
 }
-// Best effort: whatever happens, a stale or changed state is still refused at every lookup by the Auth comparison.
-async function discard(admin:any,org:string,counselor:string,reason:'changed'|'stale',issue:string|null){
-  try{await admin.rpc('secondcareer_discard_counselor_temp_password_v1',{p_org:org,p_counselor:counselor,p_reason:reason,p_issue:issue})}catch{/* follow-up cleanup happens at the next lookup */}
+// Best effort: whatever happens, a stale or changed state is still refused at every lookup by the Auth comparison. The request is limited to
+// the given issue id: if a newer issue owns the stored row by the time this runs, the database leaves that row alone.
+async function discard(admin:any,org:string,counselor:string,reason:'changed'|'stale',issue:string,at:Date|null=null){
+  try{await admin.rpc('secondcareer_discard_counselor_temp_password_v1',{p_org:org,p_counselor:counselor,p_reason:reason,p_issue:issue,p_at:at?at.toISOString():null})}catch{/* follow-up cleanup happens at the next lookup */}
 }
 async function readPasswordStates(admin:any,org:string,ids:string[]){
   const out=new Map<string,string>();
@@ -331,7 +341,7 @@ async function revealPassword(admin:any,actor:string,org:string,b:Record<string,
   const meta=found.data.user.app_metadata||{};
   if(meta.must_change_password!==true||typeof meta.temporary_password_digest!=='string'){
     // The counselor already set a own password. If the earlier cleanup failed, finish it now; the lookup stays closed either way.
-    await discard(admin,org,id,'changed',null);await log('changed',row.issueId);throw new APIError('TEMP_PASSWORD_CHANGED',409);
+    await discard(admin,org,id,'changed',row.issueId,new Date());await log('changed',row.issueId);throw new APIError('TEMP_PASSWORD_CHANGED',409);
   }
   if(issueOf(meta)!==row.issueId){await discard(admin,org,id,'stale',row.issueId);await log('stale',row.issueId);throw new APIError('TEMP_PASSWORD_REISSUE_REQUIRED',409)}
   const password=await open({cipher:row.cipher,nonce:row.nonce,keyVersion:row.keyVersion},{org,counselor:id,issue:row.issueId});
@@ -340,6 +350,19 @@ async function revealPassword(admin:any,actor:string,org:string,b:Record<string,
   if(recorded.error||recorded.data?.recorded!==true||typeof recorded.data.allowed!=='boolean')throw new APIError('TEMP_PASSWORD_UNCONFIRMED',503);
   if(!recorded.data.allowed){
     throw new APIError(recorded.data.result==='inactive'?'COUNSELOR_NOT_ACTIVE':recorded.data.result==='changed'?'TEMP_PASSWORD_CHANGED':'TEMP_PASSWORD_REISSUE_REQUIRED',409);
+  }
+  // Last gate, after the record and immediately before the answer: Auth is read again. The first Auth read and the database check cannot see a
+  // password change or a reissue that happened since (and a failed cleanup would leave the old ciphertext looking valid), so the password is
+  // handed out only if Auth still holds exactly the password that was decrypted: temporary, same issue, same digest.
+  const last=await admin.auth.admin.getUserById(id).then((r:any)=>r,()=>({error:{}}));
+  const now=last.data?.user?.app_metadata;
+  if(last.error||last.data?.user?.id!==id||!now||typeof now!=='object')throw new APIError('TEMP_PASSWORD_UNCONFIRMED',503);
+  if(now.must_change_password!==true||typeof now.temporary_password_digest!=='string'){
+    // The recorded "revealed" is corrected by a second entry, so the history does not claim a lookup that returned nothing.
+    await discard(admin,org,id,'changed',row.issueId,new Date());await log('changed',row.issueId);throw new APIError('TEMP_PASSWORD_CHANGED',409);
+  }
+  if(issueOf(now)!==row.issueId||now.temporary_password_digest!==meta.temporary_password_digest){
+    await discard(admin,org,id,'stale',row.issueId);await log('stale',row.issueId);throw new APIError('TEMP_PASSWORD_REISSUE_REQUIRED',409);
   }
   return {counselorId:id,temporaryPassword:password};
 }

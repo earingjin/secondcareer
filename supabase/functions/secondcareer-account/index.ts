@@ -42,13 +42,23 @@ export async function handleAccount(req: Request) {
       if (user.app_metadata?.temporary_password_digest === await secretDigest(body.password)) throw new APIError('INVALID_PASSWORD');
       // One Auth update changes password and trusted flag. Never store the
       // password in an application table or user-editable metadata.
+      // The change time is taken BEFORE the Auth update: a reissue that started earlier than this may still land afterwards, and the
+      // ciphertext of such an issue must not be stored once this change is recorded.
+      const changeStartedAt = new Date();
+      // The issue id this change replaces is read BEFORE the update (a snapshot: a reissue landing afterwards must not change what this request means).
+      const replacedMeta = user.app_metadata || {};
+      const replacedIssue = typeof replacedMeta.password_reissue_request_id === 'string' ? replacedMeta.password_reissue_request_id
+        : typeof replacedMeta.registration_request_id === 'string' ? replacedMeta.registration_request_id : '00000000-0000-0000-0000-000000000000';
       const {error} = await admin.auth.admin.updateUserById(user.id, {password:body.password, app_metadata:{...user.app_metadata, temporary_password_digest:null, must_change_password:false}});
       if (error) throw new APIError('PASSWORD_UPDATE_FAILED', 503);
       // D6-06: the temporary password stops being retrievable the moment the counselor sets an own one. The administrator's lookup already
       // refuses on the Auth state alone (must_change_password is now false), so a failure here changes nothing about access; the next lookup
       // finishes the cleanup. Nothing about the new password is sent anywhere.
+      // The request is limited to the issue this change replaced (same value Auth kept as the issue id before this update). A late or repeated
+      // request therefore never deletes or closes the ciphertext of a LATER reissue. An account without any issue id (created before issue ids)
+      // uses the nil UUID: no ciphertext can belong to it, so only the "changed" mark of a row-less account is written.
       if (profile.role === 'counselor') {
-        try { await admin.rpc('secondcareer_discard_counselor_temp_password_v1', {p_org:profile.organization_id, p_counselor:user.id, p_reason:'changed', p_issue:null}); } catch { /* follow-up cleanup at the next lookup */ }
+        try { await admin.rpc('secondcareer_discard_counselor_temp_password_v1', {p_org:profile.organization_id, p_counselor:user.id, p_reason:'changed', p_issue:replacedIssue, p_at:changeStartedAt.toISOString()}); } catch { /* follow-up cleanup at the next lookup */ }
       }
       return respond({changed:true});
     }

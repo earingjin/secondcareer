@@ -255,6 +255,112 @@ test('the account endpoint touches ciphertext only for counselors changing a tem
   expect(rows(h).find(x=>x.counselor_id===id).state).toBe('active');expect((await reveal(h,id)).status).toBe(200);
 });
 
+test('final gate: a change or reissue while a lookup runs never returns the old password, even when the database cleanup fails',async()=>{
+  const noPw=v=>expect(JSON.stringify(v.data)).not.toMatch(/Aa1!/);
+  const DISCARD='secondcareer_discard_counselor_temp_password_v1',STORE='secondcareer_store_counselor_temp_password_v1';
+  // 1. the counselor changes the password after the Auth read; the cleanup fails, so the database still holds the active row and says "allowed"
+  let h=setup(),id=await newCounselor(h);
+  h.state.failTempRpc=DISCARD;
+  h.state.beforeTempRecord=async()=>{expect((await change(h,id)).status).toBe(200)};
+  let v=await reveal(h,id);expect(v.status).toBe(409);expect(v.data).toEqual({error:'TEMP_PASSWORD_CHANGED'});noPw(v);
+  expect(rows(h).find(x=>x.counselor_id===id).state).toBe('active');            // cleanup failed: the row stays, but is unreachable
+  expect(events(h).map(e=>e.result)).toEqual(['revealed','changed']);          // the record is corrected by a second entry
+  v=await reveal(h,id);expect(v.status).toBe(409);noPw(v);
+  h.state.failTempRpc=null;v=await reveal(h,id);expect(v.status).toBe(409);noPw(v);
+  expect(rows(h).find(x=>x.counselor_id===id)).toMatchObject({state:'changed',cipher:null});   // a later lookup finishes the cleanup
+  // 2. an administrator reissues after the Auth read and the store fails: the database still holds the previous issue as "valid"
+  h=setup();id=await newCounselor(h);
+  h.state.failTempRpc=STORE;
+  h.state.beforeTempRecord=async()=>{const r=await reissue(h,id);expect(r.status).toBe(200);expect(r.data.passwordState).toBe('reissue-required')};
+  v=await reveal(h,id);expect(v.status).toBe(409);expect(v.data).toEqual({error:'TEMP_PASSWORD_REISSUE_REQUIRED'});noPw(v);
+  expect(events(h).map(e=>e.result)).toEqual(['revealed','stale']);
+  expect(rows(h).some(x=>x.counselor_id===id)).toBe(false);                   // the stale ciphertext was cleaned up
+  h.state.failTempRpc=null;expect((await reissue(h,id)).data.passwordState).toBe('available');expect((await reveal(h,id)).status).toBe(200);
+  // 3. the same two cases after the database check, right before the answer
+  h=setup();id=await newCounselor(h);h.state.failTempRpc=DISCARD;
+  h.state.afterTempRecord=async()=>{expect((await change(h,id)).status).toBe(200)};
+  v=await reveal(h,id);expect(v.status).toBe(409);expect(v.data.error).toBe('TEMP_PASSWORD_CHANGED');noPw(v);
+  h=setup();id=await newCounselor(h);h.state.failTempRpc=STORE;
+  h.state.afterTempRecord=async()=>{expect((await reissue(h,id)).status).toBe(200)};
+  v=await reveal(h,id);expect(v.status).toBe(409);expect(v.data.error).toBe('TEMP_PASSWORD_REISSUE_REQUIRED');noPw(v);
+  // 4. a reissue that DID store its ciphertext: the old lookup is refused, its stale cleanup leaves the new ciphertext alone, and the new password is retrievable
+  h=setup();id=await newCounselor(h);
+  h.state.afterTempRecord=async()=>{expect((await reissue(h,id)).data.passwordState).toBe('available')};
+  v=await reveal(h,id);expect(v.status).toBe(409);expect(v.data.error).toBe('TEMP_PASSWORD_REISSUE_REQUIRED');noPw(v);
+  const fresh=await reveal(h,id);expect(fresh.status).toBe(200);expect(h.signIn('new_counselor',fresh.data.temporaryPassword)?.id).toBe(id);
+  // 5. the final Auth read fails: nothing is returned
+  h=setup();id=await newCounselor(h);
+  h.state.afterTempRecord=async()=>{h.state.failGetUser=true};
+  v=await reveal(h,id);expect(v.status).toBe(503);expect(v.data).toEqual({error:'TEMP_PASSWORD_UNCONFIRMED'});noPw(v);
+  h.state.failGetUser=false;expect((await reveal(h,id)).status).toBe(200);
+  // 6. nothing interferes: the password is returned and it is the one that logs in
+  h=setup();id=await newCounselor(h);v=await reveal(h,id);expect(v.status).toBe(200);expect(h.signIn('new_counselor',v.data.temporaryPassword)?.id).toBe(id);
+});
+
+test('a late cleanup is limited to its own issue: it never deletes or closes a later reissue',async()=>{
+  const h=setup(),id=await newCounselor(h);
+  const X=rows(h).find(r=>r.counselor_id===id).issue_id;
+  // the counselor changes the password and an administrator reissues before the cleanup request of that change is processed
+  h.state.afterUpdate=async()=>{await new Promise(r=>setTimeout(r,8));const r=await reissue(h,id);expect(r.status).toBe(200);expect(r.data.passwordState).toBe('available')};
+  expect((await change(h,id)).status).toBe(200);
+  const sent=h.state.tempCalls.filter(c=>c.name==='secondcareer_discard_counselor_temp_password_v1'&&c.args.p_reason==='changed');
+  expect(sent).toHaveLength(1);expect(sent[0].args).toMatchObject({p_issue:X,p_org:ids.org,p_counselor:id});expect(Number.isFinite(Date.parse(sent[0].args.p_at))).toBe(true);
+  const row=rows(h).find(r=>r.counselor_id===id);expect(row).toMatchObject({state:'active'});expect(row.issue_id).not.toBe(X);
+  const v=await reveal(h,id);expect(v.status).toBe(200);expect(h.signIn('new_counselor',v.data.temporaryPassword)?.id).toBe(id);
+  // the same late requests repeated by hand (the database function itself)
+  const rpc=(args)=>h.db.rpc('secondcareer_discard_counselor_temp_password_v1',{p_org:ids.org,p_counselor:id,...args});
+  const now=new Date().toISOString();
+  expect((await rpc({p_reason:'changed',p_issue:X,p_at:now})).data).toMatchObject({applied:false,state:'active'});
+  expect((await rpc({p_reason:'stale',p_issue:X,p_at:null})).data).toMatchObject({deleted:0,applied:false});
+  expect(rows(h).find(r=>r.counselor_id===id)).toMatchObject({state:'active',issue_id:row.issue_id,cipher:row.cipher});
+  // the request must name the issue (and, for a change, the time), and the time must be plausible
+  for(const bad of [{p_reason:'changed',p_issue:null,p_at:now},{p_reason:'changed',p_issue:X,p_at:null},{p_reason:'changed',p_issue:X,p_at:new Date(Date.now()+3600e3).toISOString()},
+                    {p_reason:'stale',p_issue:null,p_at:null},{p_reason:'other',p_issue:X,p_at:now}])
+    expect((await rpc(bad)).error?.code).toBe('22023');
+  expect((await reveal(h,id)).status).toBe(200);
+  // the change of the CURRENT issue does close it, and a store that started before that change is refused afterwards
+  const cur=rows(h).find(r=>r.counselor_id===id).issue_id,at=new Date().toISOString();
+  expect((await rpc({p_reason:'changed',p_issue:cur,p_at:at})).data).toMatchObject({applied:true,state:'changed'});
+  const store=(issuedAt)=>h.db.rpc('secondcareer_store_counselor_temp_password_v1',{p_actor:ids.admin,p_org:ids.org,p_counselor:id,p_issue:randomUUID(),p_issued_at:issuedAt,
+    p_cipher:'A'.repeat(24),p_nonce:'A'.repeat(16),p_key_version:'v1'});
+  expect((await store(new Date(Date.parse(at)-3600e3).toISOString())).error?.code).toBe('40001');
+  expect((await store(new Date(Date.parse(at)+1000).toISOString())).data).toMatchObject({stored:true});
+  expect(rows(h).find(r=>r.counselor_id===id).state).toBe('active');
+});
+
+test('keys and C-03 functions: any missing, unusable or unprobeable piece closes issuing and reissuing before anything changes',async()=>{
+  const FN=['secondcareer_store_counselor_temp_password_v1','secondcareer_read_counselor_temp_password_v1','secondcareer_record_temp_password_view_v1','secondcareer_discard_counselor_temp_password_v1'];
+  const closed=async(name,arrange)=>{
+    const h=setup();arrange(h);
+    const r=await issue(h);expect(r.status,name).toBe(503);expect(r.data,name).toEqual({error:'TEMP_PASSWORD_NOT_CONFIGURED'});
+    expect(h.state.created,name).toHaveLength(0);expect(h.state.tables.counselor_registration_requests,name).toHaveLength(0);
+    const p=await reissue(h);expect(p.status,name).toBe(503);expect(p.data,name).toEqual({error:'TEMP_PASSWORD_NOT_CONFIGURED'});expect(h.state.updated,name).toHaveLength(0);
+    // only validation probes (null identifiers) reached the functions: no ciphertext was written, read or discarded
+    expect((h.state.tempCalls||[]).every(c=>c.args.p_actor===null||c.args.p_org===null),name).toBe(true);expect(rows(h),name).toHaveLength(0);
+    return h;
+  };
+  for(const fn of FN){
+    await closed('missing '+fn,h=>{h.state.missingTempRpc=fn});
+    await closed('no EXECUTE '+fn,h=>{h.state.deniedTempRpc=fn});
+    await closed('probe error '+fn,h=>{h.state.failTempProbe=fn});
+    await closed('probe transport error '+fn,h=>{h.state.throwTempProbe=fn});
+  }
+  await closed('all functions missing',h=>{h.state.missingTempRpc=true});
+  for(const [name,arrange] of [['key too short',h=>{h.state.vaultKeys.V1='QUJD'}],['key not base64',h=>{h.state.vaultKeys.V1='not base64!!'}],['key empty',h=>{h.state.vaultKeys.V1=''}],
+      ['active version malformed',h=>{h.state.vaultVersion='V1'}],['active version without a key',h=>{h.state.vaultVersion='v7'}]])await closed(name,arrange);
+  // the same probes are harmless when everything is installed: issuing works and the probes never touch data
+  const ok=setup(),r=await issue(ok);expect(r.status).toBe(201);expect(r.data.passwordState).toBe('available');
+  expect(ok.state.tempCalls.filter(c=>c.args.p_actor===null||c.args.p_org===null).length).toBeGreaterThanOrEqual(4);expect(rows(ok)).toHaveLength(1);
+  // a lookup with a missing read or record function answers nothing but an error
+  for(const fn of [FN[1],FN[2]]){
+    const h=setup(),id=await newCounselor(h);h.state.missingTempRpc=fn;
+    const v=await reveal(h,id);expect(v.status,fn).toBe(503);expect(JSON.stringify(v.data),fn).not.toMatch(/Aa1!/);
+  }
+  // a missing discard function does not stop the counselor from changing the password, and the lookup stays closed
+  const d=setup(),c=await newCounselor(d);d.state.missingTempRpc=FN[3];
+  expect((await change(d,c)).status).toBe(200);const v=await reveal(d,c);expect(v.status).toBe(409);expect(v.data.error).toBe('TEMP_PASSWORD_CHANGED');
+});
+
 test('SQL review: C-03 keeps the tables closed to clients, ciphertext unreadable by columns, and discards on deletion',()=>{
   const sql=fs.readFileSync('supabase/proposals/c03-counselor-temp-password.sql','utf8');
   expect(sql).toContain('enable row level security');
@@ -271,8 +377,25 @@ test('SQL review: C-03 keeps the tables closed to clients, ciphertext unreadable
   expect(events).not.toMatch(/cipher|nonce|password text|secret/i);
   const rollback=fs.readFileSync('supabase/proposals/c03-counselor-temp-password.rollback.sql','utf8');
   expect(rollback).toContain('C03_ROLLBACK_BLOCKED');expect(rollback).not.toMatch(/truncate|delete from public/i);
-  expect(fs.readFileSync('supabase/checks/c03-counselor-temp-password-verify.sql','utf8')).toContain('C03 TESTS PASSED');
+  const verify=fs.readFileSync('supabase/checks/c03-counselor-temp-password-verify.sql','utf8');
+  expect(verify).toContain('C03 TESTS PASSED');
+  // the synthetic nonce of the verification SQL satisfies the REAL table constraint (12 bytes of base64 = 16 characters, no padding)
+  const check=new RegExp(sql.match(/nonce text constraint counselor_temp_passwords_nonce_check check\(nonce ~ '([^']+)'\)/)[1]);
+  const nc=verify.match(/nc text:='([^']+)'/)[1];expect(nc).toMatch(check);expect(Buffer.from(nc,'base64')).toHaveLength(12);
+  expect(sql.match(/p_nonce !~ '([^']+)'/)[1]).toBe(check.source);
+  // privileges are checked one role, one privilege, one column at a time (a list argument would report "any")
+  expect(verify).not.toMatch(/has_(table|column)_privilege\([^)]*'[A-Z]+,[A-Z, ]+'\)/);
+  expect(sql.slice(sql.indexOf('do $post$'))).not.toMatch(/has_(table|column)_privilege\([^)]*'[A-Z]+,[A-Z, ]+'\)/);
+  expect(verify).toContain("foreach rl in array array['anon','authenticated','service_role']");expect(verify).toContain("foreach col in array array['cipher','nonce','key_version']");
+  // discard names the issue; the late-request cases are part of the verification
+  expect(sql).toContain('secondcareer_discard_counselor_temp_password_v1(p_org uuid,p_counselor uuid,p_reason text,p_issue uuid,p_at timestamptz)');
+  expect(sql).toMatch(/p_issue is null\s+or \(p_reason='changed' and \(p_at is null/);expect(verify).toContain('a late change deleted the reissued ciphertext');
+  expect(rollback).toContain('secondcareer_discard_counselor_temp_password_v1(uuid,uuid,text,uuid,timestamptz)');
   const edge=fs.readFileSync('supabase/functions/secondcareer-admin-counselors/index.ts','utf8');
   // the only place that puts a password into a response is the explicit lookup
+  // every cleanup names its issue (never null); a lookup reads Auth again after the record; issuing probes all four functions
+  expect(edge).not.toMatch(/discard\(admin,[^)]*null\)/);expect(edge.slice(edge.indexOf('async function revealPassword')).match(/auth\.admin\.getUserById/g)).toHaveLength(2);
+  expect(edge).toContain('RPC_PROBES');
+  const account=fs.readFileSync('supabase/functions/secondcareer-account/index.ts','utf8');expect(account).toContain('p_issue:replacedIssue, p_at:changeStartedAt.toISOString()');expect(account).not.toContain('p_issue:null');
   expect(edge.match(/temporaryPassword:/g)).toHaveLength(1);expect(edge.slice(edge.indexOf('async function revealPassword'))).toContain('temporaryPassword:password');
 });
