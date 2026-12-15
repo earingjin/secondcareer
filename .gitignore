@@ -12,3 +12,4 @@ tests/snapshot/baseline/img/
 .env
 .env.*
 /reference/
+.env.local
