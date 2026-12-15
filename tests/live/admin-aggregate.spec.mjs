@@ -8,6 +8,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 import {serve} from '../tools/serve-static.mjs';
+import {routePptx,readPptx} from './pptx-support.mjs';
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
 // Every column the aggregate function selects from assessments (JSON paths of the stored answers, including screen 8 pre d36).
 const ASSESSMENT_COLUMNS=['id','participant_id','pd32:answers->expect->d32','pd33:answers->expect->d33','pd34:answers->expect->d34','pd35:answers->expect->d35','pd36:answers->expect->d36','post:answers->post','pre:answers->pre','q1:answers->sat->q1','q2:answers->sat->q2','q3a:answers->sat->q3a','q3b:answers->sat->q3b','q3c:answers->sat->q3c','q5fit:answers->sat->q5fit','q7:answers->sat->q7','q7txt:answers->sat->q7txt','sd32:answers->sat->d32','sd33:answers->sat->d33','sd34:answers->sat->d34','sd35:answers->sat->d35','status'];
@@ -401,6 +402,53 @@ test.describe('admin aggregate screen',()=>{
     expect(boxes.length).toBeGreaterThanOrEqual(9);for(const [w,h] of boxes){expect(w).toBeGreaterThan(h);expect(Math.abs(w-841.9)).toBeLessThan(2)}
     await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
     await expect(root).toHaveCount(0);
+  });
+
+  test('6-A3 conditioned PPTX equals the conditioned print copy, keeps names out and is blocked once the condition changes',async({page})=>{
+    const {h,a,project}=analysisFixture();await routePptx(page);await open(page,h);await login(page);
+    await sec(page).getByRole('button',{name:'조건별 통합 분석',exact:true}).click();
+    const box=sec(page).locator('[data-analysis-workspace]'), field=key=>box.locator(`[data-analysis-field="${key}"]`);
+    const ppt=box.getByRole('button',{name:'통합보고서 PPT 다운로드'});
+    await expect(ppt).toBeDisabled();
+    await box.locator('[data-analysis-field="companyIds"][value="'+a+'"]').check();await box.locator('[data-analysis-field="projectIds"][value="'+project+'"]').check();
+    await field('basis').selectOption('project');await field('startDate').fill('2026-01-01');await field('startDate').press('Tab');
+    await field('endDate').fill('2026-03-01');await field('endDate').press('Tab');
+    await field('comparisonAxis').selectOption('project');await field('trendGranularity').selectOption('month');
+    await box.getByRole('button',{name:'분석 후보 조회'}).click();
+    await expect(box.locator('[data-analysis-person]')).toHaveCount(2);
+    await box.getByRole('radio',{name:/직접 선택한 내담자만 분석/}).check();
+    await box.getByRole('checkbox',{name:'테스트 2 선택'}).check();
+    await box.getByRole('button',{name:'조건으로 분석'}).click();
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 1명');
+    await expect(ppt).toBeEnabled();
+    // Print copy first: the comparison and trend summary tables to compare with.
+    await page.evaluate(()=>{window.print=()=>{}});
+    await box.getByRole('button',{name:'통합보고서 9종 인쇄'}).click();
+    const report=page.locator('#admin-aggregate-print');
+    const printed={};
+    for(const kind of ['comparison','trend'])printed[kind]=await report.locator('[data-aggp-summary-table="'+kind+'"] tbody tr').evaluateAll(r=>r.map(x=>[...x.cells].map(c=>c.textContent.trim().replace(/\s+/g,' ')).join('|')));
+    const printedText=await report.evaluate(e=>e.innerText);
+    await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
+    await expect(report).toHaveCount(0);
+    const [dl]=await Promise.all([page.waitForEvent('download'),ppt.click()]);
+    expect(dl.suggestedFilename()).toMatch(/^secondplanning-aggregate-report-\d{4}-\d{2}-\d{2}\.pptx$/);
+    const deck=await readPptx(fs.readFileSync(await dl.path()));
+    expect(Math.abs(deck.width-10692000)).toBeLessThan(400);expect(Math.abs(deck.height-7560000)).toBeLessThan(400);
+    const text=deck.text.join(' ').replace(/\s+/g,' ');
+    expect(text).toContain('선택 내담자 1명');expect(text).toContain('공식 고객사 A');
+    expect(text).toContain('집단 비교·기간별 추이 요약');
+    const titles=['1. 사전사후 결과','2. 사전사후 상세','3. 만족도','4. 만족도_심리적 안정감','5. 만족도_호소문제의 변화','6. 만족도_컨설팅 기대 및 효과','7. 만족도_전반적인 만족도(개선요인)','8. 첫회기 컨설팅에 대한 기대','9. 만족도_기타의견'];
+    const at=[...titles,'집단 비교·기간별 추이 요약'].map(s=>deck.slides.findIndex(x=>x.texts.includes(s)));
+    expect(at.every(i=>i>=0)).toBe(true);expect([...at].sort((x,y)=>x-y)).toEqual(at);
+    // The executed summary tables carry the same cells as the print copy, as editable table cells.
+    const cells=deck.slides.slice(at[9]).flatMap(s=>s.texts);
+    for(const kind of ['comparison','trend']){expect(printed[kind].length).toBeGreaterThan(0);for(const row of printed[kind])for(const c of row.split('|').filter(Boolean))expect(cells.join(' ').replace(/\s+/g,' '),kind+' '+c).toContain(c)}
+    expect(deck.slides.slice(at[9]).reduce((n,s)=>n+s.tables,0)).toBeGreaterThanOrEqual(2);
+    for(const word of ['테스트 1','테스트 2','테스트 3','01012341234','NaN','undefined'])expect(deck.everything,word).not.toContain(word);
+    expect(printedText).not.toContain('테스트 2');
+    // Changing a condition blocks the previous result.
+    await box.getByRole('checkbox',{name:'테스트 2 선택'}).uncheck();
+    await expect(ppt).toBeDisabled();
   });
 
   test('UX: checkbox filters, condition summary and reset, explicit modes, name search, page select and clear, exact population wording',async({page})=>{

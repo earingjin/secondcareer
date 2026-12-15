@@ -63,6 +63,12 @@
 - 미결정 정책: 조회·출력 감사, 자유 의견 보호 방식, 보고서 저장·이력.
 - 로컬에서 실행하지 못한 테스트: `post-link-server`(esbuild 상위 디렉터리 제한으로 로딩 불가).
 
+### STEP 6(6-A) 이월
+- 실제 PowerPoint(가능하면 Keynote·LibreOffice 포함)에서 통합보고서 PPTX 열기: 슬라이드 크기·쪽 나뉨·표 간격·그래프 이미지·글꼴 대체 육안 확인. 로컬에는 PPTX 렌더러가 없어 압축 구조·좌표 수치와 그래프 PNG만 확인했다.
+- PPT 글꼴(Pretendard) 설치 여부와 대체 글꼴 결과, 실제 프린터·타 브라우저(Firefox·Safari)의 통합보고서 A4 가로 인쇄·PDF 저장.
+- 대량 결과(수백~수천 명 규모 조건 분석)의 PPTX 생성 시간·메모리·파일 크기.
+- **스냅샷 하네스의 기존 실패(변경과 무관, 보존):** `TARGET_HTML=src/index.html` 스냅샷 장면은 `ReferenceError: setMode is not defined`로 실패하고 CSS 규칙 지문은 legacy 기준과 규칙 수가 다르다(387 대 412). 통합 CSS 링크를 제거한 변경 전 기준에서도 동일하다. legacy 대상 인쇄 쪽수(3·5쪽)·CSS 지문은 통과한다. `npm run test:src`의 스냅샷 부분은 STEP 7에서 하네스를 정비한 뒤 근거로 사용한다.
+
 ### STEP 5 이월 상세 근거(임시 워크플로우 문서에서 이관)
 
 **실제 서버·DB 검증 근거와 한계.** ChatGPT는 `ac6e6f3` 기준 통계 엔진 9종, 필수 DB 구조, 배포 소스 15개 파일의 일치를, `92b3779`(v16)·`0c60d7e`(v17) 기준 배포 소스 18개 파일의 GitHub 원본 일치와 기존 DB 구조·사후 링크 차단 제약 유지를 확인했다고 전달했다. 개발 에이전트는 상세 자료와 범위를 직접 확인하지 못했다. 기존 9종의 실제 DB JSON 투영·수치 대조, 실제 타 조직 경계, 대량·동시 조회, 사후 접수 비활성 뒤의 집계, 실제 인쇄 장치는 미검증이다. 관련 문서: [구현 현황](implementation-status.md), [DB 설계](database-design.md), [보안 설계](security-architecture.md).

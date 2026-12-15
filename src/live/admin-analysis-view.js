@@ -80,7 +80,7 @@ function resultView(s){
   ${tabParts(detail,s.tab)}`;
 }
 
-export function createAdminAnalysis({api,repaint,clearPrint,print}){
+export function createAdminAnalysis({api,repaint,clearPrint,print,download}){
   let state=null;
   function invalidate(s){s.run++;s.data=null;s.busy=false;s.message='';clearPrint()}
   async function candidates(s){
@@ -143,7 +143,7 @@ export function createAdminAnalysis({api,repaint,clearPrint,print}){
         ${s.search?.trim()?`<p class="hintline" data-analysis-search-count>검색 결과 ${list.matches.length}명 (선택은 검색과 관계없이 유지됩니다)</p>`:''}
         <div class="scroll"><table class="t"><thead><tr><th>선택</th><th>내담자</th><th>사전 제출일 (한국시간)</th></tr></thead><tbody>${rows.map(p=>`<tr><td><input type="checkbox" data-analysis-person="${esc(p.id)}" aria-label="${esc(p.name)} 선택" ${s.selected.has(p.id)?'checked':''}></td><td>${esc(p.name)}</td><td>${submittedDate(p.submittedAt)}</td></tr>`).join('')}</tbody></table></div>
         ${!rows.length?'<p>해당 조건의 후보가 없습니다.</p>':''}<div class="acts"><button type="button" class="btn ghost" data-analysis-action="prev" ${s.page?'':'disabled'}>이전 후보</button><button type="button" class="btn ghost" data-analysis-action="next" ${list.hasNext?'':'disabled'}>다음 후보</button></div>`:''}
-        <div class="acts"><button type="button" class="btn" data-analysis-action="analyze" ${s.candidates&&!s.busy?'':'disabled'}>조건으로 분석</button><button type="button" class="btn ghost" data-analysis-action="print" ${s.data&&!s.busy?'':'disabled'}>통합보고서 9종 인쇄</button></div>
+        <div class="acts"><button type="button" class="btn" data-analysis-action="analyze" ${s.candidates&&!s.busy?'':'disabled'}>조건으로 분석</button><button type="button" class="btn ghost" data-analysis-action="print" ${s.data&&!s.busy?'':'disabled'}>통합보고서 9종 인쇄</button><button type="button" class="btn ghost" data-analysis-action="ppt" ${s.data&&!s.busy?'':'disabled'}>통합보고서 PPT 다운로드</button></div>
         <p role="status">${esc(s.busy?'조회 중입니다.':s.message??'')}</p>${resultView(s)}</div>`;
     },
     click(button){
@@ -160,6 +160,7 @@ export function createAdminAnalysis({api,repaint,clearPrint,print}){
       }
       else if(action==='analyze')void analyze(s);
       else if(action==='print'&&s.data&&!s.busy)print({...s.data,analysisLabel:'조건 적용 통합 결과',analysisConditions:conditionText(s)});
+      else if(action==='ppt'&&s.data&&!s.busy)download({...s.data,analysisLabel:'조건 적용 통합 결과',analysisConditions:conditionText(s)});
       else if(action==='prev'||action==='next'){s.page+=action==='prev'?-1:1;repaint()}
       else if(detail||tab){if(detail)s.detail=detail;if(tab)s.tab=tab;repaint()}
     },

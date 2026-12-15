@@ -19,6 +19,7 @@ import {validManagedLinks,publicIntakeUrl,publicIntakeView} from './admin-public
 import {createIntakeLinkManager} from './admin-intake-link-manager.js';
 import {createAdminCounselors} from './admin-counselors.js';
 import {createAdminCompanies} from './admin-companies.js';
+import {kstDay} from './admin-directory-view.js';
 import {adminAggregateView,adminAggregatePrintView,validAggregate,validCompanyAggregate} from './admin-aggregate-view.js';
 import {createAdminAnalysis} from './admin-analysis-view.js';
 import {managerDashboardView,validManagerProgress} from './company-manager-dashboard.js';
@@ -258,7 +259,8 @@ async function recheckManager(run,message){
     api.clear();reset();S.err='접근 권한이 해제되었거나 계정이 정지되었습니다. 다시 로그인해 주세요.';render();
   }
 }
-const adminAnalysis=createAdminAnalysis({api,clearPrint:clearAggregatePrint,repaint:paintAnalysis,print:printAnalysis});
+let pptRun=0,pptBusy=false;
+const adminAnalysis=createAdminAnalysis({api,clearPrint:clearAggregatePrint,repaint:paintAnalysis,print:printAnalysis,download:exportPptx});
 function aggregateScreen(state,companyId=null){
   return adminAnalysis.view(companyId)??adminAggregateView(state,{showAnalysis:true});
 }
@@ -267,6 +269,26 @@ function paintAnalysis(){
     const view=$('.admin-company-view');
     if(view&&adminCompanyTab==='aggregate'&&!adminSub())view.innerHTML=aggregateScreen(companyAggregate,selectedAdminCompany?.id);
   }else paintAggregate();
+}
+// 6-A3: editable PPTX of the same checked response the print copy uses ("one report, two file formats"). PptxGenJS and the converter
+// load only when a download is requested. pptRun changes whenever the print copy is invalidated (new filters, reload, company change,
+// lost role, logout), so a file that finishes after that is dropped and never downloaded.
+function pptStatus(text){const el=document.querySelector('[data-analysis-workspace] [role="status"]')||document.getElementById('admin-aggregate-status');if(el)el.textContent=text}
+async function exportPptx(data){
+  if(pptBusy)return;
+  const run=pptRun,holder=document.createElement('div');pptBusy=true;pptStatus('PPT 파일을 만들고 있습니다.');
+  try{
+    const [{default:PptxGenJS},{buildReportPptx}]=await Promise.all([import('pptxgenjs'),import('./report-pptx.js')]);
+    if(run!==pptRun)return;
+    holder.id='admin-aggregate-ppt';holder.setAttribute('aria-hidden','true');holder.innerHTML=adminAggregatePrintView(data,{organizationName});document.body.appendChild(holder);
+    await document.fonts?.ready;
+    const {blob}=await buildReportPptx(PptxGenJS,holder.firstElementChild);
+    if(run!==pptRun)return;
+    const url=URL.createObjectURL(blob),link=document.createElement('a');
+    link.href=url;link.download=`secondplanning-aggregate-report-${kstDay(data.generatedAt)||'report'}.pptx`;document.body.appendChild(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),10000);pptStatus('PPT 파일을 내려받았습니다.');
+  }catch{if(run===pptRun)pptStatus('PPT 파일을 만들지 못했습니다. 다시 시도해 주세요.')}
+  finally{holder.remove();pptBusy=false}
 }
 function printAnalysis(data){
   clearAggregatePrint();
@@ -292,7 +314,7 @@ async function loadAggregate(company=null){
 // REQ-A-016: whole-report printing. The printable copy is built from the loaded, checked response
 // (no new request, no recalculation, nothing stored) outside #app so re-rendering cannot change it,
 // and it is removed after printing, on reload, on company change and on logout.
-function clearAggregatePrint(){document.getElementById('admin-aggregate-print')?.remove();document.body.classList.remove('agg-printing')}
+function clearAggregatePrint(){pptRun++;document.getElementById('admin-aggregate-print')?.remove();document.body.classList.remove('agg-printing')}
 async function loadCompanyAggregate(){
   if(profile?.role!=='admin'||!selectedAdminCompany||mustChangePassword)return;
   const id=selectedAdminCompany.id,run=++companyAggregateRun;clearAggregatePrint();companyAggregate={...companyAggregate,companyId:id,data:null,loading:true,message:''};render();
@@ -305,6 +327,16 @@ function printCompanyAggregate(){
   const id=selectedAdminCompany?.id,data=companyAggregate.data;clearAggregatePrint();
   if(!id||adminCompanyTab!=='aggregate'||companyAggregate.loading||companyAggregate.companyId!==id||!validCompanyAggregate(data,id))return;
   const el=document.createElement('div');el.id='admin-aggregate-print';el.hidden=true;el.innerHTML=adminAggregatePrintView(data,{organizationName});document.body.appendChild(el);document.body.classList.add('agg-printing');window.addEventListener('afterprint',clearAggregatePrint,{once:true});try{window.print()}catch{clearAggregatePrint()}
+}
+function pptCompanyAggregate(){
+  const id=selectedAdminCompany?.id,data=companyAggregate.data;
+  if(!id||adminCompanyTab!=='aggregate'||companyAggregate.loading||companyAggregate.companyId!==id||!validCompanyAggregate(data,id))return;
+  void exportPptx(data);
+}
+function pptAggregate(){
+  const data=aggregate.data,select=$('#admin-aggregate [data-aggregate-company]'),status=$('#admin-aggregate-status');
+  if(aggregate.loading||!data||!validAggregate(data)||!select||(select.value||null)!==data.company){if(status)status.textContent='현재 기업 선택과 불러온 집계 결과가 일치하지 않아 PPT를 만들 수 없습니다. 통합 분석을 다시 불러와 주세요.';return}
+  void exportPptx(data);
 }
 function printAggregate(){
   const data=aggregate.data,select=$('#admin-aggregate [data-aggregate-company]'),status=$('#admin-aggregate-status');
@@ -1060,6 +1092,12 @@ $('#app').addEventListener('click',event=>{
   if(button&&adminScope==='company'&&selectedAdminCompany&&adminCompanyTab==='aggregate'){if(!button.disabled&&!busy)printCompanyAggregate();return}
   if(!button||button.disabled||busy||aggregate.loading||!aggregate.data||profile?.role!=='admin'||mustChangePassword)return;
   printAggregate();
+});
+$('#app').addEventListener('click',event=>{
+  const button=event.target.closest('[data-admin-aggregate="ppt"]');
+  if(button&&adminScope==='company'&&selectedAdminCompany&&adminCompanyTab==='aggregate'){if(!button.disabled&&!busy)pptCompanyAggregate();return}
+  if(!button||button.disabled||busy||aggregate.loading||!aggregate.data||profile?.role!=='admin'||mustChangePassword)return;
+  pptAggregate();
 });
 $('#app').addEventListener('click',event=>{
   const tab=event.target.closest('[data-agg-tab]');

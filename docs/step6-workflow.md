@@ -101,8 +101,8 @@
 | 준비 | 문서 초안 작성 | main `3c49c7a` 정적 검토. 사용자 STEP 6 진행 동의, 세부 정책 결정 및 구현 착수 승인 대기 |
 | 6-A1 | 완료 | PDF·PPT 정책 확정(사용자 승인): D6-01 및 『하나의 보고서, 두 가지 파일 형식』 원칙. PptxGenJS 도입 승인, 신규 차트는 6-D |
 | 6-A2 | 구현·로컬 검증 완료(실제 인쇄 장치 미검증) | 1차(`7b0b062`): `css/admin-aggregate-print.css` 이름 있는 쪽 `agg`(A4 가로)를 통합보고서 요소에만 지정, `adminAggregatePrintView`에 비교·추이 요약표(`data-aggp-summary`) 추가. 개인 결과물 `@page`(A4 세로) 무변경. 최종 보완: 보고서 정보+1번 분석을 첫 쪽에 배치, 비교·추이 요약표는 9종 뒤 새 쪽(`.aggp-summary`, 표 쪽 분할·머리글 반복), 집계 시각을 `timeZone:'Asia/Seoul'`로 고정해 "(KST)" 표기. 검증: `admin-aggregate*` 65건(최종 보완 후 복합 필터 시험 1건 수정·재통과, 80행 요약표 PDF 다중 쪽 분할·전 쪽 A4 가로), 개인 결과물 `admin-report|reports` 42건 통과, `admin-report`에 개인 PDF A4 세로(MediaBox) 검증 추가 후 19건 재통과, legacy 기준 `tests/snapshot` 인쇄 쪽수(3·5쪽)·CSS 지문 통과. 이전 보고의 `TARGET_HTML=src/index.html` 스냅샷 36건 통과는 재현되지 않음: 같은 하네스가 src 대상에서 변경 전 기준(통합 CSS 링크 제거본)에서도 `setMode is not defined`로 실패하므로 src 대상 스냅샷은 근거로 쓰지 않는다(기존 하네스 한계, 변경과 무관) |
-| 6-A3 | 대기 | PptxGenJS 도입(승인됨), 편집 가능 PPT. 미착수 |
-| 6-A4 | 대기 | 직접 영향 검증·문서 갱신 |
+| 6-A3 | 구현·로컬 검증 완료(실제 PowerPoint 렌더링 미검증) | `pptxgenjs@4.0.1`(정확 버전) 도입, 다운로드 요청 시에만 동적 로드(빌드에서 별도 청크 373 kB, 첫 화면 미포함). `live/report-pptx.js`가 통합보고서 인쇄 사본(`.aggp`, `adminAggregatePrintView`)의 DOM 위치·계산 스타일을 PptxGenJS 객체로 변환한다(자료 재계산 없음). A4 가로 슬라이드(297×210mm, 여백 8mm), 첫 슬라이드에 보고서 정보+1번 분석, 9종 뒤 비교·추이 요약표, 긴 표는 행 단위 분할·머리글 반복·'(계속)' 표시. 텍스트·표·막대·타일은 편집 가능한 객체이고 SVG 그래프는 PNG 이미지(대체 텍스트 포함)로 재현. 통합 보고서 화면과 조건별 분석 화면 모두에 `통합보고서 PPT 다운로드` 단추를 두고, 조건 변경·역할 상실·오류·로그아웃·재조회 시 이전 결과 다운로드를 차단(`pptRun` 세대 검사). 인쇄 CSS는 레이아웃 규칙을 `@media print` 밖으로 옮겨 PDF·PPT가 같은 규칙을 쓴다(`#admin-aggregate-ppt` 화면 밖 컨테이너). 파일명 `secondplanning-aggregate-report-YYYY-MM-DD.pptx`. 검증은 `implementation-status.md` REQ-A-016 참조 |
+| 6-A4 | 6-A3에 포함해 수행(종료 판정 대기) | 직접 영향 검증(PPT·PDF·개인 PDF 회귀·빌드)과 문서 갱신을 6-A3에서 함께 수행. 6-A 종료 판정은 사용자 결정 |
 | 6-B | 대기 | D6-02·03·07 결정 |
 | 6-C | 대기 | D6-04~06 결정 |
 | 6-D | 대기 | 관리자 UX 상세화 |
