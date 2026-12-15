@@ -1,4 +1,4 @@
-import {loadAnalysisTargets} from './admin-analysis-targets.ts';
+import {loadAnalysisTargets, type AnalysisFilters} from './admin-analysis-targets.ts';
 import {AREAS, FACTORS} from '../secondcareer-assessment/js/01-areas.js';
 import {AREA_COUNT, ITEMS_PER_AREA, RAW_MAX, SCALE_MIN, SCALE_MAX} from '../secondcareer-assessment/js/02-eval-config.js';
 import {OPT, LIM} from '../secondcareer-assessment/js/03-options.js';
@@ -15,7 +15,7 @@ import {rawSums, full} from '../secondcareer-assessment/js/05-engine.js';
 // SAT_SCORES / SAT_CHOICES): answers.pre, answers.post, answers.expect.d32..d35 (pre), and the
 // satisfaction scores answers.sat.q1,q2,q3a,q3b,q3c,q5fit and choices answers.sat.d32..d35 (post).
 // Screens 7/9 reuse q7txt; free text is reduced to existence/keyword flags and never returned.
-// Screen 8 additionally reads pre expectation d36. No registration answers, results, names or contacts are read.
+// Screen 8 additionally reads pre expectation d36. The target loader projects A9 only for an industry filter.
 // Engine `full` plus integers: a non-integer stored value would turn sums into strings.
 const complete = (a: unknown) => full(a) && (a as unknown[]).every(Number.isInteger);
 const validScore = (v: unknown) => Number.isInteger(v) && (v as number) >= SCALE_MIN && (v as number) <= SCALE_MAX;
@@ -40,12 +40,12 @@ const opinionSummary = (value: unknown) => {
   return {hasOpinion:!!text, feedbackMatches:FEEDBACK_KEYWORDS.map(([keyword]) => text.includes(keyword))};
 };
 
-// Pre-only analysis is always available; post-disabled requests read only pre and d36.
-export async function loadPairedPopulation(admin: any, organizationId: string, company: string | null, withAnswers = true, companyId: string | null = null) {
-  const {companies, ids, pre, post} = await loadAnalysisTargets(admin, organizationId, {
-    company, companyId,
-    preColumns: withAnswers ? PRE_COLUMNS : 'pre:answers->pre,pd36:answers->expect->d36',
-    postColumns: withAnswers ? POST_COLUMNS : undefined,
+export async function loadPairedPopulation(admin: any, organizationId: string, {
+  company, companyId, filters,
+}: {company?: string | null; companyId?: string | null; filters?: AnalysisFilters} = {}) {
+  const {companies, ids, pre, post, appliedFilters} = await loadAnalysisTargets(admin, organizationId, {
+    company, companyId, filters, includeLegacyCompanies: filters === undefined,
+    preColumns: PRE_COLUMNS, postColumns: POST_COLUMNS,
   });
   const firstChoices: string[][] = []; let preExcludedInvalid = 0;
   for (const id of ids) {
@@ -54,7 +54,6 @@ export async function loadPairedPopulation(admin: any, organizationId: string, c
     if (!complete(a.pre) || !validChoice('expect.d36', a.pd36, 1)) { preExcludedInvalid++; continue; }
     firstChoices.push(a.pd36);
   }
-  if (!withAnswers) return {companies, pairs:null, excludedInvalid:0, firstChoices, preExcludedInvalid};
   const pairs: Pair[] = []; let excludedInvalid = 0;
   for (const id of ids) {
     const a = pre.get(id), b = post.get(id);
@@ -67,7 +66,7 @@ export async function loadPairedPopulation(admin: any, organizationId: string, c
     const choices = (row: any, prefix: string) => Object.fromEntries(CHOICES.map(k => [k, row[prefix + k]])) as Choices;
     pairs.push({pre:a.pre, post:b.post, sat, extra:sat && preOk && satOk ? {pre:choices(a, 'p'), sat:{...choices(b, 's'), ...Object.fromEntries(SAT_SCORES.map(k => [k, b[k]]))} as any} : null});
   }
-  return {companies, pairs, excludedInvalid, firstChoices, preExcludedInvalid};
+  return {companies, pairs, excludedInvalid, firstChoices, preExcludedInvalid, appliedFilters, targetCount: ids.length};
 }
 export const satisfactionPopulation = (pairs: Pair[]) => pairs.filter(p => p.sat);
 const opinionCount = (population: Pair[]) => population.filter(p => p.sat!.hasOpinion).length;

@@ -55,8 +55,8 @@ function submittedIn(row: {status: string; submitted_at?: string} | undefined, p
 // The caller supplies the organization from authenticateAdmin and an already authorized fixed customer scope.
 // Filters apply to participant IDs before the caller selects the eligible population for each statistic.
 export async function loadAnalysisTargets(admin: any, organizationId: string, {
-  company = null, companyId = null, filters = {}, preColumns, postColumns,
-}: {company?: string | null; companyId?: string | null; filters?: AnalysisFilters; preColumns?: string; postColumns?: string} = {}) {
+  company = null, companyId = null, filters = {}, includeLegacyCompanies = true, preColumns, postColumns,
+}: {company?: string | null; companyId?: string | null; filters?: AnalysisFilters; includeLegacyCompanies?: boolean; preColumns?: string; postColumns?: string} = {}) {
   const companyIds = idSet(filters.companyIds), projectIds = idSet(filters.projectIds), participantIds = idSet(filters.participantIds);
   const types = filters.projectTypes && new Set(filters.projectTypes);
   const industries = filters.industries && new Set(filters.industries);
@@ -70,7 +70,8 @@ export async function loadAnalysisTargets(admin: any, organizationId: string, {
 
   const participants: Participant[] = [];
   const participantGroups = participantIds && company === null ? chunks([...participantIds].sort()) : [null];
-  const participantColumns = `id,company_name${companyIds || needsProject ? ',company_id' : ''}${needsProject ? ',project_id' : ''}`;
+  const needsCompanyNames = includeLegacyCompanies || company !== null;
+  const participantColumns = `id${needsCompanyNames ? ',company_name' : ''}${companyIds || needsProject ? ',company_id' : ''}${needsProject ? ',project_id' : ''}`;
   for (const group of participantGroups) {
     const rows = await readAll(() => {
       const query = admin.from('participants').select(participantColumns).eq('organization_id', organizationId);
@@ -124,5 +125,13 @@ export async function loadAnalysisTargets(admin: any, organizationId: string, {
   if (period?.basis === 'post') ids = ids.filter(id => submittedIn(post.get(id), period));
   const selected = new Set(ids);
   for (const rows of [pre, post]) for (const id of rows.keys()) if (!selected.has(id)) rows.delete(id);
-  return {ids, companies, pre, post};
+  const appliedFilters = {
+    ...(companyIds && {companyIds: [...companyIds]}),
+    ...(projectIds && {projectIds: [...projectIds]}),
+    ...(types && {projectTypes: [...types]}),
+    ...(industries && {industries: [...industries]}),
+    ...(participantIds && {participantSelectionCount: participantIds.size}),
+    ...(period && {period: {startDate: period.startDate, endDate: period.endDate, basis: period.basis}}),
+  };
+  return {ids, companies, pre, post, appliedFilters};
 }

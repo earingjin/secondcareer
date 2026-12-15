@@ -88,13 +88,12 @@ test('4 company filter: the printed copy carries only that company\'s server fig
   expect(sectionPart(printed,'r1')).toContain(`<b>${co.population.n}명</b>`);
 });
 
-test('6·7 zero population, no satisfaction answers and a disabled post feature print reasons, not figures',async()=>{
+test('6·7 zero population and missing satisfaction print reasons; closed intake preserves submitted figures',async()=>{
   const {adminAggregatePrintView}=await views();
   const noFigures=s=>expect(s).not.toMatch(/<svg|class="tiles|class="hbrow|<table|NaN/);
-  const off=adminAggregatePrintView((await get(seed(people(11,9),{postEnabled:false}))).data);
-  for(const k of KEYS.filter(k=>k!=='r8')){expect(sectionPart(off,k),k).toContain('사후진단 기능이 이 서비스 환경에서 사용 설정되어 있지 않아');noFigures(sectionPart(off,k))}
-  expect(sectionPart(off,'r8')).toContain('<svg');
-  expect(off).toContain('사전·사후 분석 미집계 (사후진단 기능 사용 안 함)');
+  const off=(await get(seed(people(11,9),{postEnabled:false}))).data;
+  const on=(await get(seed(people(11,9)))).data;
+  expect(adminAggregatePrintView(off)).toBe(adminAggregatePrintView({...on,generatedAt:off.generatedAt}));
   const noSat=adminAggregatePrintView((await get(seed(people(11,4,{noSat:[0,1,2,3]})))).data);
   expect(sectionPart(noSat,'r1')).toContain('<svg');
   for(const k of ['r3','r4','r5','r6','r7','r9']){expect(sectionPart(noSat,k),k).toContain('사후 만족도 설문에 응답한 참여자가 아직 없습니다.');noFigures(sectionPart(noSat,k))}
@@ -246,12 +245,13 @@ test.describe('admin aggregate printing in the browser',()=>{
     expect(await page.evaluate(()=>window.printCalls.length)).toBe(0);await expect(page.locator('#admin-aggregate-print')).toHaveCount(0);
   });
 
-  test('7 disabled post feature prints all nine sections with the reason instead of figures',async({page})=>{
+  test('7 closed post intake prints submitted figures in all nine sections',async({page})=>{
     const h=seed(people(11,9),{postEnabled:false});await open(page,h);await openReport(page);
     await printButton(page).click();
     const root=page.locator('#admin-aggregate-print');
     await expect(root.locator('[data-aggp]')).toHaveCount(9);
-    for(const k of KEYS.filter(k=>k!=='r8')){await expect(root.locator(`[data-aggp="${k}"] [data-agg-empty]`)).toContainText('사후진단 기능');await expect(root.locator(`[data-aggp="${k}"] svg, [data-aggp="${k}"] table`)).toHaveCount(0)}
+    await expect(root.locator('[data-agg-empty]')).toHaveCount(0);
+    await expect(root.locator('[data-aggp="r1"] [data-agg-kpi="n"] b')).toHaveText('9명');
     await expect(root.locator('[data-aggp="r8"] svg')).toHaveCount(1);
     const layout=await printLayout(page);expect(layout.over).toEqual([]);expect(layout.pages).toBeGreaterThanOrEqual(9);
   });

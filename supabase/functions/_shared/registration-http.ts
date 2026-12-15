@@ -10,13 +10,13 @@ export async function secretDigest(value: string) {
 export class APIError extends Error {
   constructor(public code: string, public status = 400) { super(code); }
 }
-export async function readBody(req: Request) {
+export async function readBody(req: Request, maxBytes = 4096) {
   if (!req.body) throw new APIError('INVALID_REQUEST');
   const reader = req.body.getReader(), chunks: Uint8Array[] = []; let size = 0;
   for (;;) {
     const {done, value} = await reader.read(); if (done) break;
     size += value.length;
-    if (size > 4096) { await reader.cancel(); throw new APIError('INVALID_REQUEST'); }
+    if (size > maxBytes) { await reader.cancel(); throw new APIError('INVALID_REQUEST'); }
     chunks.push(value);
   }
   const bytes = new Uint8Array(size); let offset = 0;

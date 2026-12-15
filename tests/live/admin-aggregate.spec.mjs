@@ -141,19 +141,18 @@ test('2 counselor, participant, other roles and unauthenticated requests are ref
     const r=await get(h,token);expect(r.status).toBe(status);expect(r.data.analyses).toBeUndefined();
   }
   for(const q of ['?organizationId=other-org','?role=admin','?company=가 기업&scope=all'])expect((await get(h,ids.admin,q)).status).toBe(400);
-  expect((await h.call(h.aggregate.handleAdminAggregate,ids.admin,{company:'가 기업'})).status).toBe(405);
+  expect((await h.call(h.aggregate.handleAdminAggregate,ids.admin,{company:'가 기업'})).status).toBe(400);
   h.state.users[ids.admin].app_metadata={must_change_password:true};
   expect((await get(h,ids.admin)).data).toEqual({error:'PASSWORD_CHANGE_REQUIRED'});
 });
 
-test('7 zero population and a disabled post feature show no figures',async()=>{
+test('7 zero population is empty and closed intake preserves previously submitted figures',async()=>{
   const zero=seed([]),r=await get(zero,ids.admin);
   expect(r.status).toBe(200);expect(r.data.population).toEqual({n:0,satN:0,detailN:0,excludedInvalid:1});expect(r.data.analyses).toEqual({r1:null,r2:null,r3:null,r4:null,r5:null,r6:null,r7:null,r8:null,r9:null});
   const empty=seed([],{extras:false}),e=await get(empty,ids.admin);
   expect(e.data).toMatchObject({companies:[],population:{n:0,excludedInvalid:0},analyses:{r1:null}});
   const off=seed(DATASETS.varied,{postEnabled:false}),o=await get(off,ids.admin);
-  expect(o.data).toMatchObject({post:{available:false},population:null,analyses:{r1:null}});expect(o.data.companies).toEqual(['가 기업','나 기업']);
-  expect(off.state.reads.some(x=>x.table==='assessments'&&x.filters.some(([k,v])=>k==='phase'&&v==='post'))).toBe(false);
+  expect(o.data).toMatchObject({post:{available:true},population:{n:9},analyses:{r1:{}}});expect(o.data.companies).toEqual(['가 기업','나 기업']);
 });
 
 test('13 failed reads and invalid stored states fail closed without partial figures',async()=>{
@@ -231,7 +230,7 @@ test.describe('admin aggregate screen',()=>{
     expect(errors).toEqual([]);
   });
 
-  test('zero population, disabled post feature and a refused request are explained without figures',async({page})=>{
+  test('empty or refused requests explain missing figures and closed intake shows submitted figures',async({page})=>{
     await open(page,seed([],{extras:false}));await login(page);
     await sec(page).getByRole('button',{name:'통합 분석보고서 열기'}).click();
     await expect(sec(page).locator('[data-agg-empty]')).toHaveText('사전·사후를 모두 완료한 참여자가 아직 없습니다.');
@@ -240,7 +239,7 @@ test.describe('admin aggregate screen',()=>{
     await page.evaluate(()=>logout());await expect(page.getByRole('heading',{name:'세컨플래닝 로그인'})).toBeVisible();
     await open(page,seed(DATASETS.varied,{postEnabled:false}));await login(page);
     await sec(page).getByRole('button',{name:'통합 분석보고서 열기'}).click();
-    await expect(sec(page).locator('[data-agg-empty]')).toContainText('사후진단 기능이');
+    await expect(sec(page).locator('[data-agg-kpi="n"] b')).toHaveText('9명');
     await page.evaluate(()=>logout());await expect(page.getByRole('heading',{name:'세컨플래닝 로그인'})).toBeVisible();
     await open(page,seed(DATASETS.varied),{aggregateStatus:503});await login(page);
     await sec(page).getByRole('button',{name:'통합 분석보고서 열기'}).click();
