@@ -41,7 +41,7 @@ export async function handleAdminCounselors(req:Request){
       // real e-mail only. Without the lifecycle flag an unreadable body keeps answering COUNSELOR_LIFECYCLE_DISABLED.
       let b:Record<string,unknown>|null=null;
       try{b=await readBody(req)}catch(error){if(lifecycleAvailable)throw error}
-      if(b?.action==='profile')return reply(await editProfile(admin,profile.organization_id,b,registrationEnabled));
+      if(b?.action==='profile')return reply(await editProfile(admin,user.id,profile.organization_id,b,registrationEnabled));
       if(!lifecycleAvailable||!b)throw new APIError('COUNSELOR_LIFECYCLE_DISABLED',503);
       if(Object.keys(b).length!==4||!uuid(b.counselorId)||!uuid(b.requestId)||!statuses.includes(b.status)||
          !timestamp(b.expectedUpdatedAt))throw new APIError('INVALID_REQUEST');
@@ -212,10 +212,10 @@ async function readDetails(admin:any,org:string,ids:string[]){
   return out;
 }
 // Edit name, phone and real e-mail of one counselor of the administrator's organization (active or suspended; deleted is closed).
-// Compare-and-set against the values the administrator saw ("expected"): a concurrent change makes the write affect zero rows and the
-// request ends in COUNSELOR_UPDATE_CONFLICT. Two tables cannot change in one transaction without a new RPC, so a failure after the first
-// write is reported as COUNSELOR_UPDATE_PARTIAL (nothing is retried automatically; the screen reloads the stored values).
-async function editProfile(admin:any,org:string,b:Record<string,unknown>,enabled:boolean){
+// One database transaction does everything (c02-counselor-profile-update.sql): organization, role and status checks, the compare against
+// the values the administrator saw ("expected") and the writes to both tables. The same profile row lock serialises it with a status
+// change or deletion, so there is no partial save. If the function is not installed the edit stays closed (no fallback to separate writes).
+async function editProfile(admin:any,actor:string,org:string,b:Record<string,unknown>,enabled:boolean){
   if(!enabled)throw new APIError('COUNSELOR_NOT_CONFIGURED',503);
   const e=b.expected as Record<string,unknown>;
   if(Object.keys(b).some(k=>!['action','counselorId','name','phone','email','expected'].includes(k))||!uuid(b.counselorId)||
@@ -224,41 +224,16 @@ async function editProfile(admin:any,org:string,b:Record<string,unknown>,enabled
   const id=(b.counselorId as string).toLowerCase(),name=typeof b.name==='string'?b.name.trim():'';
   if(!validName(name))throw new APIError('INVALID_REQUEST');
   const phone=contactPhone(b.phone),email=contactEmail(b.email);
-  const {data:target,error:targetError}=await admin.from('user_profiles').select('user_id,display_name,counselor_status').eq('user_id',id)
-    .eq('organization_id',org).eq('role','counselor').maybeSingle();
-  if(targetError)throw new APIError('COUNSELOR_QUERY_FAILED',503);
-  if(!target)throw new APIError('FORBIDDEN',403);
-  if(target.counselor_status==='deleted')throw new APIError('COUNSELOR_NOT_EDITABLE',409);
-  const current=(await readDetails(admin,org,[id])).get(id)??null;
-  const now={name:target.display_name,phone:current?.phone??null,email:current?.email??null};
-  const answer=()=>({counselorId:id,name,phone,email});
-  if(now.name===name&&now.phone===phone&&now.email===email)return answer();             // already stored: a repeated request is harmless
-  if(now.name!==e.name||now.phone!==e.phone||now.email!==e.email)throw new APIError('COUNSELOR_UPDATE_CONFLICT',409);
-  let wrote=false;
-  const partial=()=>new APIError(wrote?'COUNSELOR_UPDATE_PARTIAL':'COUNSELOR_UPDATE_CONFLICT',wrote?503:409);
-  if(now.name!==name){
-    const {data,error}=await admin.from('user_profiles').update({display_name:name}).eq('user_id',id).eq('organization_id',org).eq('role','counselor')
-      .eq('display_name',now.name).in('counselor_status',['active','suspended']).select('user_id');
-    if(error||!Array.isArray(data))throw new APIError('COUNSELOR_UPDATE_UNCONFIRMED',503);
-    if(data.length!==1)throw new APIError('COUNSELOR_UPDATE_CONFLICT',409);
-    wrote=true;
-  }
-  if(now.phone!==phone||now.email!==email){
-    try{
-      if(current){
-        let q=admin.from('counselor_details').update({phone,contact_email:email}).eq('user_id',id).eq('organization_id',org);
-        q=now.phone===null?q.is('phone',null):q.eq('phone',now.phone);
-        q=now.email===null?q.is('contact_email',null):q.eq('contact_email',now.email);
-        const {data,error}=await q.select('user_id');
-        if(error||!Array.isArray(data))throw Error();
-        if(data.length!==1)throw partial();
-      }else if(phone!==null||email!==null){
-        // First contact data of an account created without any: the primary key makes a concurrent first write fail instead of overwrite.
-        const {error}=await admin.from('counselor_details').insert({user_id:id,organization_id:org,phone,contact_email:email});
-        if(error)throw error.code==='23505'?partial():Error();
-      }
-    }catch(error){throw error instanceof APIError?error:new APIError(wrote?'COUNSELOR_UPDATE_PARTIAL':'COUNSELOR_UPDATE_UNCONFIRMED',503)}
-  }
-  return answer();
+  const {data,error}=await admin.rpc('secondcareer_update_counselor_profile_v1',{
+    p_actor:actor,p_org:org,p_counselor:id,p_name:name,p_phone:phone,p_email:email,
+    p_expected_name:e.name,p_expected_phone:e.phone,p_expected_email:e.email
+  });
+  if(error?.code==='42501')throw new APIError('FORBIDDEN',403);
+  if(error?.code==='40001')throw new APIError('COUNSELOR_UPDATE_CONFLICT',409);
+  if(error?.code==='55000')throw new APIError('COUNSELOR_NOT_EDITABLE',409);
+  if(error?.code==='22023'||error?.code==='23514')throw new APIError('INVALID_REQUEST');
+  if(error?.code==='PGRST202'||error?.code==='42883')throw new APIError('COUNSELOR_NOT_CONFIGURED',503);
+  if(error||!data||data.counselorId!==id||data.name!==name||data.phone!==phone||data.email!==email)throw new APIError('COUNSELOR_UPDATE_UNCONFIRMED',503);
+  return {counselorId:id,name,phone,email};
 }
 Deno.serve(handleAdminCounselors);

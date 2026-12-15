@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
-import {buildXlsx,routeXlsx} from './xlsx-support.mjs';
+import {buildXlsx,routeXlsx,withSheetXml,patchDirectory,withExtraEntries} from './xlsx-support.mjs';
 import {serve} from '../tools/serve-static.mjs';
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
 let server;test.beforeAll(async()=>{server=await serve(process.env.COUNSELOR_TEST_ROOT||'src')});test.afterAll(async()=>{await server.close()});
@@ -44,6 +44,10 @@ test('excel: 정상 파일을 읽어 미리보기·개인정보 저장·일회�
   const sent=[];page.on('request',r=>{if(r.method()!=='GET'&&r.url().includes('supabase'))sent.push(r.postData()||'')});
   await pick(page,await buildXlsx([{name:'명단',rows:[HEAD,['김합성','010-1234-5678','Kim@Example.invalid'],['이이름',null,null],['박공통',{f:'A1&B1',v:'010 2222 3333'},'park@example.invalid']]}]));
   await expect(bulk(page).locator('[data-bulk-row]')).toHaveCount(3);
+  // The formula cell is read as its stored result and must be confirmed before it is issued.
+  await expect(bulk(page).locator('[data-bulk-summary]')).toContainText('발급 가능 2명 · 수정 필요 0명 · 확인 필요 1명');
+  await expect(rowOf(page,2)).toContainText('수식');
+  await bulk(page).locator('[data-bulk-confirm]').check();
   await expect(bulk(page).locator('[data-bulk-summary]')).toContainText('발급 가능 3명');
   await expect(rowOf(page,0).locator('[data-bulk-field="phone"]')).toHaveValue('01012345678');
   await expect(rowOf(page,0).locator('[data-bulk-field="email"]')).toHaveValue('kim@example.invalid');
@@ -88,7 +92,7 @@ test('excel: 빈 파일·손상 파일·확장자·용량·100명 초과를 거�
   const err=bulk(page).locator('[data-bulk-error]');
   await pick(page,await buildXlsx([{name:'s',rows:[HEAD]}]));await expect(err).toContainText('등록할 행이 없습니다');
   await pick(page,Buffer.from('not a workbook at all'));await expect(err).toContainText('.xlsx');
-  await pick(page,Buffer.concat([Buffer.from('PK\u0003\u0004'),Buffer.from('garbage garbage garbage')]));await expect(err).toContainText('읽지 못했습니다');
+  await pick(page,Buffer.concat([Buffer.from('PK\u0003\u0004'),Buffer.from('garbage garbage garbage')]));await expect(err).toContainText('올바른 .xlsx 파일이 아니거나');
   await pick(page,await buildXlsx([{name:'s',rows:[HEAD,['가나다']]}]),'명단.csv');await expect(err).toContainText('.xlsx');
   await pick(page,Buffer.alloc(1024*1024+1,1),'크다.xlsx');await expect(err).toContainText('1MB');
   await pick(page,Buffer.alloc(0),'비었다.xlsx');await expect(err).toBeVisible();
@@ -109,12 +113,13 @@ test('excel: 중복·형식 오류·숫자 연락처·선택 항목 처리',asyn
     ['날짜셀',null,null],
     [{e:'#DIV/0!'},null,null]]}]));
   const status=l=>bulk(page).locator(`[data-bulk-status="${l}"]`);
+  await expect(bulk(page).locator('[data-bulk-row]')).toHaveCount(6);
   const ids=await bulk(page).locator('[data-bulk-row]').evaluateAll(r=>r.map(x=>x.dataset.bulkRow));
   await expect(status(ids[0])).toContainText('확인 필요');           // phone shared with the next row
   await expect(status(ids[1])).toContainText('확인 필요');
   await expect(status(ids[2])).toContainText('수정 필요');           // bad phone/email: blocked, not confirmable
   await expect(status(ids[3])).toContainText('앞자리 0');            // numeric phone lost its leading zero: warn, never auto-fix
-  await expect(bulk(page).locator('[data-bulk-row]')).toHaveCount(5);// the all-error line is a blank line to the parser, so it is skipped
+  await expect(status(ids[5])).toContainText('오류 값');              // an error cell is never skipped as blank: it is blocked until typed in
   await expect(bulk(page).locator('[data-bulk-summary]')).toContainText('발급 가능 1명');
   // same names are fine; unconfirmed warnings and blocked rows are not issued
   await bulk(page).locator('[data-bulk-run]').click();
@@ -241,4 +246,183 @@ test('기본정보 수정: 이름·연락처·이메일을 고치고, 동시 변
   await expect(page.locator('#admin-counselors [role="status"]')).toContainText('다른 변경이 먼저 저장되었습니다');
   await expect(page.locator('#admin-counselors tbody')).toContainText('029999999');
   expect(h.state.tables.user_profiles.some(p=>p.display_name==='충돌시도')).toBe(false);
+});
+
+// ---- 6-C 보완: Web Worker 분리, 압축 해제·크기 제한, 수식·오류 셀, 오래된 비동기 응답, 발급 중 화면 이동 ----
+const spyWorkers=async page=>{
+  await page.addInitScript(()=>{
+    const Real=window.Worker,st=window.setTimeout;window.__workers=[];window.__delayFirst=0;window.__silent=false;
+    window.setTimeout=(fn,ms,...rest)=>st(fn,ms===15000?300:ms,...rest);      // the read time limit (15 s) is shortened for the test
+    window.Worker=class extends Real{
+      constructor(...args){
+        super(...args);const i=window.__workers.length,terminate=this.terminate.bind(this),silent=window.__silent;window.__workers.push({terminated:false});
+        Object.defineProperty(this,'terminate',{value:()=>{window.__workers[i].terminated=true;terminate()}});
+        Object.defineProperty(this,'onmessage',{set:fn=>{this.__fn=fn},get:()=>this.__fn});
+        if(silent){const post=this.postMessage.bind(this);Object.defineProperty(this,'postMessage',{value:()=>{void post}})}   // a worker that never answers
+        this.addEventListener('message',e=>{const run=()=>this.__fn&&this.__fn(e);i===0&&window.__delayFirst?st(run,window.__delayFirst):run()});
+      }
+    };
+  });
+};
+const workers=page=>page.evaluate(()=>window.__workers.map(w=>w.terminated));
+const zeros=n=>' '.repeat(n);
+
+test('worker: 선언보다 큰 압축 해제·너무 큰 부분·항목 수·변조된 헤더는 파서에 닿기 전에 거절한다',async({page})=>{
+  await setup(page);accept(page);await login(page);await open(page);
+  const err=bulk(page).locator('[data-bulk-error]'),base=()=>buildXlsx([{name:'s',rows:[HEAD,['가나다',null,null]]}]);
+  // 1) the part is larger than the per-part limit even though it compresses to a few KB
+  await pick(page,await withSheetXml(await base(),1,x=>x.replace('</sheetData>',zeros(9*1024*1024)+'</sheetData>')));
+  await expect(err).toContainText('압축을 풀면 너무 큰');
+  // 2) the directory declares a tiny size but the stream inflates to megabytes: stopped while streaming
+  const lying=patchDirectory(await withSheetXml(await base(),1,x=>x.replace('</sheetData>',zeros(3*1024*1024)+'</sheetData>')),'xl/worksheets/sheet1.xml',(b,i)=>b.writeUInt32LE(2000,i+24));
+  await pick(page,lying);await expect(err).toContainText('압축을 풀면 너무 큰');
+  // 3) a part that is not declared bigger but inflates to a different size, encryption flag, zip64 marker, too many entries
+  await pick(page,patchDirectory(await base(),'xl/worksheets/sheet1.xml',(b,i)=>b.writeUInt32LE(b.readUInt32LE(i+24)+5,i+24)));await expect(err).toContainText('올바른 .xlsx 파일이 아니거나');
+  await pick(page,patchDirectory(await base(),'xl/workbook.xml',(b,i)=>b.writeUInt16LE(b.readUInt16LE(i+8)|1,i+8)));await expect(err).toContainText('올바른 .xlsx 파일이 아니거나');
+  await pick(page,patchDirectory(await base(),'xl/workbook.xml',(b,i)=>b.writeUInt32LE(0xffffffff,i+24)));await expect(err).toContainText('올바른 .xlsx 파일이 아니거나');
+  await pick(page,await withExtraEntries(await base(),205));await expect(err).toContainText('압축을 풀면 너무 큰');
+  // the unchanged file still reads (the checks do not break normal files)
+  await pick(page,await base());await expect(bulk(page).locator('[data-bulk-row]')).toHaveCount(1);
+});
+
+test('worker: 아주 큰 행·열 번호는 파서가 메모리를 잡기 전에 막고, 나머지 시트는 계속 쓸 수 있다',async({page})=>{
+  await setup(page);accept(page);await login(page);await open(page);
+  const err=bulk(page).locator('[data-bulk-error]');
+  const one=()=>buildXlsx([{name:'s',rows:[HEAD,['가나다',null,null]]}]);
+  await pick(page,await withSheetXml(await one(),1,x=>x.replace('</sheetData>','<row r="1048576"><c r="A1048576" t="inlineStr"><is><t>끝</t></is></c></row></sheetData>')));
+  await expect(err).toContainText('행이 너무 많습니다');
+  await pick(page,await withSheetXml(await one(),1,x=>x.replace('</row></sheetData>','<c r="XFD2" t="inlineStr"><is><t>끝</t></is></c></row></sheetData>')));
+  await expect(err).toContainText('열이 너무 많습니다');
+  // A workbook with one good sheet and one oversized sheet: the good sheet is usable, the other is marked unusable.
+  const two=await buildXlsx([{name:'정상',rows:[HEAD,['정상인',null,null]]},{name:'거대',rows:[HEAD,['큰사람',null,null]]}]);
+  await pick(page,await withSheetXml(two,2,x=>x.replace('</sheetData>','<row r="2000"><c r="A2000" t="inlineStr"><is><t>끝</t></is></c></row></sheetData>')));
+  await expect(bulk(page).locator('[data-bulk-row]')).toHaveCount(1);
+  await expect(bulk(page).locator('[data-bulk-sheet] option').nth(1)).toContainText('사용 불가');
+  await expect(bulk(page).locator('[data-bulk-sheet] option').nth(1)).toHaveAttribute('disabled','');
+});
+
+test('worker: 수식·오류 셀은 확인 또는 직접 입력 전에는 발급되지 않는다',async({page})=>{
+  const {h,calls}=await setup(page);accept(page);await login(page);await open(page);
+  await pick(page,await buildXlsx([{name:'s',rows:[HEAD,
+    [{f:'"가"&"나"',v:'수식이름'},{f:'A2',v:'01011112222'},null],
+    ['오류연락',{e:'#REF!'},'err@example.invalid'],
+    ['정상인','01033334444',null]]}]));
+  await expect(bulk(page).locator('[data-bulk-row]')).toHaveCount(3);
+  await expect(rowOf(page,0)).toContainText('수식');await expect(rowOf(page,1)).toContainText('오류 값');
+  await expect(bulk(page).locator('[data-bulk-summary]')).toContainText('발급 가능 1명 · 수정 필요 1명 · 확인 필요 1명');
+  await bulk(page).locator('[data-bulk-run]').click();
+  await expect(page.locator('[data-bulk-results] tbody tr')).toHaveCount(1);
+  expect(calls.filter(c=>c.body?.requestId).map(c=>c.body.name)).toEqual(['정상인']);    // formula row unconfirmed, error row blocked
+  // Typing a value over the error cell is the correction; the formula row needs the explicit confirmation.
+  await bulk(page).locator(`[data-bulk-row] [data-bulk-field="phone"]`).nth(1).fill('02-111-2222');
+  await bulk(page).locator('[data-bulk-confirm]').first().check();
+  await expect(bulk(page).locator('[data-bulk-summary]')).toContainText('발급 가능 2명');
+  await bulk(page).locator('[data-bulk-run]').click();
+  await expect(page.locator('[data-bulk-results] tbody tr')).toHaveCount(3);
+  expect(h.state.created).toHaveLength(3);
+});
+
+test('worker: 새 파일을 고르면 이전 읽기는 중단되고 이전 결과는 화면을 덮어쓰지 않는다',async({page})=>{
+  await spyWorkers(page);await setup(page);accept(page);await login(page);await open(page);
+  await page.evaluate(()=>{window.__delayFirst=1500});               // the first worker answers late
+  await pick(page,await buildXlsx([{name:'s',rows:[HEAD,['옛파일사람',null,null]]}]));
+  await expect.poll(()=>page.evaluate(()=>window.__workers.length)).toBe(1);
+  await pick(page,await buildXlsx([{name:'s',rows:[HEAD,['새파일사람',null,null]]}]));
+  await expect(rowOf(page,0).locator('[data-bulk-field="name"]')).toHaveValue('새파일사람');
+  await page.waitForTimeout(1800);
+  await expect(bulk(page).locator('[data-bulk-row]')).toHaveCount(1);
+  await expect(rowOf(page,0).locator('[data-bulk-field="name"]')).toHaveValue('새파일사람');
+  expect(await page.evaluate(()=>document.body.innerHTML)).not.toContain('옛파일사람');
+  expect((await workers(page))[0]).toBe(true);                       // the older worker was terminated, not just ignored
+  await expect.poll(async()=>(await workers(page)).every(Boolean)).toBe(true);   // and a finished job leaves no worker behind
+});
+
+test('worker: 응답이 없는 읽기는 시간 제한에서 실제로 중단하고, 화면 이동·읽기 취소·로그아웃에도 중단한다',async({page})=>{
+  await spyWorkers(page);await setup(page);accept(page);await login(page);await open(page);
+  await page.evaluate(()=>{window.__silent=true});
+  await pick(page,await buildXlsx([{name:'s',rows:[HEAD,['시간초과',null,null]]}]));
+  await expect(bulk(page).locator('[data-bulk-error]')).toContainText('시간이 너무 오래');
+  expect(await workers(page)).toEqual([true]);
+  // leaving the screen while a read is running
+  await pick(page,await buildXlsx([{name:'s',rows:[HEAD,['이동중',null,null]]}]));
+  await expect(bulk(page).getByText('파일을 읽고 있습니다')).toBeVisible();
+  await page.evaluate(()=>window.nav('admin'));
+  await expect.poll(async()=>(await workers(page))[1]).toBe(true);
+  await page.waitForTimeout(500);
+  await open(page);await expect(bulk(page).getByText('파일을 읽고 있습니다')).toHaveCount(0);
+  await expect(bulk(page).locator('[data-bulk-error],[data-bulk-row]')).toHaveCount(0);
+  // the cancel button
+  await pick(page,await buildXlsx([{name:'s',rows:[HEAD,['취소읽기',null,null]]}]));
+  await bulk(page).getByRole('button',{name:'읽기 취소'}).click();
+  await expect.poll(async()=>(await workers(page))[2]).toBe(true);
+  await expect(bulk(page).locator('[data-bulk-error],[data-bulk-row]')).toHaveCount(0);
+  // logout
+  await pick(page,await buildXlsx([{name:'s',rows:[HEAD,['로그아웃중',null,null]]}]));
+  await expect(bulk(page).getByText('파일을 읽고 있습니다')).toBeVisible();
+  await page.getByRole('button',{name:'로그아웃',exact:true}).first().click();
+  await expect.poll(async()=>(await workers(page))[3]).toBe(true);
+  await expect(page.locator('#lg-id')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.outerHTML)).not.toContain('로그아웃중');
+});
+
+test('발급 중 화면을 벗어나면 추가 발급을 멈추고, 늦게 온 응답의 비밀번호는 버리며 요청 ID로 확인하게 한다',async({page})=>{
+  const {h}=await setup(page);accept(page);await login(page);await open(page);
+  await pick(page,await buildXlsx([{name:'s',rows:[HEAD,['이동일','01077770001','a@example.invalid'],['이동이','01077770002',null],['이동삼','01077770003',null]]}]));
+  await expect(bulk(page).locator('[data-bulk-row]')).toHaveCount(3);
+  let release;const gate=new Promise(r=>{release=r}),attempts=[];
+  await page.route('**/secondcareer-admin-counselors',async route=>{
+    const b=route.request().postDataJSON();
+    if(b?.requestId){attempts.push(b);if(attempts.length===1)await gate}
+    return route.fallback();
+  });
+  await bulk(page).locator('[data-bulk-run]').click();
+  await expect.poll(()=>attempts.length).toBe(1);
+  await page.evaluate(()=>window.nav('admin'));                        // leave while the first request is on its way
+  release();
+  await expect(page.locator('[data-counselor-left]')).toContainText('계정이 만들어졌습니다');
+  await page.waitForTimeout(400);
+  expect(attempts).toHaveLength(1);                                     // no further row was sent
+  expect(h.state.created).toHaveLength(1);
+  const left=page.locator('[data-counselor-left]');
+  await expect(left).toContainText(attempts[0].requestId);await expect(left).toContainText(attempts[0].loginId);
+  const html=await page.evaluate(()=>document.documentElement.outerHTML);
+  for(const secret of ['01077770001','a@example.invalid','이동일','이동이','이동삼'])expect(html).not.toContain(secret);
+  await expect(page.locator('code')).toHaveCount(0);await expect(page.locator('[data-bulk-results]')).toHaveCount(0);
+  await expect(page.locator('[data-bulk-row]')).toHaveCount(0);
+  // until acknowledged no new issue request is possible
+  await open(page);
+  await expect(page.locator('[data-bulk-file]')).toBeDisabled();
+  await expect(page.getByRole('button',{name:'상담사 계정 등록',exact:true})).toBeDisabled();
+  await expect(page.locator('#admin-counselors tbody').first()).toContainText(attempts[0].loginId);   // the account is in the list
+  await left.getByRole('button',{name:'확인했습니다'}).click();
+  await expect(left).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'상담사 계정 등록',exact:true})).toBeEnabled();
+});
+
+test('발급 중 화면을 벗어났는데 응답이 확정 거절이면 차단을 풀고, 응답이 끝내 없으면 확인 전까지 막는다',async({page})=>{
+  const {h}=await setup(page);accept(page);await login(page);await open(page);
+  const fill=async(name,id)=>{await page.getByLabel('상담사 이름',{exact:true}).fill(name);await page.getByLabel('로그인 아이디',{exact:true}).fill(id);await page.getByRole('button',{name:'상담사 계정 등록',exact:true}).click()};
+  let release;const gate=new Promise(r=>{release=r});let n=0;
+  await page.route('**/secondcareer-admin-counselors',async route=>{
+    const b=route.request().postDataJSON();
+    if(b?.requestId){n++;if(n===1){await gate;return route.fulfill({status:409,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({error:'LOGIN_ID_UNAVAILABLE'})})}
+      if(n===2)return route.abort('failed')}
+    return route.fallback();
+  });
+  await fill('거절대상','admin01');
+  await expect.poll(()=>n).toBe(1);
+  await page.evaluate(()=>window.nav('admin'));
+  await expect(page.locator('[data-counselor-left]')).toContainText('응답을 기다리는 중');
+  release();
+  await expect(page.locator('[data-counselor-left]')).toHaveCount(0);   // definitely refused: nothing was created, the block is lifted
+  expect(h.state.created).toHaveLength(0);
+  await open(page);await expect(page.getByRole('button',{name:'상담사 계정 등록',exact:true})).toBeEnabled();
+  // the second request loses its answer: unclear, so the screen stays blocked until the administrator confirms
+  await fill('불명확','unclear_user');
+  await expect.poll(()=>n).toBe(2);
+  await expect(page.locator('#admin-counselors [role="status"]')).toContainText('불명확');
+  await page.evaluate(()=>window.nav('admin'));
+  // The request had already ended unclear before leaving: the existing request-id block stays until the page is reloaded.
+  await expect(page.locator('#admin-counselors')).toContainText('처리 결과 확인 전 다시 발급하지 마세요');
+  await open(page);await expect(page.getByRole('button',{name:'상담사 계정 등록',exact:true})).toBeDisabled();
 });

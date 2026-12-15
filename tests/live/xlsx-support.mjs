@@ -1,5 +1,5 @@
-// Test support for the counselor Excel registration (6-C3): builds small real .xlsx archives and serves the pinned parser to the
-// static test server (production resolves the bare import with Vite). Synthetic content only.
+// Test support for the counselor Excel registration (6-C3): builds small real .xlsx archives and serves the real Excel worker to the
+// static test server. Synthetic content only.
 import fs from 'node:fs';
 import path from 'node:path';
 import {createRequire} from 'node:module';
@@ -29,13 +29,27 @@ export async function buildXlsx(sheets){
   return Buffer.from(await zip.generateAsync({type:'nodebuffer',compression:'DEFLATE'}));
 }
 let bundled=null;
-// Bundles the parser's single-thread browser build (no Web Worker) into one ES module and maps the bare import to it.
+// The app starts the parser inside src/live/counselor-excel-worker.js (a module Worker whose bare import is resolved by Vite in production).
+// The static test server cannot resolve it, so the real worker file is bundled with esbuild (guard + pinned parser) and served at its URL.
 export async function routeXlsx(page){
   const {build}=require('esbuild');
-  bundled??=(await build({entryPoints:[path.resolve('node_modules/read-excel-file/universal-single-thread/index.js')],bundle:true,format:'esm',platform:'browser',write:false})).outputFiles[0].text;
-  await page.route('**/__xlsx/read-excel-file.js',route=>route.fulfill({contentType:'text/javascript',body:bundled}));
-  await page.route(url=>url.pathname==='/',async route=>{
-    const res=await route.fetch(),body=(await res.text()).replace('<head>','<head><script type="importmap">{"imports":{"read-excel-file/universal-single-thread":"/__xlsx/read-excel-file.js"}}</script>');
-    await route.fulfill({response:res,body});
-  });
+  bundled??=(await build({entryPoints:[path.resolve('src/live/counselor-excel-worker.js')],bundle:true,format:'esm',platform:'browser',write:false})).outputFiles[0].text;
+  await page.route('**/live/counselor-excel-worker.js',route=>route.fulfill({contentType:'text/javascript',body:bundled}));
+}
+// Rewrites the XML of worksheet n of an .xlsx buffer (to build oversized or odd sheets).
+export async function withSheetXml(buffer,n,transform){
+  const zip=await JSZip.loadAsync(buffer),file=`xl/worksheets/sheet${n}.xml`;
+  zip.file(file,transform(await zip.file(file).async('string')));
+  return Buffer.from(await zip.generateAsync({type:'nodebuffer',compression:'DEFLATE'}));
+}
+// Edits the zip central-directory record of one entry in place (declared sizes, flags): archives whose headers lie.
+export function patchDirectory(buffer,name,patch){
+  const b=Buffer.from(buffer);
+  for(let i=0;i<b.length-46;i++)if(b.readUInt32LE(i)===0x02014b50&&b.toString('utf8',i+46,i+46+b.readUInt16LE(i+28))===name){patch(b,i);return b}
+  throw Error('entry not found: '+name);
+}
+export async function withExtraEntries(buffer,count){
+  const zip=await JSZip.loadAsync(buffer);
+  for(let i=0;i<count;i++)zip.file(`xl/media/p${i}.bin`,'x');
+  return Buffer.from(await zip.generateAsync({type:'nodebuffer',compression:'DEFLATE'}));
 }

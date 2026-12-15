@@ -1,8 +1,9 @@
 // 6-C3 counselor Excel registration: pure helpers (field definitions, column mapping, row checks, ID generation).
 // Nothing here talks to the server or the DOM. The browser reads the .xlsx locally; the file itself is never sent anywhere.
 export const MAX_ROWS=100, MAX_BYTES=1024*1024;
-// Guards applied to what the parser returns (the parser has no size options; see implementation-status 5.2).
-export const MAX_SHEETS=20, MAX_SHEET_ROWS=1000, MAX_COLUMNS=50;
+// The parser has no size, row or column options. xlsx-guard.js (inside the worker) enforces the same limits before parsing and
+// limitsOfSheet() checks the result again here.
+export const MAX_SHEETS=20, MAX_SHEET_ROWS=1000, MAX_COLUMNS=50, READ_TIMEOUT_MS=15000;
 export const PHONE=/^\+?[0-9]{8,15}$/, EMAIL=/^[^@\s]+@[^@\s]+\.[^@\s]+$/, LOGIN=/^[a-z0-9][a-z0-9_-]{5,31}$/;
 const CONTROL=/[\u0000-\u001f\u007f]/;
 export const normalizePhone=v=>String(v??'').trim().replace(/[\s().-]/g,'');
@@ -33,8 +34,9 @@ export function autoMap(headerRow){
 }
 export const columnLetter=i=>{let s='';for(let n=i+1;n>0;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s};
 
-// Parser output of one sheet -> usable text. The parser returns computed values only: formula cells arrive as their last stored
-// result and error cells as empty, so neither can be recognised here. Numbers, dates and booleans can.
+// Parser output of one sheet -> usable text. The parser returns computed values only (a formula cell arrives as its last stored result,
+// an error cell as empty), so the worker's scan of the sheet XML reports those cells separately as marks (formula/error). Numbers,
+// dates and booleans are recognised here.
 function cell(v,fieldKey){
   if(v===null||v===undefined)return {text:'',flag:''};
   if(typeof v==='string')return {text:v,flag:''};
@@ -46,14 +48,32 @@ export function limitsOfSheet(data){
   if(data.some(r=>!Array.isArray(r)||r.length>MAX_COLUMNS))return '열이 너무 많습니다(최대 '+MAX_COLUMNS+'열).';
   return '';
 }
+// What the worker returns -> sheets the screen may use, or null when the answer does not have the expected shape.
+const PROBLEMS={rows:'행이 너무 많습니다(시트당 최대 '+MAX_SHEET_ROWS+'행).',columns:'열이 너무 많습니다(최대 '+MAX_COLUMNS+'열).',structure:'읽을 수 없는 시트입니다.'};
+export function acceptSheets(raw){
+  if(!Array.isArray(raw)||!raw.length||raw.length>MAX_SHEETS)return null;
+  const out=[];
+  for(const s of raw){
+    if(!s||typeof s.name!=='string'||s.name.length>255||!Array.isArray(s.data)||!Array.isArray(s.marks)||s.marks.length>MAX_SHEET_ROWS*MAX_COLUMNS)return null;
+    if(!s.marks.every(m=>Array.isArray(m)&&m.length===3&&Number.isInteger(m[0])&&m[0]>=0&&Number.isInteger(m[1])&&m[1]>=0&&(m[2]==='formula'||m[2]==='error')))return null;
+    const problem=s.problem?(PROBLEMS[s.problem]||PROBLEMS.structure):limitsOfSheet(s.data);
+    out.push({name:s.name,data:problem?[]:s.data,problem,marks:new Map(s.marks.map(m=>[m[0]+':'+m[1],m[2]]))});
+  }
+  return out;
+}
 let seq=0;
-export function buildRows(data,mapping,hasHeader){
+export function buildRows(data,mapping,hasHeader,marks=new Map()){
   const rows=[],start=hasHeader?1:0;
-  for(let i=start;i<data.length;i++){
-    const line=data[i],raw={},flags={};let any=false;
+  // The parser drops empty rows at the bottom, and a row whose only cell is an error cell counts as empty: marks keep such a row visible.
+  let end=data.length;for(const key of marks.keys())end=Math.max(end,Number(key.split(':')[0])+1);
+  for(let i=start;i<end;i++){
+    const line=data[i]||[],raw={},flags={};let any=false;
     for(const f of FIELDS){
       const col=mapping[f.key];
-      if(col>=0){const c=cell(line[col],f.key);raw[f.key]=f.normalize(c.text);if(c.flag)flags[f.key]=c.flag;if(c.text!==''||c.flag==='type')any=true}
+      if(col>=0){
+        const c=cell(line[col],f.key),mark=marks.get(i+':'+col),flag=c.flag==='type'?'type':(mark||c.flag);
+        raw[f.key]=f.normalize(c.text);if(flag)flags[f.key]=flag;if(c.text!==''||flag==='type'||mark)any=true;
+      }
       else raw[f.key]='';
     }
     if(!any)continue;                      // blank line
@@ -77,6 +97,10 @@ export function checkRows(rows,existing={logins:new Set(),phones:new Set(),email
     if(!r.include||r.state==='done'||r.state==='unknown')continue;
     for(const f of FIELDS){const m=f.check(r[f.key]);if(m)r.errors.push(m)}
     if(r.flags.name==='type'||r.flags.phone==='type'||r.flags.email==='type')r.errors.push('날짜·논리값 형식의 셀입니다. 값을 직접 입력해 주세요.');
+    for(const f of FIELDS){
+      if(r.flags[f.key]==='error')r.errors.push(f.label+' 셀이 오류 값(#DIV/0! 등)입니다. 값을 직접 입력해 주세요.');
+      else if(r.flags[f.key]==='formula')r.warnings.push(f.label+' 셀이 수식입니다. 저장된 계산 결과를 읽었으므로 값이 맞는지 확인해 주세요.');
+    }
     if(!LOGIN.test(r.loginId))r.errors.push('로그인 아이디는 영문 소문자·숫자·밑줄·하이픈 6~32자여야 합니다.');
     else if(count('loginId',r.loginId)>1)r.errors.push('같은 로그인 아이디가 파일 안에 중복되어 있습니다.');
     else if(existing.logins.has(r.loginId))r.errors.push('이미 사용 중인 로그인 아이디입니다.');
@@ -94,7 +118,7 @@ export function existingOf(counselors){
   return {logins:new Set(counselors.map(c=>c.loginId).filter(Boolean)),
     phones:new Set(counselors.map(c=>c.phone).filter(Boolean)),emails:new Set(counselors.map(c=>c.email).filter(Boolean))};
 }
-// Cheap checks before anything is parsed. The parser applies its own signature check; this refuses the obvious cases first.
+// Cheap checks before anything is sent to the worker. The worker (xlsx-guard.js) repeats the signature check and adds the decompression limits.
 export async function checkFile(file){
   if(!file||!/\.xlsx$/i.test(file.name||''))return '.xlsx 파일만 선택할 수 있습니다.';
   if(!file.size)return '빈 파일입니다.';

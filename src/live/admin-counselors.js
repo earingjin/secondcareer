@@ -1,5 +1,6 @@
 import {esc} from './fields.js';
-import {FIELDS,MAX_ROWS,MAX_SHEETS,autoMap,generateLoginId,buildRows,checkFile,checkRows,columnLetter,existingOf,limitsOfSheet,normalizeEmail,normalizePhone,ready,PHONE,EMAIL} from './counselor-excel.js';
+import {FIELDS,MAX_ROWS,autoMap,generateLoginId,buildRows,checkFile,checkRows,columnLetter,existingOf,normalizeEmail,normalizePhone,ready,PHONE,EMAIL} from './counselor-excel.js';
+import {READ_ERRORS,startRead} from './counselor-excel-reader.js';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const statusLabel={active:'활성',suspended:'비활성',deleted:'삭제'};
 const validStatus=s=>Object.hasOwn(statusLabel,s);
@@ -12,6 +13,8 @@ export function createAdminCounselors({api,canUse,onIssued}){
   let form={name:'',loginId:'',phone:'',email:''};
   let editing=null;          // basic-information edit of one existing counselor
   let bulk=null,results=[];  // Excel registration: preview state and the one-time passwords shown after issuing (memory only)
+  let reader=null,fileSeq=0; // the running worker job and a counter that makes an older file choice stale as soon as a newer one starts
+  let flight=null,left=null; // flight: the issue request on its way. left: that request when the screen was left before it ended (request id and login id only)
   function draw(){
     if(!host)return;
     const off=busy||pending?'disabled':'';
@@ -27,9 +30,18 @@ export function createAdminCounselors({api,canUse,onIssued}){
       ${history?`<section><h3>${esc(history.name)} · 최근 변경 이력 (최대 50건)</h3><ul>${history.rows.map(row=>`<li>${esc(new Date(row.changed_at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}))} · ${statusLabel[row.before_status]} → ${statusLabel[row.after_status]}</li>`).join('')||'<li>변경 이력이 없습니다.</li>'}</ul></section>`:''}
       ${editing?editHtml():''}
       ${data?.registrationAvailable?`<form data-counselor-form><div class="row3"><div class="field"><label for="counselor-name">상담사 이름</label><input class="in" id="counselor-name" name="name" maxlength="100" required value="${esc(form.name)}" ${off}></div><div class="field"><label for="counselor-login">로그인 아이디</label><input class="in" id="counselor-login" name="loginId" minlength="6" maxlength="32" pattern="[a-zA-Z0-9][a-zA-Z0-9_-]{5,31}" required value="${esc(form.loginId)}" ${off}><p class="hintline">영문·숫자·밑줄·하이픈 6~32자. 영문은 소문자로 저장합니다.</p><button class="btn ghost sm" type="button" data-counselor-genid ${off}>아이디 자동 생성</button></div></div><div class="row3"><div class="field"><label for="counselor-phone">연락처 (선택)</label><input class="in" id="counselor-phone" name="phone" maxlength="40" inputmode="tel" value="${esc(form.phone)}" ${off}></div><div class="field"><label for="counselor-email">이메일 (선택)</label><input class="in" id="counselor-email" name="email" maxlength="254" inputmode="email" value="${esc(form.email)}" ${off}><p class="hintline">연락용 실제 이메일입니다. 로그인에는 쓰이지 않습니다.</p></div></div><button class="btn" ${off}>상담사 계정 등록</button></form>${bulkHtml()}`:data?'<p>상담사 계정 발급은 서버 설정과 DB 검증 후 사용할 수 있습니다.</p>':''}
-      ${pending?`<p class="hintline">처리 결과 확인 전 다시 발급하지 마세요. 확인용 요청 ID: ${esc(pending)}</p>`:''}
+      ${left?leftHtml():pending?`<p class="hintline">처리 결과 확인 전 다시 발급하지 마세요. 확인용 요청 ID: ${esc(pending)}</p>`:''}
       ${resultsHtml()}
       ${issued?`<section data-counselor-issued><h3>${issued.reissued?'임시 비밀번호 재발급 완료':'상담사 계정 발급 완료'}</h3><p>${esc(issued.name)} · 로그인 아이디: ${esc(issued.loginId)}</p><p>임시 비밀번호: <code>${esc(issued.temporaryPassword)}</code></p><p>안전한 경로로 전달하세요. 최초 로그인 시 비밀번호를 변경해야 합니다. 이 비밀번호는 다시 조회할 수 없습니다.</p>${issued.reissued?'<p>이전 비밀번호와 기존 로그인 세션은 더 이상 사용할 수 없습니다.</p>':'<p>내담자 관리의 관리 창에서 신규 상담사를 배정할 수 있습니다.</p>'}<button class="btn ghost" type="button" data-counselor-hide>비밀번호 숨기기</button></section>`:''}`;
+  }
+  function leftHtml(){
+    const text={
+      waiting:'발급 요청을 보낸 상태에서 화면을 벗어났습니다. 서버 응답을 기다리는 중이며, 응답이 도착해도 임시 비밀번호는 표시하지 않습니다.',
+      created:'화면을 벗어난 사이 이 계정이 만들어졌습니다. 보안상 임시 비밀번호를 남기지 않았으므로 상담사 목록에서 해당 계정의 임시비밀번호 재발급을 사용하세요.',
+      unclear:'화면을 벗어난 사이 보낸 발급 요청의 결과를 확인하지 못했습니다. 다시 발급하지 말고 상담사 목록에 아래 로그인 아이디가 있는지 확인하세요.'
+    }[left.state];
+    return '<div data-counselor-left role="status"><p>'+esc(text)+'</p><p class="hintline">확인용 요청 ID: '+esc(left.requestId)+' · 로그인 아이디: '+esc(left.loginId)+'</p>'
+      +(left.state==='waiting'?'':'<button class="btn ghost" type="button" data-left-ack>확인했습니다</button>')+'</div>';
   }
   const stateLabel={idle:'발급 대기',running:'발급 중',done:'발급 완료',failed:'발급 실패',unknown:'결과 불명확'};
   function editHtml(){
@@ -54,7 +66,7 @@ export function createAdminCounselors({api,canUse,onIssued}){
     let h='<div data-counselor-bulk><h3>엑셀 일괄등록</h3><p class="hintline">.xlsx 파일(최대 '+MAX_ROWS+'명·1MB)을 이 브라우저에서만 읽습니다. 파일은 서버로 보내거나 저장하지 않으며, 확인한 행만 개인정보와 함께 한 명씩 등록합니다. 이름은 필수, 연락처·이메일은 선택입니다.</p>'
       +'<label>엑셀 파일 <input type="file" accept=".xlsx" data-bulk-file '+off+'></label>';
     if(bulk?.error)h+='<p role="alert" data-bulk-error>'+esc(bulk.error)+'</p>';
-    if(bulk?.reading)h+='<p>파일을 읽고 있습니다.</p>';
+    if(bulk?.reading)h+='<p>파일을 읽고 있습니다. <button class="btn ghost sm" type="button" data-bulk-cancel>읽기 취소</button></p>';
     if(bulk?.sheets){
       const s=bulk.sheets[bulk.sheetIndex],head=bulk.hasHeader?(s.data[0]||[]):[],cols=Math.max(0,...s.data.slice(0,50).map(r=>r.length));
       const opts=sel=>'<option value="-1">(사용 안 함)</option>'+Array.from({length:cols},(_,i)=>'<option value="'+i+'" '+(sel===i?'selected':'')+'>'+columnLetter(i)+'열'+(bulk.hasHeader&&head[i]!=null&&head[i]!==''?' · '+esc(String(head[i]).slice(0,30)):'')+'</option>').join('');
@@ -87,7 +99,7 @@ export function createAdminCounselors({api,canUse,onIssued}){
   function rebuild(){
     const s=bulk.sheets[bulk.sheetIndex];bulk.error='';bulk.rows=[];
     if(bulk.mapping.name<0){bulk.error='이름 열을 지정해 주세요.';return}
-    const rows=buildRows(s.data,bulk.mapping,bulk.hasHeader);
+    const rows=buildRows(s.data,bulk.mapping,bulk.hasHeader,s.marks);
     if(!rows.length){bulk.error='등록할 행이 없습니다. 열 지정과 제목 행 설정을 확인해 주세요.';return}
     if(rows.length>MAX_ROWS){bulk.error='한 번에 최대 '+MAX_ROWS+'명까지 등록할 수 있습니다(현재 '+rows.length+'명). 파일을 나누어 주세요.';return}
     bulk.rows=rows;recheck();
@@ -100,30 +112,44 @@ export function createAdminCounselors({api,canUse,onIssued}){
     const sum=host.querySelector('[data-bulk-summary]');if(sum)sum.textContent=bulkSummary(ok,bad,need,skipped);
     const run=host.querySelector('[data-bulk-run]');if(run){run.disabled=!ok||busy||!!pending;run.textContent='확인한 '+ok+'명 등록·계정 발급'}
   }
-  const withTimeout=(promise,ms)=>Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('timeout')),ms))]);
+  function stopReader(){if(reader){reader.cancel();reader=null}}
   async function pickFile(file){
     if(busy||pending||!data?.registrationAvailable||!canUse())return;
-    const run=generation;bulk={error:'',reading:false};
+    stopReader();                                   // a newer choice replaces the older one: its worker is terminated, its answer is ignored
+    const run=generation,seq=++fileSeq,live=()=>seq===fileSeq&&current(run);
+    bulk={error:'',reading:false};
     const problem=await checkFile(file);
-    if(!current(run))return;
+    if(!live())return;
     if(problem){bulk={error:problem};draw();return}
     bulk={reading:true};draw();
+    let buffer;
+    try{buffer=await file.arrayBuffer()}catch{if(live()){bulk={error:READ_ERRORS.parse};draw()}return}
+    if(!live())return;
+    // The parser runs in a Web Worker (counselor-excel-worker.js) that checks decompressed size, rows and columns first and can be
+    // terminated at any time. The file never leaves this browser; only parsed cell values come back.
+    const job=startRead(buffer);reader=job;
     try{
-      // Loaded only when a file is chosen. The parser has no size options: the 1MB file limit, the signature check above and the
-      // sheet, row and column limits below are what protect the page. Formulas are never evaluated (stored results only).
-      const [mod,buffer]=await Promise.all([import('read-excel-file/universal-single-thread'),file.arrayBuffer()]);
-      const parsed=await withTimeout(mod.default(buffer),20000);
-      if(!current(run))return;
-      if(!Array.isArray(parsed)||!parsed.length||parsed.length>MAX_SHEETS||!parsed.every(s=>s&&typeof s.sheet==='string'&&Array.isArray(s.data)))throw Error('shape');
-      const sheets=parsed.map(s=>({name:s.sheet,data:s.data,problem:limitsOfSheet(s.data)}));
-      const index=sheets.findIndex(s=>!s.problem&&s.data.some(r=>r.some(c=>c!==null&&c!=='')));
-      if(index<0){bulk={error:sheets.some(s=>s.problem)?sheets.find(s=>s.problem).problem:'읽을 수 있는 데이터가 없는 파일입니다.'};draw();return}
+      const sheets=await job.promise;
+      if(reader===job)reader=null;
+      if(!live())return;
+      const index=sheets.findIndex(x=>!x.problem&&x.data.some(r=>r.some(c=>c!==null&&c!=='')));
+      if(index<0){bulk={error:sheets.some(x=>x.problem)?sheets.find(x=>x.problem).problem:'읽을 수 있는 데이터가 없는 파일입니다.'};draw();return}
       bulk={fileName:file.name,sheets,sheetIndex:index,hasHeader:true,mapping:autoMap(sheets[index].data[0]||[]),rows:[],error:''};rebuild();draw();
     }catch(e){
-      if(!current(run))return;
-      bulk={error:e?.message==='timeout'?'파일을 읽는 데 시간이 너무 오래 걸립니다. 더 작은 파일로 다시 시도해 주세요.':'파일을 읽지 못했습니다. 올바른 .xlsx 파일인지 확인해 주세요.'};draw();
+      if(reader===job)reader=null;
+      if(!live()||e?.code==='cancelled')return;
+      bulk={error:READ_ERRORS[e?.code]||READ_ERRORS.parse};draw();
     }
   }
+  // An issue request is "in flight" from the moment it is sent. If the screen is left meanwhile, only its request id and login id are
+  // kept (no name, contact data or password) so the administrator can check the result without risking a second account.
+  const sent=(requestId,loginId)=>flight={requestId,loginId,settled:false};
+  function landed(f,outcome){          // outcome: 'created' | 'refused' (definitely nothing created) | 'unclear'
+    if(f.settled)return;f.settled=true;if(flight===f)flight=null;
+    if(left&&left.requestId===f.requestId){if(outcome==='refused'){left=null;pending=null}else left.state=outcome;if(host)draw()}
+  }
+  const refused=e=>!e.unknown&&['INVALID_REQUEST','LOGIN_ID_UNAVAILABLE','COUNSELOR_DELETED_LOGIN_ID','FORBIDDEN','COUNSELOR_NOT_CONFIGURED'].includes(e.code);
+  function resolveLeft(){if(left&&left.state!=='created'&&data?.counselors.some(c=>c.loginId===left.loginId))left.state='created'}
   async function runBulk(){
     if(busy||pending||!bulk?.rows?.length||!data?.registrationAvailable||!canUse())return;
     recheck();const todo=bulk.rows.filter(ready);
@@ -136,12 +162,15 @@ export function createAdminCounselors({api,canUse,onIssued}){
         r.state='running';r.error='';r.requestId??=crypto.randomUUID();message='일괄 발급 중입니다. ('+(todo.indexOf(r)+1)+'/'+todo.length+')';draw();
         const body={name:r.name,loginId:r.loginId,requestId:r.requestId};
         if(r.phone)body.phone=r.phone;if(r.email)body.email=r.email;
+        const f=sent(r.requestId,r.loginId);
         try{
           const d=await api.issueCounselor(body);
           if(!d||!uuid(d.counselorId)||d.loginId!==r.loginId||d.name!==r.name||d.contactSaved!==!!(r.phone||r.email)||typeof d.temporaryPassword!=='string'||d.temporaryPassword.length<12||d.temporaryPassword.length>128)throw Object.assign(Error('발급 응답을 확인하지 못했습니다.'),{unknown:true});
-          if(!current(run))return;
+          landed(f,'created');
+          if(!current(run))return;     // the screen was left: the password is dropped, issuing stops here
           r.state='done';created++;results.push({name:r.name,loginId:r.loginId,temporaryPassword:d.temporaryPassword});
         }catch(e){
+          landed(f,refused(e)?'refused':'unclear');
           if(!current(run))return;
           // Only explicit pre-Auth refusals are definite. Everything else may have created the account: stop at once, keep the
           // request id, and never repeat, delete or re-register automatically.
@@ -175,7 +204,7 @@ export function createAdminCounselors({api,canUse,onIssued}){
     }catch(error){
       if(!current(run))return;
       // A conflict or an unclear partial save closes the form; the list is read again so the administrator sees what is stored.
-      if(['COUNSELOR_UPDATE_CONFLICT','COUNSELOR_UPDATE_PARTIAL','COUNSELOR_UPDATE_UNCONFIRMED','COUNSELOR_NOT_EDITABLE','FORBIDDEN'].includes(error.code)){
+      if(['COUNSELOR_UPDATE_CONFLICT','COUNSELOR_UPDATE_UNCONFIRMED','COUNSELOR_NOT_EDITABLE','FORBIDDEN'].includes(error.code)){
         editing=null;try{data=await readList()}catch{}
         if(!current(run))return;
       }
@@ -195,13 +224,13 @@ export function createAdminCounselors({api,canUse,onIssued}){
     if(busy||!canUse())return;const run=generation;busy=true;message='';data=null;history=null;draw();
     try{
       const d=await readList();
-      if(current(run))data=d;
+      if(current(run)){data=d;resolveLeft();if(bulk?.rows)recheck()}
     }catch(e){if(current(run))message=e.message}finally{if(current(run)){busy=false;draw()}}
   }
   async function updateLists(run,success){
     const [list,directory]=await Promise.allSettled([readList(),Promise.resolve().then(()=>onIssued())]);
     if(!current(run))return;
-    if(list.status==='fulfilled')data=list.value;
+    if(list.status==='fulfilled'){data=list.value;resolveLeft()}
     message=list.status==='fulfilled'&&directory.status==='fulfilled'&&directory.value
       ?success+' 상담사 목록과 내담자 배정 후보를 갱신했습니다.'
       :success+' 목록 일부를 갱신하지 못했습니다. 해당 목록을 다시 조회해 주세요.';
@@ -211,15 +240,17 @@ export function createAdminCounselors({api,canUse,onIssued}){
     e.preventDefault();if(busy||pending||!data?.registrationAvailable||!canUse())return;
     const name=form.name.trim(),loginId=form.loginId.trim().toLowerCase(),phone=normalizePhone(form.phone),email=normalizeEmail(form.email);
     if(!name||name.length>100||/[\u0000-\u001f\u007f]/.test(name)||!/^[a-z0-9][a-z0-9_-]{5,31}$/.test(loginId)||(phone&&!PHONE.test(phone))||(email&&(email.length>254||!EMAIL.test(email)))){message='상담사 이름·로그인 아이디·연락처·이메일을 확인해 주세요.';draw();return}
-    const run=generation,requestId=crypto.randomUUID();pending=requestId;busy=true;issued=null;message='발급 중입니다.';draw();
+    const run=generation,requestId=crypto.randomUUID(),f=sent(requestId,loginId);pending=requestId;busy=true;issued=null;message='발급 중입니다.';draw();
     try{
       const body={name,loginId,requestId};if(phone)body.phone=phone;if(email)body.email=email;
       const d=await api.issueCounselor(body);
       if(!d||!uuid(d.counselorId)||d.loginId!==loginId||d.name!==name||d.contactSaved!==!!(phone||email)||typeof d.temporaryPassword!=='string'||d.temporaryPassword.length<12||d.temporaryPassword.length>128)throw Error('발급 응답을 확인하지 못했습니다.');
+      landed(f,'created');
       if(!current(run))return;
       issued=d;pending=null;form={name:'',loginId:'',phone:'',email:''};message='등록했습니다. 상담사 목록과 내담자 배정 후보를 갱신하고 있습니다.';draw();
       await updateLists(run,'등록했습니다.');
     }catch(e){
+      landed(f,refused(e)?'refused':'unclear');
       if(!current(run))return;
       // Only explicit pre-Auth rejections permit another request. Network,
       // malformed responses and all unknown outcomes retain the reservation ID.
@@ -316,7 +347,9 @@ export function createAdminCounselors({api,canUse,onIssued}){
     const startBtn=e.target.closest('[data-counselor-edit]');if(startBtn)startEdit(startBtn.dataset.id);
     if(e.target.closest('[data-counselor-edit-cancel]')){editing=null;draw()}
     if(e.target.closest('[data-bulk-run]'))void runBulk();
-    if(e.target.closest('[data-bulk-reset]')&&!busy){bulk=null;draw()}
+    if(e.target.closest('[data-bulk-reset]')&&!busy){stopReader();fileSeq++;bulk=null;draw()}
+    if(e.target.closest('[data-bulk-cancel]')){stopReader();fileSeq++;bulk=null;draw()}
+    if(e.target.closest('[data-left-ack]')&&left&&left.state!=='waiting'){left=null;pending=null;draw()}
     if(e.target.closest('[data-bulk-hide]')){results=[];draw()}
     const copy=e.target.closest('[data-bulk-copy]');
     if(copy){const row=results[Number(copy.dataset.bulkCopy)];if(row){const run=generation;Promise.resolve().then(()=>navigator.clipboard.writeText(row.temporaryPassword)).then(()=>{if(current(run)){message=row.name+' 상담사의 임시 비밀번호를 복사했습니다.';const el=host?.querySelector('[role="status"]');if(el)el.textContent=message}},()=>{if(current(run)){message='복사하지 못했습니다. 직접 선택해 복사해 주세요.';const el=host?.querySelector('[role="status"]');if(el)el.textContent=message}})}}
@@ -337,10 +370,17 @@ export function createAdminCounselors({api,canUse,onIssued}){
     else if(e.target.matches('[data-bulk-include]')){const r=bulk.rows.find(x=>x.id===e.target.dataset.id);if(r&&r.state==='idle'){r.include=e.target.checked;refreshBulk()}}
     else if(e.target.matches('[data-bulk-confirm]')){const r=bulk.rows.find(x=>x.id===e.target.dataset.id);if(r&&r.state==='idle'){r.confirmed=e.target.checked;refreshBulk()}}
   }
-  function unmount(){generation++;issued=null;results=[];bulk=null;editing=null;if(host){host.removeEventListener('submit',submit);host.removeEventListener('input',input);host.removeEventListener('click',click);host.removeEventListener('change',change);host.innerHTML=''}host=null;busy=false}
+  function unmount(){
+    generation++;stopReader();fileSeq++;
+    // The app re-renders (and so unmounts) for many reasons; leaving the screen always stops further issuing and drops the passwords, the
+    // preview rows and the edit form. If an issue request is still on its way, its form values go too and only its request id and login
+    // id survive, so the result can be checked later without a second account (see sent/landed). The loaded list is kept as before.
+    if(flight&&!flight.settled){left={requestId:flight.requestId,loginId:flight.loginId,state:'waiting'};pending=flight.requestId;form={name:'',loginId:'',phone:'',email:''}}
+    issued=null;results=[];bulk=null;editing=null;
+    if(host){host.removeEventListener('submit',submit);host.removeEventListener('input',input);host.removeEventListener('click',click);host.removeEventListener('change',change);host.innerHTML=''}host=null;busy=false}
   return {
     mount(el){if(!el||!canUse())return;host=el;host.addEventListener('submit',submit);host.addEventListener('input',input);host.addEventListener('click',click);host.addEventListener('change',change);draw()},
     unmount,
-    reset(){unmount();data=null;issued=null;pending=null;message='';filter='current';history=null;statusRetries.clear();reissueRetries.clear();form={name:'',loginId:'',phone:'',email:''}}
+    reset(){unmount();data=null;issued=null;pending=null;left=null;flight=null;message='';filter='current';history=null;statusRetries.clear();reissueRetries.clear();form={name:'',loginId:'',phone:'',email:''}}
   };
 }

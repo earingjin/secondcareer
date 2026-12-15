@@ -137,34 +137,61 @@ test('editing is closed for deleted accounts, other organizations, other roles, 
   expect(h.state.tables.counselor_details).toHaveLength(0);expect(h.state.tables.user_profiles.find(p=>p.user_id===old).display_name).toBe('상담사');
 });
 
-test('concurrent edits conflict instead of overwriting; a partial failure is reported and nothing is retried',async()=>{
+test('the edit is one RPC call: concurrent changes conflict, failures change nothing and nothing is retried',async()=>{
   const h=setup(),old=ids.counselor,base={name:'상담사',phone:null,email:null};
   // Someone else changed the name after this administrator loaded the list.
   h.state.tables.user_profiles.find(p=>p.user_id===old).display_name='다른 관리자 수정';
   const stale=await edit(h,{counselorId:old,name:'내 수정',phone:'01011112222',email:null,expected:base});
   expect(stale.status).toBe(409);expect(stale.data.error).toBe('COUNSELOR_UPDATE_CONFLICT');
-  expect(h.state.tables.counselor_details).toHaveLength(0);
-  // A competing first contact write lands between our read and our insert: the primary key stops the second writer.
-  const g=setup();const orig=g.db.from;let raced=false;
-  g.db.from=name=>{const q=orig.call(g.db,name);if(name==='counselor_details'){const ins=q.insert;q.insert=row=>{if(!raced){raced=true;g.state.tables.counselor_details.push({user_id:row.user_id,organization_id:ids.org,phone:'01000000000',contact_email:null,source_request_id:null})}return ins.call(q,row)}}return q};
-  const lost=await edit(g,{counselorId:old,name:'상담사',phone:'01011112222',email:null,expected:base});
-  expect(lost.status).toBe(409);expect(g.state.tables.counselor_details[0].phone).toBe('01000000000');
-  // Details row changed concurrently (CAS on the old phone matches nothing).
+  expect(h.state.tables.counselor_details).toHaveLength(0);expect(h.state.tables.user_profiles.find(p=>p.user_id===old).display_name).toBe('다른 관리자 수정');
+  // The phone changed concurrently while the name still matches: still a conflict and neither table is written.
   const c=setup();await edit(c,{counselorId:old,name:'상담사',phone:'01011112222',email:null,expected:base});
   const exp={name:'상담사',phone:'01011112222',email:null};c.state.tables.counselor_details[0].phone='01055556666';
-  expect((await edit(c,{counselorId:old,name:'상담사',phone:'01033334444',email:null,expected:exp})).status).toBe(409);
-  expect(c.state.tables.counselor_details[0].phone).toBe('01055556666');
-  // Name saved, details write fails: partial, the stored values are what the list shows afterwards.
-  const p=setup();p.state.failDetailsWrite=true;
+  expect((await edit(c,{counselorId:old,name:'새 이름',phone:'01033334444',email:null,expected:exp})).status).toBe(409);
+  expect(c.state.tables.counselor_details[0].phone).toBe('01055556666');expect(c.state.tables.user_profiles.find(p=>p.user_id===old).display_name).toBe('상담사');
+  // A database failure is only "unconfirmed" and leaves both tables as they were. There is exactly one call: no automatic retry, no split writes.
+  const p=setup();p.state.failProfileRpc=true;
   const part=await edit(p,{counselorId:old,name:'이름만 저장',phone:'01011112222',email:null,expected:base});
-  expect(part.status).toBe(503);expect(part.data.error).toBe('COUNSELOR_UPDATE_PARTIAL');
-  p.state.failDetailsWrite=false;
-  expect(await row(p,old)).toMatchObject({name:'이름만 저장',phone:null,email:null});
-  expect(p.state.writes.filter(w=>w.table==='counselor_details')).toHaveLength(1);        // no automatic retry
-  // Failure before any write is only "unconfirmed" and changes nothing.
-  const q=setup();q.state.failProfileUpdate=true;
-  const none=await edit(q,{counselorId:old,name:'변경',phone:null,email:null,expected:base});expect(none.status).toBe(503);expect(none.data.error).toBe('COUNSELOR_UPDATE_UNCONFIRMED');
-  expect(q.state.tables.user_profiles.find(x=>x.user_id===old).display_name).toBe('상담사');
+  expect(part.status).toBe(503);expect(part.data.error).toBe('COUNSELOR_UPDATE_UNCONFIRMED');
+  expect(p.state.profileCalls).toHaveLength(1);expect(p.state.tables.counselor_details).toHaveLength(0);expect(p.state.tables.user_profiles.find(x=>x.user_id===old).display_name).toBe('상담사');
+  expect(p.state.writes.filter(w=>w.table==='counselor_details'||w.table==='user_profiles')).toHaveLength(0);
+  const t=setup();t.state.throwProfileRpc=true;const thrown=await edit(t,{counselorId:old,name:'변경',phone:null,email:null,expected:base});expect(thrown.status).toBeGreaterThanOrEqual(500);expect(JSON.stringify(thrown.data)).not.toContain('transport failure');
+  // The response is lost after the commit: unconfirmed for the caller, and repeating the same request is harmless.
+  const l=setup();l.state.loseProfileResponse=true;
+  const lost=await edit(l,{counselorId:old,name:'저장됨',phone:'01011112222',email:null,expected:base});expect(lost.status).toBe(503);expect(lost.data.error).toBe('COUNSELOR_UPDATE_UNCONFIRMED');
+  expect(l.state.tables.user_profiles.find(x=>x.user_id===old).display_name).toBe('저장됨');
+  const again=await edit(l,{counselorId:old,name:'저장됨',phone:'01011112222',email:null,expected:base});expect(again.status).toBe(200);expect(l.state.tables.counselor_details).toHaveLength(1);
+  // The function is not installed yet: closed, no fallback to separate table writes.
+  const m=setup();m.state.missingProfileRpc=true;const closed=await edit(m,{counselorId:old,name:'변경',phone:'01011112222',email:null,expected:base});
+  expect(closed.status).toBe(503);expect(closed.data.error).toBe('COUNSELOR_NOT_CONFIGURED');expect(m.state.tables.counselor_details).toHaveLength(0);expect(m.state.tables.user_profiles.find(x=>x.user_id===old).display_name).toBe('상담사');
+  // A response that does not echo the request is not trusted.
+  const w=setup(),origRpc=w.db.rpc;w.db.rpc=async(n,a)=>{const r=await origRpc.call(w.db,n,a);return n==='secondcareer_update_counselor_profile_v1'&&r.data?{...r,data:{...r.data,name:'다른 값'}}:r};
+  const wrong=await edit(w,{counselorId:old,name:'변경',phone:null,email:null,expected:base});expect(wrong.status).toBe(503);expect(wrong.data.error).toBe('COUNSELOR_UPDATE_UNCONFIRMED');
+});
+
+test('the RPC receives the administrator and organization from the server, never from the request body',async()=>{
+  const h=setup(),old=ids.counselor;
+  const r=await edit(h,{counselorId:old,name:'수정',phone:'010-1111-2222',email:'A@B.CO',expected:{name:'상담사',phone:null,email:null}});expect(r.status).toBe(200);
+  expect(h.state.profileCalls).toEqual([{p_actor:ids.admin,p_org:ids.org,p_counselor:old,p_name:'수정',p_phone:'01011112222',p_email:'a@b.co',p_expected_name:'상담사',p_expected_phone:null,p_expected_email:null}]);
+  // The edit cannot reach a counselor of another organization or an account that is not a counselor, even through the RPC.
+  h.state.tables.user_profiles.find(p=>p.user_id===ids.other).role='admin';
+  expect((await edit(h,{counselorId:old,name:'타 조직',phone:null,email:null,expected:{name:'수정',phone:'01011112222',email:'a@b.co'}},ids.other)).status).toBe(403);
+  expect(h.state.tables.user_profiles.find(p=>p.user_id===old).display_name).toBe('수정');
+});
+
+test('a deletion that lands first closes the edit: the status change and the edit exclude each other',async()=>{
+  const h=setup();h.state.lifecycleEnabled=true;const old=ids.counselor,base={name:'상담사',phone:null,email:null};
+  // Delete (through the real lifecycle PATCH), then an edit built from the list the administrator saw before.
+  const stamp=(await list(h)).data.counselors.find(c=>c.id===old).updatedAt;
+  const del=await h.call(handler(h),ids.admin,{counselorId:old,status:'deleted',expectedUpdatedAt:stamp,requestId:randomUUID()},'PATCH');expect(del.status).toBe(200);
+  const late=await edit(h,{counselorId:old,name:'삭제 뒤 수정',phone:'01011112222',email:null,expected:base});
+  expect(late.status).toBe(409);expect(late.data.error).toBe('COUNSELOR_NOT_EDITABLE');
+  expect(h.state.tables.counselor_details).toHaveLength(0);expect(h.state.tables.user_profiles.find(p=>p.user_id===old).display_name).toBe('상담사');
+  // The other order: an edit first, then a delete that was built from the older list is a normal status conflict only if the stamp moved; the edit never touches the stamp.
+  const g=setup();g.state.lifecycleEnabled=true;const stamp2=(await list(g)).data.counselors.find(c=>c.id===old).updatedAt;
+  expect((await edit(g,{counselorId:old,name:'먼저 수정',phone:null,email:null,expected:base})).status).toBe(200);
+  const del2=await g.call(handler(g),ids.admin,{counselorId:old,status:'deleted',expectedUpdatedAt:stamp2,requestId:randomUUID()},'PATCH');expect(del2.status).toBe(200);
+  expect(g.state.tables.user_profiles.find(p=>p.user_id===old)).toMatchObject({display_name:'먼저 수정',counselor_status:'deleted'});
 });
 
 test('a completion retry and later basic-information edits do not conflict, except a renamed account',async()=>{

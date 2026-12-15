@@ -197,6 +197,30 @@ function harness(){
       const s=state.sessions.find(s=>s.id===args.p_session&&s.user_id===args.p_user);
       return {data:!!(p&&p.counselor_status==='active'&&s&&(!p.counselor_sessions_revoked_at||Date.parse(s.created_at)>Date.parse(p.counselor_sessions_revoked_at))),error:null};
     }
+    if(name==='secondcareer_update_counselor_profile_v1'){
+      // Model of c02-counselor-profile-update.sql: checks, compare and both writes are one step (the model of a transaction, not a PostgreSQL proof).
+      (state.profileCalls??=[]).push(args);
+      if(state.throwProfileRpc)throw Error('transport failure');
+      if(state.missingProfileRpc)return {data:null,error:{code:'PGRST202',message:'function not found'}};
+      if(state.failProfileRpc)return {data:null,error:{code:'QUERY_ERROR'}};
+      const {p_actor,p_org,p_counselor,p_name,p_phone,p_email,p_expected_name,p_expected_phone,p_expected_email}=args;
+      if(!p_actor||!p_org||!p_counselor||typeof p_name!=='string'||!p_name||p_name.length>100||p_name!==p_name.trim()||/[\u0000-\u001f\u007f]/.test(p_name)||typeof p_expected_name!=='string'||
+         (p_phone!==null&&!/^\+?[0-9]{8,15}$/.test(p_phone))||(p_email!==null&&(p_email.length>254||p_email!==p_email.toLowerCase()||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p_email))))return {data:null,error:{code:'22023'}};
+      if(!tables.user_profiles.some(p=>p.user_id===p_actor&&p.organization_id===p_org&&p.role==='admin'))return {data:null,error:{code:'42501'}};
+      const row=tables.user_profiles.find(p=>p.user_id===p_counselor&&p.organization_id===p_org&&p.role==='counselor');
+      if(!row)return {data:null,error:{code:'42501'}};
+      const t=lifecycleOf(row);if(t.counselor_status!=='active'&&t.counselor_status!=='suspended')return {data:null,error:{code:'55000'}};
+      const det=tables.counselor_details.find(d=>d.user_id===p_counselor&&d.organization_id===p_org);
+      const phone=det?.phone??null,mail=det?.contact_email??null;
+      if(row.display_name===p_name&&phone===p_phone&&mail===p_email)return {data:{counselorId:p_counselor,name:row.display_name,phone,email:mail,changed:false},error:null};
+      if(row.display_name!==p_expected_name||phone!==p_expected_phone||mail!==p_expected_email)return {data:null,error:{code:'40001'}};
+      state.writes.push({table:'profile-rpc',operation:'update'});
+      row.display_name=p_name;
+      if(det){det.phone=p_phone;det.contact_email=p_email}
+      else if(p_phone!==null||p_email!==null)tables.counselor_details.push({user_id:p_counselor,organization_id:p_org,phone:p_phone,contact_email:p_email,source_request_id:null,created_at:'2026-12-15T00:00:00Z'});
+      if(state.loseProfileResponse){state.loseProfileResponse=false;return {data:null,error:{code:'RESPONSE_LOST'}}}
+      return {data:{counselorId:p_counselor,name:p_name,phone:p_phone,email:p_email,changed:true},error:null};
+    }
     if(name==='secondcareer_change_counselor_status_v1'){
       (state.statusCalls??=[]).push(args);
       const {p_actor,p_org,p_counselor,p_status,p_expected,p_request}=args;
