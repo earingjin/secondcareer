@@ -152,7 +152,7 @@ begin
         and p.display_name=r.display_name and l.login_id=r.login_id and l.internal_email=new_internal_email
     ) or (select pg_catalog.count(*) from public.counselor_details d
           where d.source_request_id=r.id and d.user_id=new_user_id and d.organization_id=r.organization_id)
-         <> case when r.contact_provided then 1 else 0 end then
+         <> (case when r.contact_provided then 1 else 0 end) then
       raise exception 'COMPLETION_CONFLICT';
     end if;
   else
