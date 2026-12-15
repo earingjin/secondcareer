@@ -64,7 +64,7 @@ test('1·2·3·5 print view holds all nine analyses in order, each equal to its 
   expect(sectionPart(printed,'r1')).toContain(`사전·사후 참여자(n=${data.population.n}), 단위: 명]`);
   for(const k of ['r3','r7','r9'])expect(sectionPart(printed,k)).toContain(`만족도 응답 n=${data.population.satN}`);
   for(const k of ['r4','r5','r6'])expect(sectionPart(printed,k)).toContain(`만족도 응답 n=${data.population.detailN}`);
-  expect(sectionPart(printed,'r8')).toContain(`유효한 사전진단 완료자(n=${data.prePopulation.n})`);
+  expect(sectionPart(printed,'r8')).toContain(`8번 유효 사전진단 응답자(n=${data.prePopulation.n})`);
   for(const k of KEYS.filter(k=>k!=='r8'))expect(sectionPart(printed,k),k).toContain('data-agg-method');
   expect(sectionPart(printed,'r9')).toContain('자유 의견 원문과 발췌문은 제공하지 않습니다');
   for(const v of PRIVATE)expect(printed,v).not.toContain(v);
@@ -83,7 +83,7 @@ test('4 company filter: the printed copy carries only that company\'s server fig
   expect(printed).toContain('<dd data-aggp-meta="선택 기업">가 기업</dd>');
   expect(printed).toContain('data-aggp-company="가 기업"');
   expect(sectionPart(printed,'r1')).toContain(`[Base: 가 기업 사전·사후 참여자(n=${co.population.n})`);
-  expect(sectionPart(printed,'r8')).toContain(`[Base: 가 기업 유효한 사전진단 완료자(n=${co.prePopulation.n})`);
+  expect(sectionPart(printed,'r8')).toContain(`[Base: 가 기업 8번 유효 사전진단 응답자(n=${co.prePopulation.n})`);
   expect(printed).not.toContain('전체 기업');
   expect(sectionPart(printed,'r1')).toContain(`<b>${co.population.n}명</b>`);
 });
@@ -99,8 +99,8 @@ test('6·7 zero population and missing satisfaction print reasons; closed intake
   for(const k of ['r3','r4','r5','r6','r7','r9']){expect(sectionPart(noSat,k),k).toContain('사후 만족도 설문에 응답한 참여자가 아직 없습니다.');noFigures(sectionPart(noSat,k))}
   const zero=adminAggregatePrintView((await get(seed([]))).data);
   for(const k of KEYS.filter(k=>k!=='r8')){expect(sectionPart(zero,k),k).toContain('사전·사후를 모두 완료한 참여자가 아직 없습니다.');noFigures(sectionPart(zero,k))}
-  expect(sectionPart(zero,'r8')).toContain('유효한 사전진단 완료자가 아직 없습니다.');
-  expect(zero).toContain('8번 유효 사전진단 0명 · 사전·사후 참여자 0명 · 만족도 응답 0명');
+  expect(sectionPart(zero,'r8')).toContain('8번 분석에 유효한 사전진단 응답자가 아직 없습니다.');
+  expect(zero).toContain('사전 제출 0명 · 8번 유효 사전진단 0명 · 사전·사후 참여자 0명 · 만족도 응답 0명');
 });
 
 test.describe('admin aggregate printing in the browser',()=>{
@@ -132,7 +132,7 @@ test.describe('admin aggregate printing in the browser',()=>{
   }
   async function login(page,id='admin01'){await page.locator('#lg-id').fill(id);await page.locator('#lg-pw').fill('Fixture-password-123!');await page.getByRole('button',{name:'로그인',exact:true}).click();if(id==='admin01')await page.locator('a[href="#admin-aggregate"]').click()}
   const sec=page=>page.locator('#admin-aggregate');
-  const printButton=page=>sec(page).getByRole('button',{name:'전체 보고서 인쇄'});
+  const printButton=page=>sec(page).getByRole('button',{name:'통합보고서 9종 전체 인쇄'});
   const openReport=async page=>{await login(page);await sec(page).getByRole('button',{name:'통합 분석보고서 열기'}).click();await expect(sec(page).locator('[data-agg-tabs]')).toBeVisible()};
   const aggCalls=calls=>calls.filter(c=>c.includes('admin-aggregate')).length;
   // Layout in print media: page count, and every analysis block inside the A4 content width and shorter than a page.
@@ -207,7 +207,7 @@ test.describe('admin aggregate printing in the browser',()=>{
     const root=page.locator('#admin-aggregate-print');
     await expect(root.locator('[data-aggp-meta="선택 기업"]')).toHaveText('가 기업');
     await expect(root.locator('[data-aggp="r1"] [data-agg-base]')).toContainText(`[Base: 가 기업 사전·사후 참여자(n=${co.population.n})`);
-    await expect(root.locator('[data-aggp="r8"] [data-agg-base]')).toContainText(`[Base: 가 기업 유효한 사전진단 완료자(n=${co.prePopulation.n})`);
+    await expect(root.locator('[data-aggp="r8"] [data-agg-base]')).toContainText(`[Base: 가 기업 8번 유효 사전진단 응답자(n=${co.prePopulation.n})`);
     await expect(root.locator('[data-agg-kpi="n"] b')).toHaveText(`${co.population.n}명`);
     expect(await root.innerText()).not.toContain('전체 기업');
     await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));

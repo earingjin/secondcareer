@@ -321,7 +321,7 @@ test.describe('admin aggregate screens 4-6',()=>{
     await login(page);await sec(page).getByRole('button',{name:'통합 분석보고서 열기'}).click();
     await expect(sec(page).locator('[data-agg-kpi="n"] b')).toHaveText('9명');
     const aggCalls=()=>calls.filter(c=>c.includes('admin-aggregate')).length;
-    await tab(page,'r8').click();await expect(sec(page).locator('[data-agg-base]')).toContainText('사전진단 완료자(n=');
+    await tab(page,'r8').click();await expect(sec(page).locator('[data-agg-base]')).toContainText('8번 유효 사전진단 응답자(n=');
     await expect(sec(page).locator('[data-agg-excluded]')).toContainText('1명');
     await expect(sec(page).locator('.sidechart svg')).toBeVisible();expect(aggCalls()).toBe(1);
     await sec(page).locator('#agg-company').selectOption('가 기업');

@@ -69,8 +69,8 @@ function resultView(s){
   if(!s.data)return '';
   const d=s.data, [kind,i]=s.detail.split(':'), row=kind==='comparison'?d.comparison?.groups[i]:kind==='trend'?d.trend?.buckets[i]:null;
   const detail=row?{...d,...row,analysisLabel:groupLabel(row)}:{...d,analysisLabel:'조건 적용 통합 결과'};
-  return `<p data-analysis-count>분석 대상 ${d.targetCount}명 · 사전·사후 대응 ${d.population.n}명 · 만족도 ${d.population.satN}명 · 8번 유효 모집단 ${d.prePopulation.n}명</p>
-  <p class="hintline">분석 대상은 조건에 해당하는 내담자 수이고, 8번 유효 모집단은 그중 사전진단 최종 제출·유효한 15문항·첫 회기 기대 보기 1~2개 응답이 유효한 인원이라 분석 대상 수와 다를 수 있습니다.</p>
+  return `<p data-analysis-count>분석 대상 ${d.targetCount}명 · 사전·사후 대응 ${d.population.n}명 · 만족도 ${d.population.satN}명 · 8번 유효 사전진단 ${d.prePopulation.n}명 (사전 제출 ${d.prePopulation.n+(d.prePopulation.excludedInvalid||0)}명 중)</p>
+  <p class="hintline">분석 대상은 조건에 해당하는 내담자 수이고, 8번 유효 사전진단은 사전진단 최종 제출자 중 유효한 15문항과 첫 회기 기대 보기 1~2개 응답을 가진 인원이라 분석 대상 수와 다를 수 있습니다.</p>
   <p>${esc(conditionText(s))}</p>
   ${breakdownView('집단 비교',d.comparison?.groups,'comparison',s.detail)}
   ${d.trend?.membership==='project_overlap'?`<p>사업기간이 여러 구간에 걸친 내담자 ${d.trend.overlapTargetCount}명은 해당 구간마다 포함됩니다.</p>`:''}
@@ -143,7 +143,7 @@ export function createAdminAnalysis({api,repaint,clearPrint,print}){
         ${s.search?.trim()?`<p class="hintline" data-analysis-search-count>검색 결과 ${list.matches.length}명 (선택은 검색과 관계없이 유지됩니다)</p>`:''}
         <div class="scroll"><table class="t"><thead><tr><th>선택</th><th>내담자</th><th>사전 제출일 (한국시간)</th></tr></thead><tbody>${rows.map(p=>`<tr><td><input type="checkbox" data-analysis-person="${esc(p.id)}" aria-label="${esc(p.name)} 선택" ${s.selected.has(p.id)?'checked':''}></td><td>${esc(p.name)}</td><td>${submittedDate(p.submittedAt)}</td></tr>`).join('')}</tbody></table></div>
         ${!rows.length?'<p>해당 조건의 후보가 없습니다.</p>':''}<div class="acts"><button type="button" class="btn ghost" data-analysis-action="prev" ${s.page?'':'disabled'}>이전 후보</button><button type="button" class="btn ghost" data-analysis-action="next" ${list.hasNext?'':'disabled'}>다음 후보</button></div>`:''}
-        <div class="acts"><button type="button" class="btn" data-analysis-action="analyze" ${s.candidates&&!s.busy?'':'disabled'}>조건으로 분석</button><button type="button" class="btn ghost" data-analysis-action="print" ${s.data&&!s.busy?'':'disabled'}>통합 결과 인쇄</button></div>
+        <div class="acts"><button type="button" class="btn" data-analysis-action="analyze" ${s.candidates&&!s.busy?'':'disabled'}>조건으로 분석</button><button type="button" class="btn ghost" data-analysis-action="print" ${s.data&&!s.busy?'':'disabled'}>통합보고서 9종 인쇄</button></div>
         <p role="status">${esc(s.busy?'조회 중입니다.':s.message??'')}</p>${resultView(s)}</div>`;
     },
     click(button){
