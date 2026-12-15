@@ -1,5 +1,4 @@
-import {APIError} from './registration-http.ts';
-import {readAll, phaseRows, companyOf} from './admin-access.ts';
+import {loadAnalysisTargets} from './admin-analysis-targets.ts';
 import {AREAS, FACTORS} from '../secondcareer-assessment/js/01-areas.js';
 import {AREA_COUNT, ITEMS_PER_AREA, RAW_MAX, SCALE_MIN, SCALE_MAX} from '../secondcareer-assessment/js/02-eval-config.js';
 import {OPT, LIM} from '../secondcareer-assessment/js/03-options.js';
@@ -17,7 +16,6 @@ import {rawSums, full} from '../secondcareer-assessment/js/05-engine.js';
 // satisfaction scores answers.sat.q1,q2,q3a,q3b,q3c,q5fit and choices answers.sat.d32..d35 (post).
 // Screens 7/9 reuse q7txt; free text is reduced to existence/keyword flags and never returned.
 // Screen 8 additionally reads pre expectation d36. No registration answers, results, names or contacts are read.
-const collator = new Intl.Collator('ko');
 // Engine `full` plus integers: a non-integer stored value would turn sums into strings.
 const complete = (a: unknown) => full(a) && (a as unknown[]).every(Number.isInteger);
 const validScore = (v: unknown) => Number.isInteger(v) && (v as number) >= SCALE_MIN && (v as number) <= SCALE_MAX;
@@ -44,11 +42,11 @@ const opinionSummary = (value: unknown) => {
 
 // Pre-only analysis is always available; post-disabled requests read only pre and d36.
 export async function loadPairedPopulation(admin: any, organizationId: string, company: string | null, withAnswers = true, companyId: string | null = null) {
-  const participants = await readAll(() => {const query=admin.from('participants').select('id,company_name').eq('organization_id', organizationId);return companyId===null?query:query.eq('company_id',companyId)}, 'id');
-  const companies = [...new Set(participants.map(p => companyOf(p.company_name)).filter(Boolean) as string[])].sort(collator.compare);
-  if (company !== null && !companies.includes(company)) throw new APIError('INVALID_REQUEST', 400);
-  const ids = participants.filter(p => company === null || companyOf(p.company_name) === company).map(p => p.id);
-  const pre = await phaseRows(admin, ids, 'pre', withAnswers ? PRE_COLUMNS : 'pre:answers->pre,pd36:answers->expect->d36');
+  const {companies, ids, pre, post} = await loadAnalysisTargets(admin, organizationId, {
+    company, companyId,
+    preColumns: withAnswers ? PRE_COLUMNS : 'pre:answers->pre,pd36:answers->expect->d36',
+    postColumns: withAnswers ? POST_COLUMNS : undefined,
+  });
   const firstChoices: string[][] = []; let preExcludedInvalid = 0;
   for (const id of ids) {
     const a = pre.get(id);
@@ -57,7 +55,6 @@ export async function loadPairedPopulation(admin: any, organizationId: string, c
     firstChoices.push(a.pd36);
   }
   if (!withAnswers) return {companies, pairs:null, excludedInvalid:0, firstChoices, preExcludedInvalid};
-  const post = await phaseRows(admin, ids, 'post', POST_COLUMNS);
   const pairs: Pair[] = []; let excludedInvalid = 0;
   for (const id of ids) {
     const a = pre.get(id), b = post.get(id);

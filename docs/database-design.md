@@ -22,7 +22,7 @@ b01 읽기 전용 대조(사용자 전달): 함수 4종 본문 MD5, SECURITY INV
 
 `client_projects`: `id` UUID PK 자동, `organization_id`·`company_id` UUID NOT NULL, `name` TEXT NOT NULL(공백 금지), `project_type` TEXT NOT NULL, `start_date`·`end_date` DATE NOT NULL(start <= end), `pm_name`·`pm_email`·`pm_phone` TEXT NOT NULL, `status` TEXT NOT NULL 기본 active(active/inactive), `created_at`·`updated_at` TIMESTAMPTZ NOT NULL 자동.
 
-`UNIQUE(organization_id, company_id, id)`와 동일 조직 고객사 복합 외래키를 둔다. ID·조직·소속 고객사 변경을 제한하고 연쇄 삭제를 금지한다. 유형 초기 후보는 `reemployment`(재취업지원서비스), `outplacement`(전직지원서비스), `corporate_consulting`(기업컨설팅)이며 최종 목록은 미확정이다. 기존 `client_companies` 컬럼·정보를 유지하며 프로젝트 변경이 고객사의 기간·PM을 자동 덮어쓰지 않는다.
+`UNIQUE(organization_id, company_id, id)`와 동일 조직 고객사 복합 외래키를 둔다. ID·조직·소속 고객사 변경을 제한하고 연쇄 삭제를 금지한다. STEP 5-B에서 확정한 현행 유형은 `reemployment`(재취업지원서비스), `outplacement`(전직지원서비스), `corporate_consulting`(기업컨설팅)이다. 기존 `client_companies` 컬럼·정보를 유지하며 프로젝트 변경이 고객사의 기간·PM을 자동 덮어쓰지 않는다.
 
 `participants`에 nullable UUID `project_id`를 추가한다. 기존 `id`, `company_id`, `auth_user_id` 유일 제약을 유지하고 미분류를 허용하며 프로젝트가 있으면 고객사가 필수다. `(organization_id, company_id, project_id)` 복합 외래키를 둔다. `assessments (participant_id, phase)` 유일 제약을 유지한다.
 
@@ -76,4 +76,4 @@ b01 읽기 전용 대조(사용자 전달): 함수 4종 본문 MD5, SECURITY INV
 
 ## 미확정 정책
 
-사후 본인 확인 수단 강화·비용, 동일 내담자 반복 사업 참여, 기간별 효과성 통계 기준, 관리자 임시저장 열람 범위, 최종 프로젝트 유형, 재분류의 과거 통계 반영, 관리자 사후 표시·출력(REQ-C-010), 링크 비활성화·만료 시 작성 중 설문 처리, 대규모 접수 규모·요청 제한, 개인정보·세션·시도 기록 보관·삭제 기간, 기존 로그인 사후 경로 종료 시점은 관련 기능 개발 전 확인한다. 실제 고객 서비스 전 환경 분리·장기 토큰 회수·복구 인증은 STEP 7에서 검토한다.
+사후 본인 확인 수단 강화·비용, 동일 내담자 반복 사업 참여, 기간별 효과성 지표·비교 기준, 관리자 임시저장 열람 범위, 관리자 사후 표시·출력(REQ-C-010), 링크 비활성화·만료 시 작성 중 설문 처리, 대규모 접수 규모·요청 제한, 개인정보·세션·시도 기록 보관·삭제 기간, 기존 로그인 사후 경로 종료 시점은 관련 기능 개발 전 확인한다. 실제 고객 서비스 전 환경 분리·장기 토큰 회수·복구 인증은 STEP 7에서 검토한다.
