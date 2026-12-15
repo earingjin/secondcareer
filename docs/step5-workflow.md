@@ -21,9 +21,9 @@ Codex와 Claude Code가 STEP 5 동안 공유하는 임시 작업 지침이다. �
 
 | 구간 | 실제 코드와 현재 동작 | 재사용 경계 |
 | --- | --- | --- |
-| 관리자 집계 API | [secondcareer-admin-aggregate/index.ts](../supabase/functions/secondcareer-admin-aggregate/index.ts)의 `handleAdminAggregate`는 기존 GET의 조직 전체, `company` 기업명, `companyId` 공식 고객사 범위를 유지한다. 5-D에서 복합 조건 JSON을 받는 POST를 추가했다. | GET 기업명·고객사 상세와 기존 화면·인쇄 계약을 유지한다. POST 응답 계약은 5절에 기록한다. |
+| 관리자 집계 API | [secondcareer-admin-aggregate/index.ts](../supabase/functions/secondcareer-admin-aggregate/index.ts)의 `handleAdminAggregate`는 GET의 조직 전체, `company` 기업명, `companyId` 공식 고객사 범위를 유지한다. POST는 복합 조건과 선택적 비교·추이를 받는다. | GET 기업명·고객사 상세와 기존 화면·인쇄 계약을 유지한다. POST 응답 계약은 5절에 기록한다. |
 | 권한 및 공용 조회 | [_shared/admin-access.ts](../supabase/functions/_shared/admin-access.ts)의 `authenticateAdmin`은 서버 인증·프로필의 관리자 역할과 조직을 사용한다. 허용하지 않은 파라미터와 중복 키를 거부한다. `readAll`은 키 오름차순으로 페이지를 읽고, `phaseRows`는 허용 ID를 묶어 진단을 조회한다. 중복 진단 행·알 수 없는 상태·조회 오류는 실패로 처리한다. service_role이 읽으므로 각 조회의 범위 조건이 중요하다. 현재 별도의 세분화된 업무 범위 검사는 없다. | 인증·키 순서 페이지 조회·ID 단위 진단 조회를 재사용한다. 복수 선택을 위해 중복 키 검사를 전역 완화하지 않는다. 다중 조회의 시점 일관성은 별도 검증한다. |
-| 대상 추출과 계산 | [_shared/admin-analysis-targets.ts](../supabase/functions/_shared/admin-analysis-targets.ts)의 `loadAnalysisTargets`가 대상 추출과 진단 행 연결을 담당한다. [_shared/admin-aggregate.ts](../supabase/functions/_shared/admin-aggregate.ts)의 `loadPairedPopulation`이 GET·POST 공통으로 분석별 유효 모집단을 구성한다. | 기존 9종과 모집단 판정을 사용한다. POST의 조건 요약은 실제 추출에 사용한 값을 바탕으로 구성한다. |
+| 대상 추출과 계산 | [_shared/admin-analysis-targets.ts](../supabase/functions/_shared/admin-analysis-targets.ts)의 `loadAnalysisTargets`가 대상 추출·진단 연결·집단/기간 소속을 담당한다. [_shared/admin-aggregate.ts](../supabase/functions/_shared/admin-aggregate.ts)의 `loadAggregateReport`가 통합·집단·기간별 유효 모집단에 기존 9종을 적용한다. | 한 요청에서 조회한 개인별 진단으로 각 집단과 기간을 재계산한다. POST의 조건 요약은 실제 추출 조건으로 구성한다. |
 | 고객사·프로젝트·선택 목록 | [관리자 디렉터리](../supabase/functions/secondcareer-admin-directory/index.ts)의 확장 조회에 공식 고객사·프로젝트 ID, 사전 `submittedAt`가 있고, [디렉터리 화면](../src/live/admin-directory-view.js)에 `latestSubmissions`, 검색·분류 필터가 있다. 고객사 상세 응답의 필드는 확장 조회와 다르다. `assignmentCompanies`·`assignmentProjects`는 활성 배정 대상만 담는다. [공식 고객사 조회 도우미](../supabase/functions/_shared/official-companies.ts)는 조직 범위에서 ID를 확인한다. [프로젝트 API](../supabase/functions/secondcareer-admin-projects/index.ts)는 고객사 범위 페이지 조회를 제공한다. | 정렬과 조직 범위 ID 조회를 재사용한다. 배정용 활성 목록으로 과거 통계 범위를 가정하거나 통계용 후보 화면에 로그인 ID 등 관리 목록 전체를 복제하지 않는다. |
 | DB와 사후 연결 | `participants(id, organization_id, company_id, project_id)`와 같은 조직·고객사의 `client_projects`(`project_type`, `start_date`, `end_date`)를 사용한다. `company_id`·`project_id`는 미분류일 수 있다. `assessments`에는 `participant_id`, `phase`, `status`, `submitted_at`, `answers`가 있고 `(participant_id, phase)`가 유일하다. [B-01 SQL](../supabase/proposals/b01-post-identity-link.sql)은 무로그인 매칭 후 기존 참여자의 `post` 행에 진단·만족도를 기록한다. 기존 로그인 경로도 같은 행 계약을 사용한다. | 현재 FK·유일 제약과 사전·사후 연결을 재사용한다. 이름·연락처나 링크로 통계에서 재매칭하지 않는다. 반복 사업 참여를 새로 모델링하는 것은 별도 정책이다. |
 | A9 업종 | [문항 정의](../src/js/00-question-defs.js)의 `reg.industry`가 최종 근무처 업종이다. [설문](../src/live/survey-view.js)의 `rchips`는 선택 문자열을 저장하고 화면 라벨은 분리한다. [서버 사전 검증](../supabase/functions/secondcareer-assessment/shared/pre-validation.ts)은 `OPT`의 보고서용 값을 검증하며 기타 입력은 `industryEtc`에 둔다. 예를 들어 화면의 `연구/기술직(R&D)`와 저장에 쓰는 `연구/기술(R&D)`가 다르다. | 문항 정의·기존 선택지·저장값을 재사용한다. 화면 표기를 저장값으로 오인하지 않는다. 과거 변형 값의 실제 분포는 미확인이다. |
@@ -68,12 +68,15 @@ Codex와 Claude Code가 STEP 5 동안 공유하는 임시 작업 지침이다. �
 - [요구사항 4.3.5](requirements.md)가 복합 필터, 현재 소속, 기존 3종 프로젝트 유형, A9 미분류, 기간, 단일 비교 축, 최소 인원수 없는 관리자 집계의 기준이다. 고객사 담당자 보호 정책은 별개로 적용한다.
 - 5-C 내부 계약은 `AnalysisFilters`다. ID 목록은 중복과 대소문자를 정규화하며, 조직 밖 또는 존재하지 않는 ID가 하나라도 있으면 403이다. 생략은 제한 없음, 빈 목록은 매칭 대상 없음이다. A9 `null`은 미분류이며, 유효 응답은 사전 최종 제출에 저장된 기존 보기로 판정한다. 기간은 유효한 시작·종료 날짜를 받고, 제출일은 KST 시작일 자정부터 종료일 다음 날 자정 직전까지, 사업기간은 프로젝트 날짜의 양 끝을 포함한 겹침으로 조회한다. 기준일은 내담자 선택에 적용하며 선택 후 각 분석의 유효 모집단 기준을 적용한다.
 - POST 본문은 `application/json` 객체로 `companyIds`, `projectIds`, `projectTypes`, `industries`, `participantIds`, `period`를 받는다(64 KiB 이내). `{}`는 조직 전체이며 선택하지 않음을 보낼 때는 `participantIds: []`를 사용한다. 선택적 URL `?companyId=`는 서버가 확인한 고정 고객사 범위로 추가 적용한다. ID·조건의 형식 오류와 허용하지 않은 키는 400, 범위 밖 대상이나 역할은 403이다.
-- POST는 기존 분석·모집단 필드에 `targetCount`(유효 모집단을 적용하기 전 필터 통과 인원)와 `filters`(정규화된 조건 요약)를 추가한다. 선택 내담자 정보는 중복 제거 후 `participantSelectionCount`만 반환한다. GET은 기존 응답 필드를 사용한다. 집단별 값·추이는 5-E에서 해당 결과 계약에 연결한다.
+- POST는 기존 분석·모집단 필드에 `targetCount`(유효 모집단을 적용하기 전 필터 통과 인원)와 `filters`(정규화된 조건 요약)를 추가한다. 선택 내담자 정보는 중복 제거 후 `participantSelectionCount`만 반환한다. GET은 기존 응답 필드를 사용한다.
+- POST의 선택적 `comparisonAxis`는 `company`·`project`·`projectType`·`industry` 중 하나다. `comparison.groups`는 키·이름·모집단·9종 결과를 반환한다. 복합 필터를 통과한 집단과 해당 축에서 명시 선택한 빈 집단을 포함한다. `key: null`은 미분류이며 고객사·프로젝트는 조직 범위의 공식 ID를 사용한다.
+- 선택적 `trendGranularity`는 `month`·`quarter`·`year`이며 `period`가 필요하다. `trend.buckets`는 KST 달력의 월·분기·연도별 구간을 요청 시작·종료일로 잘라 반환한다. 요청당 최대 120개이고 초과는 400이다. 제출일 기준은 해당 제출이 속한 기간에 배치하고, 유효 사전·사후 쌍의 상대 진단은 기간 밖 날짜여도 연결한다. 사업기간 기준은 프로젝트와 겹친 각 기간에 포함하며, `membership: 'project_overlap'` 및 `overlapTargetCount`로 두 개 이상 기간에 포함된 고유 인원을 표시한다. 통합 집계는 내담자당 한 번 계산한다.
+- 집단·기간마다 `targetCount`, `prePopulation`, `population`, `analyses`, `status`를 제공한다. r8 또는 사전·사후 분석에 유효 인원이 있으면 `available`, 둘 다 없으면 `no_data`이며 빈 분석값은 `null`이다. 두 옵션을 함께 요청하면 같은 복합 필터 결과를 집단과 기간으로 각각 분석한다.
 - 개인별 데이터 추출, 자유 의견 보호, 조회·출력 감사 등 남은 정책은 기준 문서에서 관리한다.
 
 ## 6. 단계별 개발 워크플로우
 
-5-A → 5-B → 5-C → 5-D → 5-E → 5-F → 5-G → 5-H를 따른다. 5-E의 서버 결과 계약이 정해진 뒤 비교·추이 화면을 연결한다. 수치·권한 검증은 각 변경에 포함하고 5-G에서 직접 영향 범위를 한 번 확인한다. 5-B에서 결정되지 않은 정책에 의존하는 작업은 보류하고 독립적으로 승인된 작업을 진행한다.
+5-A → 5-B → 5-C → 5-D → 5-E → 5-F → 5-G → 5-H를 따른다. 5-F는 5-E의 서버 결과 계약으로 비교·추이 화면을 연결하는 단계다. 수치·권한 검증은 각 변경에 포함하고 5-G에서 직접 영향 범위를 한 번 확인한다. 5-B에서 결정되지 않은 정책에 의존하는 작업은 보류하고 독립적으로 승인된 작업을 진행한다.
 
 | 단계·목적 | 선행 조건 | 주요 작업과 기존 코드 처리 | 산출물·완료 기준·검증 | 사용자 확인·승인 |
 | --- | --- | --- | --- | --- |
@@ -129,7 +132,7 @@ STEP 5 종료 시 확정 요구사항과 결정, 구현·검증 및 미검증 �
 | 5-B · 2026-12-15 | 사용자 정책 확정 반영 | `docs/requirements.md`, `docs/decisions.md`, `docs/database-design.md`, `docs/security-architecture.md`, `docs/step5-workflow.md` | 요구사항 4.3.5와 본 문서 5절 대조. | 비교 지표·버킷·출력 및 감사의 후속 범위는 5절 참조. | 내부 대상 추출 구현. |
 | 5-C · 2026-12-15 | 구현·로컬 검증, 5-D 대기 | `supabase/functions/_shared/admin-analysis-targets.ts`, `supabase/functions/_shared/admin-aggregate.ts`, `tests/live/admin-analysis-targets.spec.mjs`, `tests/live/server-harness.cjs`, `docs/step5-workflow.md`, `docs/implementation-status.md`, `docs/development-plan.md` | 기존 44건 전부 통과. 새 합성 테스트 최종 8 통과·0 실패·0 미실행. 명령별 내역은 아래 참조. | 실제 PostgREST 투영·RLS·조직 경계·동시 조회 시점 일관성·대량 성능 미검증. | 5-D에서 외부 집계 API 조건 전달 및 접수·기존 제출 집계 분리. |
 | 5-D · 2026-12-15 | 구현·로컬 검증 | 아래 5-D 변경 파일 참조 | 기존 집계 44, 5-C 추출 8, 신규 POST 6, 로그인 접수·관리자 비교·STEP 4 후속 36건 통과. 무로그인 접수 차단 별도 2개 확인. | 무로그인 접수 전체 파일 로딩 차단. 실제 서버·DB 조회·RLS·동시성·대량 성능 및 실제 인쇄 장치 미검증. | 5-E 비교 축·기간 추이 연결 대기. |
-| 5-E | 미착수 | — | — | 비교·기간 정책 대기 | 집단·기간 결과 연결 |
+| 5-E · 2026-12-15 | 서버 구현·로컬 검증 | 아래 5-E 변경 파일 참조 | 5-E 신규 5건과 기존 집계·인쇄·필터 58건, 총 63건 통과. | 실제 DB 권한·동시성, 대량 데이터의 응답 크기와 성능 미검증. | 5-F에서 선택 조건·집단·추이와 빈 상태를 관리자 화면에 연결. |
 | 5-F | 미착수 | — | — | 화면·결과 계약 대기 | 관리자 조건 선택 및 결과 화면 연결 |
 | 5-G | 미착수 | — | — | 구현 및 단계별 검증 대기 | 직접 영향 범위 검증 |
 | 5-H | 미착수 | — | — | 검증 결과·종료 승인 대기 | 핵심 문서 이관·임시 지침 정리 |
@@ -144,3 +147,8 @@ STEP 5 종료 시 확정 요구사항과 결정, 구현·검증 및 미검증 �
 - 서버 파일은 `supabase/functions/secondcareer-admin-aggregate/index.ts`, `_shared/admin-aggregate.ts`, `_shared/admin-analysis-targets.ts`, `_shared/registration-http.ts`다. 테스트는 `tests/live/admin-aggregate-post.spec.mjs`를 추가하고 기존 `admin-aggregate.spec.mjs`, `admin-aggregate-detail.spec.mjs`, `admin-aggregate-psych.spec.mjs`, `admin-aggregate-print.spec.mjs`에서 접수 플래그와 POST 관련 기대를 갱신했다. 상태는 `docs/step5-workflow.md`, `docs/implementation-status.md`, `docs/development-plan.md`에 반영했다.
 - `node node_modules/playwright/cli.js test 'tests/live/(admin-(aggregate.*|analysis-targets)|post-(draft-server|compare-admin-server|step4-followup-server))\.spec\.mjs' --global-timeout=240000 --reporter=dot`은 93 통과·1 실패, 36.8초, 종료 코드 1. 기존 테스트의 POST 405 기대를 미허용 본문 400으로 고친 뒤 해당 테스트의 재실행은 1 통과, 종료 코드 0이다. 실행한 94개 항목은 최종 모두 통과했다. 신규 POST에서 9종의 손계산 기대값, 복합·빈 조건, 1명 집단, 권한, 네 가지 접수 플래그 조합을 검증했다.
 - `post-link-server.spec.mjs` 포함 명령은 esbuild의 상위 디렉터리 접근 제한으로 테스트 로딩 중 종료 코드 1이었다. 별도 로컬 모의에서 실제 무로그인 접수 서비스의 플래그 꺼짐과 시크릿 누락 두 경우에 모두 503이며 DB 호출이 없는 것을 확인했다. `git diff --check`와 legacy SHA-256도 확인했다.
+
+**5-E 변경 및 검증 (`5b6f759` 기준 작업본).**
+
+- 서버는 `supabase/functions/secondcareer-admin-aggregate/index.ts`, `supabase/functions/_shared/admin-aggregate.ts`, `supabase/functions/_shared/admin-analysis-targets.ts`, 신규 `supabase/functions/_shared/admin-analysis-periods.ts`를 변경했다. 직접 영향 테스트는 `tests/live/admin-aggregate-post.spec.mjs`에 추가했다. 진행과 구현 근거는 `docs/step5-workflow.md`, `docs/development-plan.md`, `docs/implementation-status.md`에 반영했다.
+- `node node_modules/playwright/cli.js test 'tests/live/admin-(aggregate.*|analysis-targets)\.spec\.mjs' --global-timeout=240000 --reporter=dot`은 27.9초, 종료 코드 0, 63 통과·0 실패·0 미실행이다. 동명 공식 고객사, 크기가 다른 집단의 손계산 기대값과 9종 결과, 미분류·빈 집단, KST 기간 경계, 사업기간 중첩, 타 조직 차단과 기존 GET·POST·인쇄 호환을 확인했다. 실제 Supabase 및 대량 환경은 미검증이다.

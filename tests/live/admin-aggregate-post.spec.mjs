@@ -110,7 +110,7 @@ test('POST rejects invalid shapes, values, unexpected scope fields and oversized
   const h = seed();
   for (const value of [[], 'string', {companyIds:a}, {projectIds:[123]}, {participantIds:[null]}, {industries:[false]},
     {projectTypes:['unknown']}, {industries:['unknown']}, {participantIds:['bad']}, {period:null}, {period:[]}, {period:{...day,basis:0}},
-    {period:{...day,startDate:'2026-02-30'}}, {period:{...day,timeZone:'UTC'}}, {organizationId:ids.org}, {comparisonAxis:'company'},
+    {period:{...day,startDate:'2026-02-30'}}, {period:{...day,timeZone:'UTC'}}, {organizationId:ids.org}, {comparisonAxis:'unknown'},
     {participantIds:Array(1800).fill(p1)}]) {
     expect(await post(h,value)).toMatchObject({status:400,data:{error:'INVALID_REQUEST'}});
   }
@@ -149,4 +149,134 @@ test('POST preflight advertises POST, and a storage failure returns no partial a
   expect((await h.call(h.aggregate.handleAdminAggregate,ids.admin,undefined,'PUT')).status).toBe(405);
   h.state.failReadsOf = 'assessments';
   expect(await post(h, {participantIds:[p1]})).toMatchObject({status:503,data:{error:'QUERY_FAILED'}});
+});
+
+test('comparison keeps same-name official companies distinct and recalculates all nine from their unequal populations', async () => {
+  const h = seed();
+  const request = {comparisonAxis:'company',companyIds:[a,b],industries:['금융'],period:day,participantIds:[p1,p2,p3,p4]};
+  const response = await post(h, request);
+  expect(response.status).toBe(200);
+  const result = response.data;
+  expect(result.comparison.axis).toBe('company');
+  const groups = result.comparison.groups;
+  expect(groups.map(({key,label,targetCount,status}) => [key,label,targetCount,status])).toEqual([
+    [a,'공식 이름',1,'available'],[b,'공식 이름',3,'available'],
+  ]);
+  const [one, three] = groups;
+  expect(one.population).toEqual({n:1,satN:1,detailN:1,excludedInvalid:0});
+  expect(three.population).toEqual({n:3,satN:1,detailN:1,excludedInvalid:0});
+  expect(one.analyses.r1.total).toEqual({pre:15,post:30,rate:100});
+  expect(three.analyses.r1.total).toEqual({pre:45,post:60,rate:33.3});
+  expect(result.analyses.r1.total).toEqual({pre:37.5,post:52.5,rate:40});
+  expect(one.analyses.r3.q1.avg).toBe(5);
+  expect(three.analyses.r8.percentages.slice(0,2)).toEqual([66.7,33.3]);
+  expect(three.analyses.r9.keywords.find(k => k.keyword === '도움').count).toBe(0);
+  for (const group of groups) {
+    const reference = await post(h, {participantIds:group.key === a ? [p1] : [p2,p3,p4]});
+    expect(group.analyses).toEqual(reference.data.analyses);
+  }
+  for (const secret of [p1,p2,p3,p4,'개인 원문','비공개 의견','other-org']) expect(JSON.stringify(result)).not.toContain(secret);
+});
+
+test('project, project type and A9 axes retain unclassified and explicitly selected empty groups', async () => {
+  const h = seed();
+  const {tables} = h.state;
+  Object.assign(tables.participants.find(p => p.id === p5), {company_id:null,project_id:null});
+  tables.assessments.find(row => row.participant_id === p5 && row.phase === 'pre').answers.reg.industry = '이전 비정상 값';
+  tables.client_projects.forEach(row => {row.name = `사업 ${row.id === pa ? 'A' : 'B'}`;});
+  for (const [axis,key,label] of [['project',pa,'사업 A'],['projectType','reemployment','재취업지원서비스'],['industry','금융','금융'],['company',a,'공식 이름']]) {
+    const {data} = await post(h, {comparisonAxis:axis,participantIds:[p1,p5]});
+    expect(data.comparison.groups.map(({key,label,targetCount,population,prePopulation}) => [key,label,targetCount,population.n,prePopulation.n]))
+      .toEqual([[key,label,1,1,1],[null,'미분류',1,0,1]]);
+  }
+  const empty = await post(h, {comparisonAxis:'project',projectIds:[pa,pb],participantIds:[p1]});
+  const noTarget = empty.data.comparison.groups.find(group => group.key === pb);
+  expect(noTarget).toMatchObject({targetCount:0,status:'no_data',population:{n:0},prePopulation:{n:0}});
+  expect(Object.values(noTarget.analyses)).toEqual(Array(9).fill(null));
+  const invalid = await post(h, {comparisonAxis:'industry',participantIds:[p7]});
+  expect(invalid.data.comparison.groups[0]).toMatchObject({targetCount:1,status:'no_data',population:{n:0,excludedInvalid:1},prePopulation:{n:0,excludedInvalid:1}});
+  const emptySelection = await post(h, {comparisonAxis:'industry',industries:['금융',null],participantIds:[]});
+  expect(emptySelection.data.comparison.groups.map(({key,status}) => [key,status])).toEqual([['금융','no_data'],[null,'no_data']]);
+});
+
+function trendSeed() {
+  const h = seed();
+  const dates = new Map([
+    [p1,['2025-12-31T14:59:59.999999Z','2026-01-31T14:59:59.999999Z']],
+    [p2,['2025-12-31T15:00:00Z','2026-01-31T15:00:00Z']],
+    [p3,['2026-03-31T14:59:59.999999Z','2026-03-31T14:59:59.999999Z']],
+    [p4,['2026-03-31T15:00:00Z','2026-04-30T15:00:00Z']],
+  ]);
+  for (const row of h.state.tables.assessments) {
+    const personDates = dates.get(row.participant_id);
+    if (personDates) row.submitted_at = personDates[row.phase === 'pre' ? 0 : 1];
+  }
+  return h;
+}
+
+test('monthly, quarterly and annual trends use clipped KST calendar boundaries and keep the pair intact', async () => {
+  const h = trendSeed();
+  const period = {startDate:'2025-12-31',endDate:'2026-04-30'};
+  const filter = {period,participantIds:[p1,p2,p3,p4]};
+  const monthly = (await post(h, { ...filter, trendGranularity:'month'})).data;
+  expect(monthly.trend).toMatchObject({...period,basis:'pre',timeZone:'Asia/Seoul',membership:'submission_date',overlapTargetCount:0});
+  const buckets = monthly.trend.buckets;
+  expect(buckets.map(({key,startDate,endDate,targetCount,status}) => [key,startDate,endDate,targetCount,status])).toEqual([
+    ['2025-12','2025-12-31','2025-12-31',1,'available'],['2026-01','2026-01-01','2026-01-31',1,'available'],
+    ['2026-02','2026-02-01','2026-02-28',0,'no_data'],['2026-03','2026-03-01','2026-03-31',1,'available'],['2026-04','2026-04-01','2026-04-30',1,'available'],
+  ]);
+  expect(buckets[0].analyses.r1.total).toEqual({pre:15,post:30,rate:100});
+  expect(Object.values(buckets[2].analyses)).toEqual(Array(9).fill(null));
+  expect(monthly.analyses.r1.total).toEqual({pre:37.5,post:52.5,rate:40});
+
+  for (const [unit,expected] of [['quarter',[['2025-Q4',1],['2026-Q1',2],['2026-Q2',1]]],['year',[['2025',1],['2026',3]]]]) {
+    const {data} = await post(h, {...filter,trendGranularity:unit});
+    expect(data.trend.buckets.map(({key,population}) => [key,population.n])).toEqual(expected);
+    expect(data.trend.buckets.at(-1).endDate).toBe('2026-04-30');
+  }
+  const byPost = (await post(h, {...filter, period:{...period,basis:'post'},trendGranularity:'month'})).data;
+  expect(byPost.trend.buckets.map(({targetCount}) => targetCount)).toEqual([0,1,1,1,0]);
+  expect(byPost.trend.buckets[1].analyses.r1.total).toEqual({pre:15,post:30,rate:100});
+  expect(byPost.population.n).toBe(3);
+});
+
+test('project overlap repeats participants across periods, while two breakdowns reuse one authorized data read', async () => {
+  const h = trendSeed();
+  Object.assign(h.state.tables.client_projects.find(p => p.id === pa),{start_date:'2025-12-31',end_date:'2026-01-01'});
+  Object.assign(h.state.tables.client_projects.find(p => p.id === pb),{start_date:'2026-01-31',end_date:'2026-03-01'});
+  const period = {startDate:'2026-01-01',endDate:'2026-04-01',basis:'project'};
+  const filter = {period,participantIds:[p1,p2,p3,p4]};
+  const baseline = await post(h, filter);
+  const assessmentReads = () => h.state.reads.filter(row => row.table === 'assessments').length;
+  const count = assessmentReads();
+  const result = await post(h, {...filter,comparisonAxis:'projectType',trendGranularity:'month'});
+  expect(result.status).toBe(200);
+  expect(assessmentReads() - count).toBe(count);
+  expect(result.data).toMatchObject({targetCount:4,analyses:baseline.data.analyses,trend:{membership:'project_overlap',overlapTargetCount:3}});
+  const {comparison,trend} = result.data;
+  expect(comparison.groups.map(group => group.targetCount).sort()).toEqual([1,3]);
+  expect(trend.buckets.map(({key,targetCount,status}) => [key,targetCount,status])).toEqual([
+    ['2026-01',4,'available'],['2026-02',3,'available'],['2026-03',3,'available'],['2026-04',0,'no_data'],
+  ]);
+  expect(trend.buckets[0].analyses.r1.total).toEqual({pre:37.5,post:52.5,rate:40});
+  expect(trend.buckets[1].analyses.r1.total).toEqual({pre:45,post:60,rate:33.3});
+});
+
+test('breakdowns require one permitted axis and a bounded valid trend period, preserving method and scope checks', async () => {
+  const h = seed();
+  for (const request of [{comparisonAxis:['company','industry']},{comparisonAxis:null},{trendGranularity:'week'},
+    {trendGranularity:'month'}, {trendGranularity:'month',period:{startDate:'2020-01-01',endDate:'2030-01-01'}}]) {
+    expect((await post(h,request)).status).toBe(400);
+  }
+  expect((await get(h,'?comparisonAxis=company')).status).toBe(400);
+  expect((await post(h,{comparisonAxis:'company'},'',ids.counselor)).status).toBe(403);
+  expect((await post(h,{comparisonAxis:'project',projectIds:[pa,foreignProject]})).status).toBe(403);
+  expect((await post(h,{comparisonAxis:'industry',participantIds:[p1,foreign]})).status).toBe(403);
+  expect(h.state.reads.some(row => row.table === 'assessments')).toBe(false);
+  const fixed = await post(h,{companyIds:[a,b],comparisonAxis:'company'},`?companyId=${a}`);
+  expect(fixed.data.comparison.groups.map(group => group.key)).toEqual([a]);
+  for (const response of [await get(h),await post(h)]) {
+    expect(response.data.comparison).toBeUndefined();
+    expect(response.data.trend).toBeUndefined();
+  }
 });

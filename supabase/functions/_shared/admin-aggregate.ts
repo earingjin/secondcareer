@@ -1,4 +1,5 @@
-import {loadAnalysisTargets, type AnalysisFilters} from './admin-analysis-targets.ts';
+import {loadAnalysisTargets, type AnalysisFilters, type ComparisonAxis} from './admin-analysis-targets.ts';
+import type {TrendGranularity} from './admin-analysis-periods.ts';
 import {AREAS, FACTORS} from '../secondcareer-assessment/js/01-areas.js';
 import {AREA_COUNT, ITEMS_PER_AREA, RAW_MAX, SCALE_MIN, SCALE_MAX} from '../secondcareer-assessment/js/02-eval-config.js';
 import {OPT, LIM} from '../secondcareer-assessment/js/03-options.js';
@@ -15,7 +16,7 @@ import {rawSums, full} from '../secondcareer-assessment/js/05-engine.js';
 // SAT_SCORES / SAT_CHOICES): answers.pre, answers.post, answers.expect.d32..d35 (pre), and the
 // satisfaction scores answers.sat.q1,q2,q3a,q3b,q3c,q5fit and choices answers.sat.d32..d35 (post).
 // Screens 7/9 reuse q7txt; free text is reduced to existence/keyword flags and never returned.
-// Screen 8 additionally reads pre expectation d36. The target loader projects A9 only for an industry filter.
+// Screen 8 additionally reads pre expectation d36. The target loader projects A9 for industry filters and comparisons.
 // Engine `full` plus integers: a non-integer stored value would turn sums into strings.
 const complete = (a: unknown) => full(a) && (a as unknown[]).every(Number.isInteger);
 const validScore = (v: unknown) => Number.isInteger(v) && (v as number) >= SCALE_MIN && (v as number) <= SCALE_MAX;
@@ -40,13 +41,7 @@ const opinionSummary = (value: unknown) => {
   return {hasOpinion:!!text, feedbackMatches:FEEDBACK_KEYWORDS.map(([keyword]) => text.includes(keyword))};
 };
 
-export async function loadPairedPopulation(admin: any, organizationId: string, {
-  company, companyId, filters,
-}: {company?: string | null; companyId?: string | null; filters?: AnalysisFilters} = {}) {
-  const {companies, ids, pre, post, appliedFilters} = await loadAnalysisTargets(admin, organizationId, {
-    company, companyId, filters, includeLegacyCompanies: filters === undefined,
-    preColumns: PRE_COLUMNS, postColumns: POST_COLUMNS,
-  });
+function selectPopulation(ids: string[], pre: ReadonlyMap<string, any>, post: ReadonlyMap<string, any>) {
   const firstChoices: string[][] = []; let preExcludedInvalid = 0;
   for (const id of ids) {
     const a = pre.get(id);
@@ -66,7 +61,7 @@ export async function loadPairedPopulation(admin: any, organizationId: string, {
     const choices = (row: any, prefix: string) => Object.fromEntries(CHOICES.map(k => [k, row[prefix + k]])) as Choices;
     pairs.push({pre:a.pre, post:b.post, sat, extra:sat && preOk && satOk ? {pre:choices(a, 'p'), sat:{...choices(b, 's'), ...Object.fromEntries(SAT_SCORES.map(k => [k, b[k]]))} as any} : null});
   }
-  return {companies, pairs, excludedInvalid, firstChoices, preExcludedInvalid, appliedFilters, targetCount: ids.length};
+  return {pairs, excludedInvalid, firstChoices, preExcludedInvalid};
 }
 export const satisfactionPopulation = (pairs: Pair[]) => pairs.filter(p => p.sat);
 const opinionCount = (population: Pair[]) => population.filter(p => p.sat!.hasOpinion).length;
@@ -222,4 +217,35 @@ export function feedbackAnalysis(pairs: Pair[]) {
     const count = sv.filter(p => p.sat!.feedbackMatches[i]).length;
     return {keyword, label, count, pct:opinions ? r1f(count / opinions * 100) : 0};
   })};
+}
+
+export async function loadAggregateReport(admin: any, organizationId: string, {
+  company, companyId, filters, comparisonAxis, trendGranularity,
+}: {company?: string | null; companyId?: string | null; filters?: AnalysisFilters;
+  comparisonAxis?: ComparisonAxis; trendGranularity?: TrendGranularity} = {}) {
+  const {companies, ids, pre, post, appliedFilters, comparison, trend} = await loadAnalysisTargets(admin, organizationId, {
+    company, companyId, filters, includeLegacyCompanies: filters === undefined,
+    preColumns: PRE_COLUMNS, postColumns: POST_COLUMNS, comparisonAxis, trendGranularity,
+  });
+  // Every report unit applies the same populations and nine calculations to its own participant IDs.
+  function summarize(memberIds: string[]) {
+    const {pairs, excludedInvalid, firstChoices, preExcludedInvalid} = selectPopulation(memberIds, pre, post);
+    return {
+      prePopulation:{available:true, n:firstChoices.length, excludedInvalid:preExcludedInvalid},
+      population:{n:pairs.length, satN:satisfactionPopulation(pairs).length, detailN:detailPopulation(pairs).length, excludedInvalid},
+      analyses:{r1:areaAnalysis(pairs), r2:factorAnalysis(pairs), r3:satisfactionAnalysis(pairs),
+        r4:stabilityAnalysis(pairs), r5:complaintAnalysis(pairs), r6:consultingAnalysis(pairs), r7:improvementAnalysis(pairs),
+        r8:firstSessionAnalysis(firstChoices), r9:feedbackAnalysis(pairs)},
+    };
+  }
+  function summarizeBreakdown(memberIds: string[]) {
+    const report = summarize(memberIds);
+    const status = report.population.n || report.prePopulation.n ? 'available' : 'no_data';
+    return {...report, status, targetCount:memberIds.length};
+  }
+
+  return {companies, appliedFilters, targetCount:ids.length, report:summarize(ids),
+    comparison:comparison && {...comparison, groups:comparison.groups.map(({ids, ...group}) => ({...group, ...summarizeBreakdown(ids)}))},
+    trend:trend && {...trend, buckets:trend.buckets.map(({ids, ...bucket}) => ({...bucket, ...summarizeBreakdown(ids)}))},
+  };
 }

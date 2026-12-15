@@ -1,9 +1,10 @@
 import {APIError, failure, headers, readBody, respond} from '../_shared/registration-http.ts';
 import {authenticateAdmin} from '../_shared/admin-access.ts';
-import type {AnalysisFilters} from '../_shared/admin-analysis-targets.ts';
-import {loadPairedPopulation, satisfactionPopulation, detailPopulation, areaAnalysis, factorAnalysis, satisfactionAnalysis, stabilityAnalysis, complaintAnalysis, consultingAnalysis, improvementAnalysis, firstSessionAnalysis, feedbackAnalysis} from '../_shared/admin-aggregate.ts';
+import type {AnalysisFilters, ComparisonAxis} from '../_shared/admin-analysis-targets.ts';
+import type {TrendGranularity} from '../_shared/admin-analysis-periods.ts';
+import {loadAggregateReport} from '../_shared/admin-aggregate.ts';
 
-const FILTER_KEYS = ['companyIds', 'projectIds', 'projectTypes', 'industries', 'participantIds', 'period'];
+const FILTER_KEYS = ['companyIds', 'projectIds', 'projectTypes', 'industries', 'participantIds', 'period', 'comparisonAxis', 'trendGranularity'];
 const PERIOD_KEYS = ['startDate', 'endDate', 'basis'];
 const FILTER_BODY_LIMIT = 64 * 1024;
 
@@ -30,13 +31,18 @@ function requestedPeriod(value: unknown): AnalysisFilters['period'] {
   return {startDate, endDate, basis};
 }
 
-async function readFilters(req: Request): Promise<AnalysisFilters> {
+async function readAnalysisRequest(req: Request): Promise<{filters: AnalysisFilters; comparisonAxis?: ComparisonAxis; trendGranularity?: TrendGranularity}> {
   if (req.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') throw new APIError('INVALID_REQUEST');
   const body = await readBody(req, FILTER_BODY_LIMIT);
   if (Object.keys(body).some(key => !FILTER_KEYS.includes(key))) throw new APIError('INVALID_REQUEST');
+  const {comparisonAxis, trendGranularity} = body as Record<string, unknown>;
+  if (comparisonAxis !== undefined && comparisonAxis !== 'company' && comparisonAxis !== 'project' &&
+      comparisonAxis !== 'projectType' && comparisonAxis !== 'industry') throw new APIError('INVALID_REQUEST');
+  if (trendGranularity !== undefined && trendGranularity !== 'month' && trendGranularity !== 'quarter' && trendGranularity !== 'year') throw new APIError('INVALID_REQUEST');
   return {
-    companyIds: stringList(body.companyIds), projectIds: stringList(body.projectIds), projectTypes: stringList(body.projectTypes),
-    industries: industryList(body.industries), participantIds: stringList(body.participantIds), period: requestedPeriod(body.period),
+    comparisonAxis, trendGranularity,
+    filters: {companyIds: stringList(body.companyIds), projectIds: stringList(body.projectIds), projectTypes: stringList(body.projectTypes),
+      industries: industryList(body.industries), participantIds: stringList(body.participantIds), period: requestedPeriod(body.period)},
   };
 }
 
@@ -48,7 +54,7 @@ export async function handleAdminAggregate(req: Request) {
     const isPost = req.method === 'POST';
     const {profile, admin, params} = await authenticateAdmin(req, isPost ? ['companyId'] : ['company','companyId']);
     if(params.has('company')&&params.has('companyId'))throw new APIError('INVALID_REQUEST',400);
-    const filters = isPost ? await readFilters(req) : undefined;
+    const analysisRequest = isPost ? await readAnalysisRequest(req) : undefined;
     let selectedCompany: {id:string,name:string}|null=null;
     if(params.has('companyId')){
       const id=params.get('companyId')!;
@@ -63,19 +69,16 @@ export async function handleAdminAggregate(req: Request) {
       company = (params.get('company') || '').trim();
       if (!company || company.length > 200) throw new APIError('INVALID_REQUEST', 400);
     }
-    const {companies, pairs, excludedInvalid, firstChoices, preExcludedInvalid, appliedFilters, targetCount} = await loadPairedPopulation(admin, profile.organization_id, {
-      company, companyId:selectedCompany?.id, filters,
+    const {companies, report, appliedFilters, targetCount, comparison, trend} = await loadAggregateReport(admin, profile.organization_id, {
+      company, companyId:selectedCompany?.id, ...analysisRequest,
     });
     return respond({
       ...(selectedCompany?{scope:'company',companyId:selectedCompany.id,companyName:selectedCompany.name,company:null,companies:[]}:{scope:'organization',company,companies}), generatedAt:new Date().toISOString(),
       ...(isPost && {filters:appliedFilters, targetCount}),
+      ...(comparison && {comparison}), ...(trend && {trend}),
       // Legacy response key for report rendering. Stored post submissions can be analyzed even when intake is closed.
       post:{available:true},
-      prePopulation:{available:true, n:firstChoices.length, excludedInvalid:preExcludedInvalid},
-      population:{n:pairs.length, satN:satisfactionPopulation(pairs).length, detailN:detailPopulation(pairs).length, excludedInvalid},
-      analyses:{r1:areaAnalysis(pairs), r2:factorAnalysis(pairs), r3:satisfactionAnalysis(pairs),
-        r4:stabilityAnalysis(pairs), r5:complaintAnalysis(pairs), r6:consultingAnalysis(pairs), r7:improvementAnalysis(pairs),
-        r8:firstSessionAnalysis(firstChoices), r9:feedbackAnalysis(pairs)}
+      ...report,
     });
   } catch (error) { return failure(error); }
 }
