@@ -101,7 +101,7 @@ test('issue, first password gate, change and existing many-company assignment pr
     expect((await h.call(handler,ids.admin,{...body,action:'unassign'},'PATCH',url)).status).toBe(410);
   }
   expect(JSON.stringify([h.state.tables.participants,h.state.tables.assessments,h.state.tables.assessment_history])).toBe(before);
-  const list=await h.call(h.counselors.handleAdminCounselors,ids.admin);expect(list.data.counselors).toContainEqual({id,name:'합성 상담사',loginId:'new_counselor',status:'active',updatedAt:'2026-01-01T00:00:00.000Z'});
+  const list=await h.call(h.counselors.handleAdminCounselors,ids.admin);expect(list.data.counselors).toContainEqual({id,name:'합성 상담사',loginId:'new_counselor',phone:null,email:null,status:'active',updatedAt:'2026-01-01T00:00:00.000Z'});
   expect(JSON.stringify(list.data)).not.toMatch(/password|internal_email|digest/);
   expect(JSON.stringify(h.state.tables)).not.toContain(pw);
 });

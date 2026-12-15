@@ -36,6 +36,7 @@
     "vite": "5.4.21"
   },
   "dependencies": {
-    "pptxgenjs": "4.0.1"
+    "pptxgenjs": "4.0.1",
+    "read-excel-file": "9.3.28"
   }
 }

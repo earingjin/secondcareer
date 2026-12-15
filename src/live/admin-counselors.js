@@ -1,4 +1,5 @@
 import {esc} from './fields.js';
+import {FIELDS,MAX_ROWS,MAX_SHEETS,autoMap,generateLoginId,buildRows,checkFile,checkRows,columnLetter,existingOf,limitsOfSheet,normalizeEmail,normalizePhone,ready,PHONE,EMAIL} from './counselor-excel.js';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const statusLabel={active:'활성',suspended:'비활성',deleted:'삭제'};
 const validStatus=s=>Object.hasOwn(statusLabel,s);
@@ -8,28 +9,184 @@ export function createAdminCounselors({api,canUse,onIssued}){
   let host=null,generation=0,busy=false,data=null,message='',issued=null,pending=null;
   let filter='current',history=null;
   const statusRetries=new Map(),reissueRetries=new Map();// a kept id means the last outcome is unknown: the same click re-checks the same request
-  let form={name:'',loginId:''};
+  let form={name:'',loginId:'',phone:'',email:''};
+  let editing=null;          // basic-information edit of one existing counselor
+  let bulk=null,results=[];  // Excel registration: preview state and the one-time passwords shown after issuing (memory only)
   function draw(){
     if(!host)return;
     const off=busy||pending?'disabled':'';
     host.innerHTML=`<h2>상담사 계정 관리</h2><label>계정 상태 <select class="in" data-counselor-filter ${busy?'disabled':''}>
       ${Object.entries({current:'현재 계정',...statusLabel}).map(([key,label])=>`<option value="${key}" ${key===filter?'selected':''}>${label}</option>`).join('')}
       </select></label><button class="btn ghost" type="button" data-counselor-load ${busy?'disabled':''}>상담사 목록 조회</button><p role="status">${esc(message)}</p>
-      ${data?`<div class="scroll"><table class="t"><thead><tr><th>상담사 이름</th><th>로그인 아이디</th><th>계정 상태</th><th>관리</th></tr></thead><tbody>${data.counselors.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.loginId||'연결 확인 필요')}</td><td>${statusLabel[c.status]}</td><td>
+      ${data?`<div class="scroll"><table class="t"><thead><tr><th>상담사 이름</th><th>로그인 아이디</th><th>연락처</th><th>이메일</th><th>계정 상태</th><th>관리</th></tr></thead><tbody>${data.counselors.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.loginId||'연결 확인 필요')}</td><td>${esc(c.phone||'-')}</td><td>${esc(c.email||'-')}</td><td>${statusLabel[c.status]}</td><td>
+        ${data.registrationAvailable&&c.status!=='deleted'?`<button class="btn ghost sm" type="button" data-counselor-edit data-id="${esc(c.id)}" ${busy?'disabled':''}>정보 수정</button>`:''}
         <button class="btn ghost sm" type="button" data-counselor-history="${esc(c.id)}" ${busy?'disabled':''}>변경 이력</button>
         ${data.lifecycleAvailable&&c.status==='active'?`<button class="btn ghost sm" type="button" data-counselor-reissue data-id="${esc(c.id)}" ${busy?'disabled':''}>${reissueRetries.has(c.id)?'재발급 결과 확인':'임시비밀번호 재발급'}</button>
         `:''}${data.lifecycleAvailable&&c.status!=='deleted'?`<button class="btn ghost sm" type="button" data-counselor-status="${c.status==='active'?'suspended':'active'}" data-id="${esc(c.id)}" ${busy?'disabled':''}>${c.status==='active'?'비활성화':'재활성화'}</button>
-        <button class="btn ghost sm" type="button" data-counselor-status="deleted" data-id="${esc(c.id)}" ${busy?'disabled':''}>삭제</button>`:''}</td></tr>`).join('')||'<tr><td colspan="4">조건에 맞는 상담사가 없습니다.</td></tr>'}</tbody></table></div>`:''}
+        <button class="btn ghost sm" type="button" data-counselor-status="deleted" data-id="${esc(c.id)}" ${busy?'disabled':''}>삭제</button>`:''}</td></tr>`).join('')||'<tr><td colspan="6">조건에 맞는 상담사가 없습니다.</td></tr>'}</tbody></table></div>`:''}
       ${history?`<section><h3>${esc(history.name)} · 최근 변경 이력 (최대 50건)</h3><ul>${history.rows.map(row=>`<li>${esc(new Date(row.changed_at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}))} · ${statusLabel[row.before_status]} → ${statusLabel[row.after_status]}</li>`).join('')||'<li>변경 이력이 없습니다.</li>'}</ul></section>`:''}
-      ${data?.registrationAvailable?`<form data-counselor-form><div class="row3"><div class="field"><label for="counselor-name">상담사 이름</label><input class="in" id="counselor-name" name="name" maxlength="100" required value="${esc(form.name)}" ${off}></div><div class="field"><label for="counselor-login">로그인 아이디</label><input class="in" id="counselor-login" name="loginId" minlength="6" maxlength="32" pattern="[a-zA-Z0-9][a-zA-Z0-9_-]{5,31}" required value="${esc(form.loginId)}" ${off}><p class="hintline">영문·숫자·밑줄·하이픈 6~32자. 영문은 소문자로 저장합니다.</p></div></div><button class="btn" ${off}>상담사 계정 등록</button></form>`:data?'<p>상담사 계정 발급은 서버 설정과 DB 검증 후 사용할 수 있습니다.</p>':''}
+      ${editing?editHtml():''}
+      ${data?.registrationAvailable?`<form data-counselor-form><div class="row3"><div class="field"><label for="counselor-name">상담사 이름</label><input class="in" id="counselor-name" name="name" maxlength="100" required value="${esc(form.name)}" ${off}></div><div class="field"><label for="counselor-login">로그인 아이디</label><input class="in" id="counselor-login" name="loginId" minlength="6" maxlength="32" pattern="[a-zA-Z0-9][a-zA-Z0-9_-]{5,31}" required value="${esc(form.loginId)}" ${off}><p class="hintline">영문·숫자·밑줄·하이픈 6~32자. 영문은 소문자로 저장합니다.</p><button class="btn ghost sm" type="button" data-counselor-genid ${off}>아이디 자동 생성</button></div></div><div class="row3"><div class="field"><label for="counselor-phone">연락처 (선택)</label><input class="in" id="counselor-phone" name="phone" maxlength="40" inputmode="tel" value="${esc(form.phone)}" ${off}></div><div class="field"><label for="counselor-email">이메일 (선택)</label><input class="in" id="counselor-email" name="email" maxlength="254" inputmode="email" value="${esc(form.email)}" ${off}><p class="hintline">연락용 실제 이메일입니다. 로그인에는 쓰이지 않습니다.</p></div></div><button class="btn" ${off}>상담사 계정 등록</button></form>${bulkHtml()}`:data?'<p>상담사 계정 발급은 서버 설정과 DB 검증 후 사용할 수 있습니다.</p>':''}
       ${pending?`<p class="hintline">처리 결과 확인 전 다시 발급하지 마세요. 확인용 요청 ID: ${esc(pending)}</p>`:''}
+      ${resultsHtml()}
       ${issued?`<section data-counselor-issued><h3>${issued.reissued?'임시 비밀번호 재발급 완료':'상담사 계정 발급 완료'}</h3><p>${esc(issued.name)} · 로그인 아이디: ${esc(issued.loginId)}</p><p>임시 비밀번호: <code>${esc(issued.temporaryPassword)}</code></p><p>안전한 경로로 전달하세요. 최초 로그인 시 비밀번호를 변경해야 합니다. 이 비밀번호는 다시 조회할 수 없습니다.</p>${issued.reissued?'<p>이전 비밀번호와 기존 로그인 세션은 더 이상 사용할 수 없습니다.</p>':'<p>내담자 관리의 관리 창에서 신규 상담사를 배정할 수 있습니다.</p>'}<button class="btn ghost" type="button" data-counselor-hide>비밀번호 숨기기</button></section>`:''}`;
+  }
+  const stateLabel={idle:'발급 대기',running:'발급 중',done:'발급 완료',failed:'발급 실패',unknown:'결과 불명확'};
+  function editHtml(){
+    const off=busy||pending?'disabled':'';
+    return '<form data-counselor-edit-form><h3>기본정보 수정</h3><div class="row3"><div class="field"><label for="edit-name">이름</label><input class="in" id="edit-name" name="editName" maxlength="100" required value="'+esc(editing.name)+'" '+off+'></div>'
+      +'<div class="field"><label for="edit-phone">연락처</label><input class="in" id="edit-phone" name="editPhone" maxlength="40" value="'+esc(editing.phone)+'" '+off+'></div>'
+      +'<div class="field"><label for="edit-email">이메일</label><input class="in" id="edit-email" name="editEmail" maxlength="254" value="'+esc(editing.email)+'" '+off+'></div></div>'
+      +'<p class="hintline">로그인 아이디와 계정 상태는 여기서 바꾸지 않습니다. 비우면 저장된 연락처·이메일이 지워집니다.</p><button class="btn" '+off+'>저장</button> <button class="btn ghost" type="button" data-counselor-edit-cancel '+off+'>취소</button></form>';
+  }
+  function rowStatusHtml(r){
+    const lines=[];
+    lines.push('<strong>'+(r.state==='idle'?(r.error?'발급 실패 · 수정 후 다시 시도':r.include?(ready(r)?'발급 대기':(r.errors?.length?'수정 필요':'확인 필요')):'제외'):stateLabel[r.state])+'</strong>');
+    for(const m of r.errors||[])lines.push('<span data-bulk-issue="error">'+esc(m)+'</span>');
+    for(const m of r.warnings||[])lines.push('<span data-bulk-issue="warning">'+esc(m)+'</span>');
+    if(r.error)lines.push('<span data-bulk-issue="error">'+esc(r.error)+'</span>');
+    if(r.warnings?.length&&r.state==='idle'&&r.include)lines.push('<label><input type="checkbox" data-bulk-confirm data-id="'+r.id+'" '+(r.confirmed?'checked':'')+' '+(busy||pending?'disabled':'')+'> 확인했습니다</label>');
+    return lines.join('<br>');
+  }
+  function bulkHtml(){
+    if(!data?.registrationAvailable)return '';
+    const off=busy||pending?'disabled':'';
+    let h='<div data-counselor-bulk><h3>엑셀 일괄등록</h3><p class="hintline">.xlsx 파일(최대 '+MAX_ROWS+'명·1MB)을 이 브라우저에서만 읽습니다. 파일은 서버로 보내거나 저장하지 않으며, 확인한 행만 개인정보와 함께 한 명씩 등록합니다. 이름은 필수, 연락처·이메일은 선택입니다.</p>'
+      +'<label>엑셀 파일 <input type="file" accept=".xlsx" data-bulk-file '+off+'></label>';
+    if(bulk?.error)h+='<p role="alert" data-bulk-error>'+esc(bulk.error)+'</p>';
+    if(bulk?.reading)h+='<p>파일을 읽고 있습니다.</p>';
+    if(bulk?.sheets){
+      const s=bulk.sheets[bulk.sheetIndex],head=bulk.hasHeader?(s.data[0]||[]):[],cols=Math.max(0,...s.data.slice(0,50).map(r=>r.length));
+      const opts=sel=>'<option value="-1">(사용 안 함)</option>'+Array.from({length:cols},(_,i)=>'<option value="'+i+'" '+(sel===i?'selected':'')+'>'+columnLetter(i)+'열'+(bulk.hasHeader&&head[i]!=null&&head[i]!==''?' · '+esc(String(head[i]).slice(0,30)):'')+'</option>').join('');
+      const lock=bulk.rows.some(r=>r.state!=='idle')||busy||pending?'disabled':'';
+      h+='<div class="row3"><div class="field"><label>시트 <select class="in" data-bulk-sheet '+lock+'>'+bulk.sheets.map((x,i)=>'<option value="'+i+'" '+(i===bulk.sheetIndex?'selected':'')+' '+(x.problem?'disabled':'')+'>'+esc(x.name)+(x.problem?' (사용 불가)':'')+'</option>').join('')+'</select></label></div>'
+        +'<div class="field"><label><input type="checkbox" data-bulk-header '+(bulk.hasHeader?'checked':'')+' '+lock+'> 첫 행은 제목 행입니다</label></div></div><div class="row3">'
+        +FIELDS.map(fd=>'<div class="field"><label>'+esc(fd.label)+(fd.required?' (필수)':' (선택)')+' <select class="in" data-bulk-map="'+fd.key+'" '+lock+'>'+opts(bulk.mapping[fd.key])+'</select></label></div>').join('')+'</div>';
+    }
+    if(bulk?.rows?.length){
+      const ok=bulk.rows.filter(ready).length,bad=bulk.rows.filter(r=>r.include&&r.state==='idle'&&r.errors?.length).length,
+        need=bulk.rows.filter(r=>r.include&&r.state==='idle'&&!r.errors?.length&&r.warnings?.length&&!r.confirmed).length,skipped=bulk.rows.filter(r=>!r.include).length;
+      h+='<p data-bulk-summary>'+bulkSummary(ok,bad,need,skipped)+'</p><div class="scroll"><table class="t" data-bulk-table><thead><tr><th>포함</th><th>줄</th><th>이름</th><th>연락처</th><th>이메일</th><th>로그인 아이디(자동 생성)</th><th>상태</th></tr></thead><tbody>'
+        +bulk.rows.map(r=>{const locked=r.state!=='idle'||busy||pending?'disabled':'';
+          return '<tr data-bulk-row="'+r.id+'"><td><input type="checkbox" data-bulk-include data-id="'+r.id+'" '+(r.include?'checked':'')+' '+locked+' aria-label="'+r.line+'행 포함"></td><td>'+r.line+'</td>'
+            +['name','phone','email','loginId'].map(k=>'<td><input class="in" data-bulk-field="'+k+'" data-id="'+r.id+'" value="'+esc(r[k])+'" maxlength="'+(k==='email'?254:k==='loginId'?32:100)+'" aria-label="'+r.line+'행 '+({name:'이름',phone:'연락처',email:'이메일',loginId:'로그인 아이디'})[k]+'" '+locked+'>'+(k==='loginId'&&r.state==='idle'?'<button class="btn ghost sm" type="button" data-bulk-regen data-id="'+r.id+'" '+locked+'>다시 생성</button>':'')+'</td>').join('')
+            +'<td data-bulk-status="'+r.id+'">'+rowStatusHtml(r)+'</td></tr>'}).join('')
+        +'</tbody></table></div><button class="btn" type="button" data-bulk-run '+(ok&&!off?'':'disabled')+'>확인한 '+ok+'명 등록·계정 발급</button> <button class="btn ghost" type="button" data-bulk-reset '+(busy?'disabled':'')+'>미리보기 닫기</button>';
+    }
+    return h+'</div>';
+  }
+  const bulkSummary=(ok,bad,need,skipped)=>'발급 가능 '+ok+'명 · 수정 필요 '+bad+'명 · 확인 필요 '+need+'명 · 제외 '+skipped+'명';
+  function resultsHtml(){
+    if(!results.length)return '';
+    return '<div data-bulk-results><h3>일괄 발급 결과 (이 화면에서만 한 번 표시)</h3><div class="scroll"><table class="t"><thead><tr><th>상담사 이름</th><th>로그인 아이디</th><th>임시 비밀번호</th><th></th></tr></thead><tbody>'
+      +results.map((r,i)=>'<tr><td>'+esc(r.name)+'</td><td>'+esc(r.loginId)+'</td><td><code>'+esc(r.temporaryPassword)+'</code></td><td><button class="btn ghost sm" type="button" data-bulk-copy="'+i+'">복사</button></td></tr>').join('')
+      +'</tbody></table></div><p>안전한 경로로 한 명씩 전달하세요. 최초 로그인 시 비밀번호를 변경해야 하며 이 비밀번호는 다시 조회할 수 없습니다. 파일로 내보내거나 저장하지 않습니다. 분실하면 상담사 목록의 임시비밀번호 재발급을 사용하세요.</p><button class="btn ghost" type="button" data-bulk-hide>비밀번호 모두 숨기기</button></div>';
+  }
+  const existing=()=>existingOf(data?.counselors||[]);
+  function recheck(){if(bulk?.rows)checkRows(bulk.rows,existing())}
+  function rebuild(){
+    const s=bulk.sheets[bulk.sheetIndex];bulk.error='';bulk.rows=[];
+    if(bulk.mapping.name<0){bulk.error='이름 열을 지정해 주세요.';return}
+    const rows=buildRows(s.data,bulk.mapping,bulk.hasHeader);
+    if(!rows.length){bulk.error='등록할 행이 없습니다. 열 지정과 제목 행 설정을 확인해 주세요.';return}
+    if(rows.length>MAX_ROWS){bulk.error='한 번에 최대 '+MAX_ROWS+'명까지 등록할 수 있습니다(현재 '+rows.length+'명). 파일을 나누어 주세요.';return}
+    bulk.rows=rows;recheck();
+  }
+  function refreshBulk(){      // in place, so typing never loses the cursor
+    if(!host||!bulk?.rows)return;recheck();
+    for(const r of bulk.rows){const cell=host.querySelector('[data-bulk-status="'+r.id+'"]');if(cell)cell.innerHTML=rowStatusHtml(r)}
+    const ok=bulk.rows.filter(ready).length,bad=bulk.rows.filter(r=>r.include&&r.state==='idle'&&r.errors?.length).length,
+      need=bulk.rows.filter(r=>r.include&&r.state==='idle'&&!r.errors?.length&&r.warnings?.length&&!r.confirmed).length,skipped=bulk.rows.filter(r=>!r.include).length;
+    const sum=host.querySelector('[data-bulk-summary]');if(sum)sum.textContent=bulkSummary(ok,bad,need,skipped);
+    const run=host.querySelector('[data-bulk-run]');if(run){run.disabled=!ok||busy||!!pending;run.textContent='확인한 '+ok+'명 등록·계정 발급'}
+  }
+  const withTimeout=(promise,ms)=>Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('timeout')),ms))]);
+  async function pickFile(file){
+    if(busy||pending||!data?.registrationAvailable||!canUse())return;
+    const run=generation;bulk={error:'',reading:false};
+    const problem=await checkFile(file);
+    if(!current(run))return;
+    if(problem){bulk={error:problem};draw();return}
+    bulk={reading:true};draw();
+    try{
+      // Loaded only when a file is chosen. The parser has no size options: the 1MB file limit, the signature check above and the
+      // sheet, row and column limits below are what protect the page. Formulas are never evaluated (stored results only).
+      const [mod,buffer]=await Promise.all([import('read-excel-file/universal-single-thread'),file.arrayBuffer()]);
+      const parsed=await withTimeout(mod.default(buffer),20000);
+      if(!current(run))return;
+      if(!Array.isArray(parsed)||!parsed.length||parsed.length>MAX_SHEETS||!parsed.every(s=>s&&typeof s.sheet==='string'&&Array.isArray(s.data)))throw Error('shape');
+      const sheets=parsed.map(s=>({name:s.sheet,data:s.data,problem:limitsOfSheet(s.data)}));
+      const index=sheets.findIndex(s=>!s.problem&&s.data.some(r=>r.some(c=>c!==null&&c!=='')));
+      if(index<0){bulk={error:sheets.some(s=>s.problem)?sheets.find(s=>s.problem).problem:'읽을 수 있는 데이터가 없는 파일입니다.'};draw();return}
+      bulk={fileName:file.name,sheets,sheetIndex:index,hasHeader:true,mapping:autoMap(sheets[index].data[0]||[]),rows:[],error:''};rebuild();draw();
+    }catch(e){
+      if(!current(run))return;
+      bulk={error:e?.message==='timeout'?'파일을 읽는 데 시간이 너무 오래 걸립니다. 더 작은 파일로 다시 시도해 주세요.':'파일을 읽지 못했습니다. 올바른 .xlsx 파일인지 확인해 주세요.'};draw();
+    }
+  }
+  async function runBulk(){
+    if(busy||pending||!bulk?.rows?.length||!data?.registrationAvailable||!canUse())return;
+    recheck();const todo=bulk.rows.filter(ready);
+    if(!todo.length){draw();return}
+    if(!window.confirm(todo.length+'명의 상담사 개인정보를 등록하고 계정을 발급합니다.\n\n한 명씩 차례로 처리하며, 결과가 불명확한 행이 생기면 즉시 중단하고 자동으로 다시 발급하지 않습니다. 임시 비밀번호는 발급 후 이 화면에서 한 번만 표시됩니다.\n\n계속하시겠습니까?'))return;
+    const run=generation;busy=true;issued=null;message='일괄 발급 중입니다.';let created=0,stopped='';draw();
+    try{
+      for(const r of todo){
+        if(!current(run))return;
+        r.state='running';r.error='';r.requestId??=crypto.randomUUID();message='일괄 발급 중입니다. ('+(todo.indexOf(r)+1)+'/'+todo.length+')';draw();
+        const body={name:r.name,loginId:r.loginId,requestId:r.requestId};
+        if(r.phone)body.phone=r.phone;if(r.email)body.email=r.email;
+        try{
+          const d=await api.issueCounselor(body);
+          if(!d||!uuid(d.counselorId)||d.loginId!==r.loginId||d.name!==r.name||d.contactSaved!==!!(r.phone||r.email)||typeof d.temporaryPassword!=='string'||d.temporaryPassword.length<12||d.temporaryPassword.length>128)throw Object.assign(Error('발급 응답을 확인하지 못했습니다.'),{unknown:true});
+          if(!current(run))return;
+          r.state='done';created++;results.push({name:r.name,loginId:r.loginId,temporaryPassword:d.temporaryPassword});
+        }catch(e){
+          if(!current(run))return;
+          // Only explicit pre-Auth refusals are definite. Everything else may have created the account: stop at once, keep the
+          // request id, and never repeat, delete or re-register automatically.
+          if(!e.unknown&&['INVALID_REQUEST','LOGIN_ID_UNAVAILABLE','COUNSELOR_DELETED_LOGIN_ID'].includes(e.code)){r.state='idle';r.requestId=null;r.error=e.message;r.confirmed=false;continue}
+          if(!e.unknown&&['FORBIDDEN','COUNSELOR_NOT_CONFIGURED'].includes(e.code)){r.state='idle';r.requestId=null;r.error=e.message;stopped='권한 또는 서버 설정 때문에 발급을 중단했습니다. 남은 행은 처리하지 않았습니다.';break}
+          r.state='unknown';pending=r.requestId;stopped='한 행의 결과가 불명확해 일괄 발급을 중단했습니다. 다시 발급하지 말고 새로고침한 뒤 상담사 목록과 서버 기록으로 해당 행을 확인하세요. 남은 행은 처리하지 않았습니다. (확인용 요청 ID: '+r.requestId+')';break;
+        }
+      }
+      if(!current(run))return;
+      message=(created?created+'명을 등록했습니다. ':'')+stopped;
+      if(created){message+=' 상담사 목록과 내담자 배정 후보를 갱신하고 있습니다.';draw();await updateLists(run,created+'명을 등록했습니다.'+(stopped?' '+stopped:''))}
+    }finally{if(current(run)){busy=false;recheck();draw()}}
+  }
+  function startEdit(id){
+    const c=data?.counselors.find(row=>row.id===id);
+    if(busy||pending||!canUse()||!data?.registrationAvailable||!c||c.status==='deleted')return;
+    editing={id,name:c.name,phone:c.phone||'',email:c.email||'',expected:{name:c.name,phone:c.phone,email:c.email}};issued=null;message='';draw();
+  }
+  async function saveEdit(e){
+    e.preventDefault();
+    if(busy||pending||!editing||!data?.registrationAvailable||!canUse())return;
+    const name=editing.name.trim(),phone=normalizePhone(editing.phone),email=normalizeEmail(editing.email);
+    if(!name||name.length>100||/[\u0000-\u001f\u007f]/.test(name)||(phone&&!PHONE.test(phone))||(email&&(email.length>254||!EMAIL.test(email)))){message='이름·연락처·이메일을 확인해 주세요.';draw();return}
+    const run=generation,{id,expected}=editing;busy=true;message='저장하고 있습니다.';draw();
+    try{
+      const d=await api.updateCounselorProfile({counselorId:id,name,phone:phone||null,email:email||null,expected});
+      if(!d||d.counselorId!==id||d.name!==name||d.phone!==(phone||null)||d.email!==(email||null))throw Error('수정 결과를 확인하지 못했습니다. 목록을 다시 조회해 저장된 값을 확인해 주세요.');
+      if(!current(run))return;
+      editing=null;message='수정했습니다. 상담사 목록과 내담자 배정 후보를 갱신하고 있습니다.';draw();
+      await updateLists(run,'수정했습니다.');
+    }catch(error){
+      if(!current(run))return;
+      // A conflict or an unclear partial save closes the form; the list is read again so the administrator sees what is stored.
+      if(['COUNSELOR_UPDATE_CONFLICT','COUNSELOR_UPDATE_PARTIAL','COUNSELOR_UPDATE_UNCONFIRMED','COUNSELOR_NOT_EDITABLE','FORBIDDEN'].includes(error.code)){
+        editing=null;try{data=await readList()}catch{}
+        if(!current(run))return;
+      }
+      message=error.message;
+    }finally{if(current(run)){busy=false;draw()}}
   }
   const current=run=>run===generation&&canUse();
   async function readList(){
     const d=await api.adminCounselors(filter);
     if(!d||typeof d.registrationAvailable!=='boolean'||typeof d.lifecycleAvailable!=='boolean'||!Array.isArray(d.counselors)||
-       !d.counselors.every(c=>uuid(c.id)&&typeof c.name==='string'&&(c.loginId===null||typeof c.loginId==='string')&&
+       !d.counselors.every(c=>uuid(c.id)&&typeof c.name==='string'&&(c.loginId===null||typeof c.loginId==='string')&&(c.phone===null||typeof c.phone==='string')&&(c.email===null||typeof c.email==='string')&&
         validStatus(c.status)&&date(c.updatedAt)&&(filter==='current'?c.status!=='deleted':c.status===filter))||
        new Set(d.counselors.map(c=>c.id)).size!==d.counselors.length)throw Error('상담사 목록 응답을 확인하지 못했습니다.');
     return d;
@@ -50,15 +207,17 @@ export function createAdminCounselors({api,canUse,onIssued}){
       :success+' 목록 일부를 갱신하지 못했습니다. 해당 목록을 다시 조회해 주세요.';
   }
   async function submit(e){
+    if(e.target.matches('[data-counselor-edit-form]'))return saveEdit(e);
     e.preventDefault();if(busy||pending||!data?.registrationAvailable||!canUse())return;
-    const name=form.name.trim(),loginId=form.loginId.trim().toLowerCase();
-    if(!name||name.length>100||/[\u0000-\u001f\u007f]/.test(name)||!/^[a-z0-9][a-z0-9_-]{5,31}$/.test(loginId)){message='상담사 이름과 로그인 아이디를 확인해 주세요.';draw();return}
+    const name=form.name.trim(),loginId=form.loginId.trim().toLowerCase(),phone=normalizePhone(form.phone),email=normalizeEmail(form.email);
+    if(!name||name.length>100||/[\u0000-\u001f\u007f]/.test(name)||!/^[a-z0-9][a-z0-9_-]{5,31}$/.test(loginId)||(phone&&!PHONE.test(phone))||(email&&(email.length>254||!EMAIL.test(email)))){message='상담사 이름·로그인 아이디·연락처·이메일을 확인해 주세요.';draw();return}
     const run=generation,requestId=crypto.randomUUID();pending=requestId;busy=true;issued=null;message='발급 중입니다.';draw();
     try{
-      const d=await api.issueCounselor({name,loginId,requestId});
-      if(!d||!uuid(d.counselorId)||d.loginId!==loginId||d.name!==name||typeof d.temporaryPassword!=='string'||d.temporaryPassword.length<12||d.temporaryPassword.length>128)throw Error('발급 응답을 확인하지 못했습니다.');
+      const body={name,loginId,requestId};if(phone)body.phone=phone;if(email)body.email=email;
+      const d=await api.issueCounselor(body);
+      if(!d||!uuid(d.counselorId)||d.loginId!==loginId||d.name!==name||d.contactSaved!==!!(phone||email)||typeof d.temporaryPassword!=='string'||d.temporaryPassword.length<12||d.temporaryPassword.length>128)throw Error('발급 응답을 확인하지 못했습니다.');
       if(!current(run))return;
-      issued=d;pending=null;form={name:'',loginId:''};message='등록했습니다. 상담사 목록과 내담자 배정 후보를 갱신하고 있습니다.';draw();
+      issued=d;pending=null;form={name:'',loginId:'',phone:'',email:''};message='등록했습니다. 상담사 목록과 내담자 배정 후보를 갱신하고 있습니다.';draw();
       await updateLists(run,'등록했습니다.');
     }catch(e){
       if(!current(run))return;
@@ -138,19 +297,50 @@ export function createAdminCounselors({api,canUse,onIssued}){
     }catch(error){if(current(run))message=error.message}
     finally{if(current(run)){busy=false;draw()}}
   }
-  function input(e){if(!busy&&!pending&&['name','loginId'].includes(e.target.name))form[e.target.name]=e.target.value}
+  function input(e){
+    if(busy||pending)return;
+    if(['name','loginId','phone','email'].includes(e.target.name))form[e.target.name]=e.target.value;
+    if(editing&&['editName','editPhone','editEmail'].includes(e.target.name))editing[{editName:'name',editPhone:'phone',editEmail:'email'}[e.target.name]]=e.target.value;
+    const k=e.target.dataset?.bulkField;
+    if(k&&bulk?.rows){
+      const r=bulk.rows.find(x=>x.id===e.target.dataset.id);
+      if(r&&r.state==='idle'){
+        const fd=FIELDS.find(x=>x.key===k);r[k]=k==='loginId'?e.target.value.trim().toLowerCase():fd.normalize(e.target.value);
+        delete r.flags[k];r.confirmed=false;r.error='';refreshBulk();      // editing a flagged cell is the administrator's correction
+      }
+    }
+  }
   function click(e){
     if(e.target.closest('[data-counselor-load]'))load();
+    if(e.target.closest('[data-counselor-genid]')){form.loginId=generateLoginId();draw();return}
+    const startBtn=e.target.closest('[data-counselor-edit]');if(startBtn)startEdit(startBtn.dataset.id);
+    if(e.target.closest('[data-counselor-edit-cancel]')){editing=null;draw()}
+    if(e.target.closest('[data-bulk-run]'))void runBulk();
+    if(e.target.closest('[data-bulk-reset]')&&!busy){bulk=null;draw()}
+    if(e.target.closest('[data-bulk-hide]')){results=[];draw()}
+    const copy=e.target.closest('[data-bulk-copy]');
+    if(copy){const row=results[Number(copy.dataset.bulkCopy)];if(row){const run=generation;Promise.resolve().then(()=>navigator.clipboard.writeText(row.temporaryPassword)).then(()=>{if(current(run)){message=row.name+' 상담사의 임시 비밀번호를 복사했습니다.';const el=host?.querySelector('[role="status"]');if(el)el.textContent=message}},()=>{if(current(run)){message='복사하지 못했습니다. 직접 선택해 복사해 주세요.';const el=host?.querySelector('[role="status"]');if(el)el.textContent=message}})}}
+    const regen=e.target.closest('[data-bulk-regen]');
+    if(regen&&bulk?.rows){const r=bulk.rows.find(x=>x.id===regen.dataset.id);if(r&&r.state==='idle'&&!busy&&!pending){r.loginId=generateLoginId();r.error='';refreshBulk();const inp=host.querySelector('[data-bulk-field="loginId"][data-id="'+r.id+'"]');if(inp)inp.value=r.loginId}}
     if(e.target.closest('[data-counselor-hide]')){issued=null;draw()}
     const status=e.target.closest('[data-counselor-status]');if(status)void changeStatus(status.dataset.id,status.dataset.counselorStatus);
     const again=e.target.closest('[data-counselor-reissue]');if(again)void reissue(again.dataset.id);
     const event=e.target.closest('[data-counselor-history]');if(event)void loadHistory(event.dataset.counselorHistory);
   }
-  function change(e){if(e.target.matches('[data-counselor-filter]')&&!busy){filter=e.target.value;void load()}}
-  function unmount(){generation++;issued=null;if(host){host.removeEventListener('submit',submit);host.removeEventListener('input',input);host.removeEventListener('click',click);host.removeEventListener('change',change);host.innerHTML=''}host=null;busy=false}
+  function change(e){
+    if(e.target.matches('[data-counselor-filter]')&&!busy){filter=e.target.value;void load();return}
+    if(e.target.matches('[data-bulk-file]')){const file=e.target.files?.[0];e.target.value='';if(file)void pickFile(file);return}
+    if(!bulk?.sheets||busy||pending)return;
+    if(e.target.matches('[data-bulk-sheet]')){bulk.sheetIndex=Number(e.target.value);bulk.mapping=autoMap(bulk.sheets[bulk.sheetIndex].data[0]||[]);rebuild();draw()}
+    else if(e.target.matches('[data-bulk-header]')){bulk.hasHeader=e.target.checked;bulk.mapping=autoMap(bulk.hasHeader?bulk.sheets[bulk.sheetIndex].data[0]||[]:[]);rebuild();draw()}
+    else if(e.target.matches('[data-bulk-map]')){bulk.mapping[e.target.dataset.bulkMap]=Number(e.target.value);rebuild();draw()}
+    else if(e.target.matches('[data-bulk-include]')){const r=bulk.rows.find(x=>x.id===e.target.dataset.id);if(r&&r.state==='idle'){r.include=e.target.checked;refreshBulk()}}
+    else if(e.target.matches('[data-bulk-confirm]')){const r=bulk.rows.find(x=>x.id===e.target.dataset.id);if(r&&r.state==='idle'){r.confirmed=e.target.checked;refreshBulk()}}
+  }
+  function unmount(){generation++;issued=null;results=[];bulk=null;editing=null;if(host){host.removeEventListener('submit',submit);host.removeEventListener('input',input);host.removeEventListener('click',click);host.removeEventListener('change',change);host.innerHTML=''}host=null;busy=false}
   return {
     mount(el){if(!el||!canUse())return;host=el;host.addEventListener('submit',submit);host.addEventListener('input',input);host.addEventListener('click',click);host.addEventListener('change',change);draw()},
     unmount,
-    reset(){unmount();data=null;issued=null;pending=null;message='';filter='current';history=null;statusRetries.clear();reissueRetries.clear();form={name:'',loginId:''}}
+    reset(){unmount();data=null;issued=null;pending=null;message='';filter='current';history=null;statusRetries.clear();reissueRetries.clear();form={name:'',loginId:'',phone:'',email:''}}
   };
 }

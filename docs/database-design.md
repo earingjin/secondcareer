@@ -16,7 +16,7 @@
 | B-01 사후 식별 매칭 | `b01-post-identity-link.sql` | 적용(사용자 보고, 기준 `98f8a59`), 읽기 전용 대조 통과 |
 | 4-B 미연결 연결 | `admin-unlinked-link.sql` | SQL 적용 여부는 이 문서에 근거 없음(Edge v5 배포만 확인) |
 | 상담사 발급 예약·완료 RPC | `counselor-registration.sql` | 제안 파일은 맨 앞에서 중단되는 검토 전용. 2026-12-14 실제 서버 검증에서 발급이 동작했으므로 해당 표·RPC는 테스트 환경에 존재하는 것으로 보이나 이 문서에는 본문 근거가 없다(C-01 적용 전 preflight로 확인) |
-| C-01 상담사 개인정보 | `c01-counselor-details.sql`(+ 복구 `c01-counselor-details.rollback.sql`, 점검 `checks/c01-counselor-details-*.sql`) | **작성만 함, 미적용·미실행**(2026-12-15, 6-C2-1) |
+| C-01 상담사 개인정보 | `c01-counselor-details.sql`(+ 복구 `c01-counselor-details.rollback.sql`, 점검 `checks/c01-counselor-details-*.sql`) | **적용 완료(2026-12-15, 6-C2-2)**. 마이그레이션 `20261215075105 c01_counselor_details`. 첫 시도 `20981bc`는 42601로 전체 롤백, `3544716`로 성공 |
 
 b01 읽기 전용 대조(사용자 전달): 함수 4종 본문 MD5, SECURITY INVOKER·빈 search_path·service_role만 실행, 제한 정책 2종, 신규 테이블 4종 RLS, 활성화 차단 제약 유지, 활성 사후 링크 0건이 일치했다. `post_link_events`에 남았던 service_role 과다 권한은 b01에 회수를 반영했고 4종 최소 권한 재검증을 통과했다. 매칭·제한·잠금 동작의 검증 범위는 `post-identity-link.md`를 따른다.
 
@@ -72,16 +72,18 @@ b01 읽기 전용 대조(사용자 전달): 함수 4종 본문 MD5, SECURITY INV
 - 전제: `assessments(participant_id, phase)` UNIQUE(존재 확인), `status='submitted'`면 `submitted_at` NOT NULL, A-01~A-03 적용. 복구는 함수·테이블·정책 제거이며 사후 `assessments` 행은 보존한다. 활성화 차단 제약은 이 SQL이 풀지 않는다(절차는 `post-identity-link.md`).
 - 기존 `post_approvals`·사후진단 RPC는 삭제하거나 인증 조건을 완화하지 않는다. `SECONDCAREER_POST_DRAFT_ENABLED`(기존 로그인 경로)는 기존 통합 분석에도 영향을 주므로 접수 종료와 관리자 통계 열람 제어를 분리해야 한다.
 
-## C-01 상담사 개인정보와 일괄등록 (6-C2-1, 미적용)
+## C-01 상담사 개인정보와 일괄등록 (6-C2-1 SQL, 6-C2-2 적용 완료)
 
 정책은 `step6-workflow.md` D6-04~06. 이 절은 DB 객체와 적용 절차만 둔다.
+
+- **적용 상태:** 2026-12-15 사용자가 실제 Supabase DB에 적용했다. 첫 시도(`20981bc`)는 42601 문법 오류로 **전체 롤백**(변경 없음)됐고, `3544716`(CASE 괄호 수정) 적용은 성공했다(마이그레이션 `20261215075105 / c01_counselor_details`). 사용자 전달 검증 기록: RLS·권한·제약·롤백 부정 시험 통과, 기존 RPC·권한 해시 동일, 건수 유지(프로필 8·로그인 매핑 8·발급 요청 3·고객사 16·진단 20), 신규 개인정보 행 0. **새 발급·수정·Edge 연동은 실제로 실행하지 않았다(미검증).** API는 6-C2-3에서 이 객체를 사용하도록 구현했으며(`secondcareer-admin-counselors`: 발급 POST 연락처 저장·`_v2` 호출, 목록 GET 연락처 첨부, PATCH `action:'profile'` 기본정보 수정) Edge는 **배포하지 않았다**.
 
 - **`counselor_details`**: `user_id`(PK, 상담사 1명당 1행)·`organization_id`·`role`(항상 'counselor')·`phone`(숫자 8~15자리, 선택 +)·`contact_email`(소문자 정규화, 실제 연락용)·`source_request_id`(UNIQUE, 발급 요청 참조)·`created_at`·`updated_at`. 복합 FK `(organization_id,user_id,role)` → `user_profiles(organization_id,user_id,role)`로 같은 조직의 counselor 계정에만 연결된다(없으면 같은 이름의 복합 유일 제약 `user_profiles_org_user_role_unique`를 추가하며 PK의 상위집합이라 데이터 영향이 없다). 향후 항목은 NULL 허용 열을 마이그레이션으로 추가하고 자유 형식 JSON 열은 두지 않는다. 실제 이메일은 Auth 내부 인증용 이메일(`server_login_lookup.internal_email`)과 별개이며 로그인·Auth에 쓰지 않는다.
 - **권한·RLS**: RLS 활성·정책 없음(anon·authenticated 전부 거부), public·anon·authenticated·service_role의 기존 권한을 모두 회수한 뒤 service_role에 SELECT·INSERT와 `UPDATE(phone,contact_email)`만 부여한다. DELETE 권한이 없고 식별 열은 수정할 수 없다(열 권한 + 갱신 보호 트리거 `counselor_details_guard`). service_role은 RLS를 우회하므로 조직·관리자 검증은 서버(Edge·RPC)가 맡는다.
 - **발급 요청 표 확장(`counselor_registration_requests`)**: `contact_phone`·`contact_email`(예약 시점에만 보관)·`contact_provided`를 추가한다. CHECK `counselor_registration_requests_contact_state_check`: 미완료는 `contact_provided`와 개인정보 유무가 일치, 완료는 개인정보가 NULL이어야 한다. 완료 시 개인정보는 `counselor_details`로 옮겨지고 요청 행에서는 같은 트랜잭션에서 지워지므로 중복 보관하지 않는다. 기존 예약 행은 기본값(NULL·false)으로 그대로 유효하다.
 - **완료 RPC `secondcareer_complete_counselor_registration_v2(request_id,new_user_id,new_internal_email)`**: 기존 RPC와 같은 3개 인자·SECURITY INVOKER·빈 search_path·service_role만 실행. 요청 행 잠금 → 관리자·조직 재확인 → 내부 이메일 형식·`auth_matches` 검증 → 프로필·로그인 ID 매핑·개인정보 INSERT → 요청 완료·개인정보 삭제를 **한 트랜잭션**으로 처리한다. 이미 완료된 요청의 재호출은 같은 Auth 사용자·프로필·로그인 ID·개인정보 행을 확인만 하고 저장 결과를 반환한다(멱등). 반환은 기존 키(`counselorId`·`loginId`)에 `contactSaved`만 추가한다. 기존 RPC `secondcareer_complete_counselor_registration`은 운영 본문을 원문으로 확인하지 못했으므로 **덮어쓰지 않고** 그대로 둔다. 연락처가 있는 예약을 옛 RPC로 완료하려 하면 위 CHECK가 거부하므로 개인정보가 누락된 채 완료될 수 없다.
 - **유지되는 계약**: Auth 사용자 생성은 DB 밖이므로 기존대로 예약(요청 ID·로그인 ID 유일) → Auth 생성 → 완료 RPC 순서다. Auth 생성 뒤 실패·응답 유실은 예약을 유지하고 자동 삭제·재발급하지 않으며(수동 확인) 같은 요청 ID로만 완료를 재시도한다. 개인정보 없는 기존 계정은 `counselor_details` 행이 없어도 유효하다.
-- **알려진 한계**: (1) 로그인 ID는 발급 전 미리보기에서만 수정하므로 이 SQL은 발급된 계정의 로그인 ID·Auth 이메일 변경 RPC를 포함하지 않는다(범위 제외). 기본정보 수정은 이름(`user_profiles.display_name`)과 `counselor_details`의 연락처·실제 이메일에 한한다. (2) 결과가 불명확해 미완료로 남은 예약은 개인정보를 계속 보관한다. 보존·삭제 기준은 미결정이다. (3) `ON DELETE RESTRICT`라 개인정보가 있는 상담사 프로필·Auth 사용자의 물리 삭제는 막힌다(논리 삭제만 사용).
+- **알려진 한계**: (1) 로그인 ID는 발급 전 미리보기에서만 수정하므로 이 SQL은 발급된 계정의 로그인 ID·Auth 이메일 변경 RPC를 포함하지 않는다(범위 제외). 기본정보 수정은 이름(`user_profiles.display_name`)과 `counselor_details`의 연락처·실제 이메일에 한한다. (2) 결과가 불명확해 미완료로 남은 예약은 개인정보를 계속 보관한다. 보존·삭제 기준은 미결정이다. (4) 기본정보 수정은 `user_profiles`(이름)와 `counselor_details`(연락처·이메일) 두 표를 따로 갱신하며 하나의 트랜잭션이 아니다. 비교 후 갱신(CAS)으로 동시 변경은 충돌로 거절하지만 두 번째 쓰기만 실패하면 `COUNSELOR_UPDATE_PARTIAL`(이름만 바뀐 상태)로 알리고 목록을 다시 조회하게 한다. 필요하면 단일 RPC로 보강하는 DB 변경을 별도 승인으로 제안한다. (5) 같은 발급 요청 안에서 완료 RPC를 **다시 호출**하는 사이에 이름이 바뀌면 `_v2`의 멱등 확인(이름 비교)이 충돌한다. 한 번의 발급 흐름 안에서만 가능한 경우이며 연락처만 수정하거나 연락처를 처음 추가하는 것은 영향이 없다. (3) `ON DELETE RESTRICT`라 개인정보가 있는 상담사 프로필·Auth 사용자의 물리 삭제는 막힌다(논리 삭제만 사용).
 - **적용 순서**: ① 사용자가 `checks/c01-counselor-details-preflight.sql`(읽기 전용)을 대상 환경에서 실행해 결과 검토(기대값: 새 이름 충돌 0, 기존 RPC 설치·권한 일치, 본문 해시 기록, 미완료 예약 원인 확인). ② 격리 시험 DB 또는 승인된 테스트 환경에서 `proposals/c01-counselor-details.sql` 실행(단일 트랜잭션·짧은 잠금 제한, 사전·사후 자체 점검 포함, 실패 시 전체 롤백). ③ `checks/c01-counselor-details-verify.sql`(구조·권한·기존 RPC 해시 불변·롤백되는 부정 시험). ④ 후속 Edge(승인 후)를 격리 환경에서 시험(정상·멱등·동시·응답 유실) 후 배포. DB 변경은 추가만 하므로 ②~③ 동안 기존 Edge·기능은 그대로 동작한다. 운영 적용·Edge 배포·플래그 변경은 별도 승인.
 - **실패 시 복구**: ②에서 실패하면 트랜잭션이 롤백되어 변경이 없다. 적용 후 문제는 `c01-counselor-details.rollback.sql`로 객체를 제거한다. 단 `counselor_details`에 행이 있으면 개인정보를 삭제하지 않고 중단한다(승인된 보존·반출 절차 선행). 기존 RPC·권한은 변경하지 않으므로 복구 대상이 아니다. Edge는 먼저 이전 버전으로 되돌린다.
 - **미검증**: SQL을 PostgreSQL에서 실행하거나 문법 검증하지 못했다(이 PC에 Postgres·Supabase CLI 없음). 정상 경로·동시성·RLS·권한은 위 적용 절차에서만 확인할 수 있다.

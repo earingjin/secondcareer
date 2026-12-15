@@ -8,15 +8,41 @@ const uuid=(v:unknown)=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{
 const statuses=['active','suspended','deleted'];
 const timestamp=(v:unknown)=>typeof v==='string'&&v.length<=40&&
   /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(v)&&Number.isFinite(Date.parse(v));
+// 6-C2-3 personal data. The patterns equal the CHECK constraints of counselor_details (c01-counselor-details.sql); the database stays the last gate.
+const PHONE=/^\+?[0-9]{8,15}$/, EMAIL=/^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const validName=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=100&&/^\S(?:[\s\S]*\S)?$/.test(v)&&!/[\u0000-\u001f\u007f]/.test(v);
+// Optional values: absent, null or blank means "none". Anything else must normalise to a valid value, otherwise the request is invalid.
+function contactPhone(v:unknown):string|null{
+  if(v===undefined||v===null)return null;
+  if(typeof v!=='string'||v.length>40)throw new APIError('INVALID_REQUEST');
+  const s=v.trim().replace(/[\s().-]/g,'');
+  if(!s)return null;
+  if(!PHONE.test(s))throw new APIError('INVALID_REQUEST');
+  return s;
+}
+function contactEmail(v:unknown):string|null{
+  if(v===undefined||v===null)return null;
+  if(typeof v!=='string'||v.length>300)throw new APIError('INVALID_REQUEST');
+  const s=v.trim().toLowerCase();
+  if(!s)return null;
+  if(s.length>254||!EMAIL.test(s)||/[\u0000-\u001f\u007f]/.test(s))throw new APIError('INVALID_REQUEST');
+  return s;
+}
+const nullable=(v:unknown)=>v===null||typeof v==='string';
 export async function handleAdminCounselors(req:Request){
   if(req.method==='OPTIONS')return new Response(null,{status:204,headers:cors});
   if(!['GET','POST','PATCH','PUT'].includes(req.method))return reply({error:'METHOD_NOT_ALLOWED'},405);
   try{
     const {admin,profile,user,params}=await authenticateAdmin(req,req.method==='GET'?['status','counselorId','view']:[]);
     const lifecycleAvailable=Deno.env.get('SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED')==='true';
+    const registrationEnabled=Deno.env.get('SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED')==='true';
     if(req.method==='PATCH'){
-      if(!lifecycleAvailable)throw new APIError('COUNSELOR_LIFECYCLE_DISABLED',503);
-      const b=await readBody(req);
+      // The lifecycle contract (exactly four keys, no "action") is unchanged. A body with action "profile" edits name, phone and
+      // real e-mail only. Without the lifecycle flag an unreadable body keeps answering COUNSELOR_LIFECYCLE_DISABLED.
+      let b:Record<string,unknown>|null=null;
+      try{b=await readBody(req)}catch(error){if(lifecycleAvailable)throw error}
+      if(b?.action==='profile')return reply(await editProfile(admin,profile.organization_id,b,registrationEnabled));
+      if(!lifecycleAvailable||!b)throw new APIError('COUNSELOR_LIFECYCLE_DISABLED',503);
       if(Object.keys(b).length!==4||!uuid(b.counselorId)||!uuid(b.requestId)||!statuses.includes(b.status)||
          !timestamp(b.expectedUpdatedAt))throw new APIError('INVALID_REQUEST');
       const {data,error}=await admin.rpc('secondcareer_change_counselor_status_v1',{
@@ -116,7 +142,10 @@ export async function handleAdminCounselors(req:Request){
           offset+=data.length;
         }
       }
+      // Phone and real e-mail of the same organization (counselor_details). Accounts created before 6-C have no row.
+      const details=await readDetails(admin,profile.organization_id,profiles.map(p=>p.user_id));
       const counselors=profiles.map(p=>({id:p.user_id,name:p.display_name||p.user_id,loginId:mappings.get(p.user_id)||null,
+        phone:details.get(p.user_id)?.phone??null,email:details.get(p.user_id)?.email??null,
         status:p.counselor_status,updatedAt:p.counselor_status_updated_at}));
       return reply({counselors,lifecycleAvailable,registrationAvailable:Deno.env.get('SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED')==='true'});
     }
@@ -124,7 +153,8 @@ export async function handleAdminCounselors(req:Request){
     // hooks have been verified. Never fall back to non-atomic profile inserts.
     if(Deno.env.get('SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED')!=='true')throw new APIError('COUNSELOR_NOT_CONFIGURED',503);
     const b=await readBody(req),name=typeof b.name==='string'?b.name.trim():'',loginId=typeof b.loginId==='string'?b.loginId.trim().toLowerCase():'';
-    if(Object.keys(b).some(k=>!['name','loginId','requestId'].includes(k))||!uuid(b.requestId)||!name||name.length>100||!/^\S(?:[\s\S]*\S)?$/.test(name)||/[\u0000-\u001f\u007f]/.test(name)||!/^[a-z0-9][a-z0-9_-]{5,31}$/.test(loginId))throw new APIError('INVALID_REQUEST');
+    if(Object.keys(b).some(k=>!['name','loginId','requestId','phone','email'].includes(k))||!uuid(b.requestId)||!validName(name)||!/^[a-z0-9][a-z0-9_-]{5,31}$/.test(loginId))throw new APIError('INVALID_REQUEST');
+    const contactTel=contactPhone(b.phone),contactMail=contactEmail(b.email),contactProvided=contactTel!==null||contactMail!==null;
     const {data:existing,error:lookupError}=await admin.from('server_login_lookup').select('user_id').eq('login_id',loginId).maybeSingle();
     if(lookupError)throw new APIError('COUNSELOR_QUERY_FAILED',503);
     if(existing){
@@ -136,7 +166,7 @@ export async function handleAdminCounselors(req:Request){
       throw new APIError('LOGIN_ID_UNAVAILABLE',409);
     }
     const requestId=b.requestId.toLowerCase();
-    const {error:reserveError}=await admin.from('counselor_registration_requests').insert({id:requestId,actor_user_id:user.id,organization_id:profile.organization_id,login_id:loginId,display_name:name});
+    const {error:reserveError}=await admin.from('counselor_registration_requests').insert({id:requestId,actor_user_id:user.id,organization_id:profile.organization_id,login_id:loginId,display_name:name,contact_phone:contactTel,contact_email:contactMail,contact_provided:contactProvided});
     if(reserveError)throw new APIError(reserveError.code==='23505'?'COUNSELOR_ALREADY_REQUESTED':'COUNSELOR_NOT_CONFIGURED',reserveError.code==='23505'?409:503);
     const password=generateTemporaryPassword(),passwordDigest=await secretDigest(password),email='sp-'+await secretDigest(loginId)+'@accounts.example.invalid';
     // After reservation any transport error is ambiguous. Do not release the
@@ -151,14 +181,84 @@ export async function handleAdminCounselors(req:Request){
         newUser.app_metadata?.must_change_password!==true||newUser.app_metadata?.temporary_password_digest!==passwordDigest)throw Error();
       const args={request_id:requestId,new_user_id:created.data.user.id,new_internal_email:email};
       let result;
-      try{result=await admin.rpc('secondcareer_complete_counselor_registration',args)}catch{result=null}
-      const valid=(r:any)=>!r?.error&&r?.data?.counselorId===args.new_user_id&&r?.data?.loginId===loginId;
+      try{result=await admin.rpc('secondcareer_complete_counselor_registration_v2',args)}catch{result=null}
+      // The v2 transaction stores profile, login mapping and personal data together; contactSaved must confirm it.
+      const valid=(r:any)=>!r?.error&&r?.data?.counselorId===args.new_user_id&&r?.data?.loginId===loginId&&r?.data?.contactSaved===contactProvided;
       // Same idempotent transaction locks the request and confirms exactly the
       // same Auth user. This never repeats Auth creation or reveals old secrets.
-      if(!valid(result))result=await admin.rpc('secondcareer_complete_counselor_registration',args);
+      if(!valid(result))result=await admin.rpc('secondcareer_complete_counselor_registration_v2',args);
       if(!valid(result))throw Error();
-      return reply({counselorId:args.new_user_id,name,loginId,temporaryPassword:password},201);
+      return reply({counselorId:args.new_user_id,name,loginId,contactSaved:contactProvided,temporaryPassword:password},201);
     }catch{throw new APIError('COUNSELOR_OUTCOME_UNKNOWN',503)}
   }catch(error){const response=failure(error);return new Response(response.body,{status:response.status,headers:cors})}
+}
+async function readDetails(admin:any,org:string,ids:string[]){
+  const out=new Map<string,{phone:string|null,email:string|null}>();
+  for(const part of chunks(ids,100)){
+    const allowed=new Set(part);let offset=0;
+    for(;;){
+      const {data,error}=await admin.from('counselor_details').select('user_id,phone,contact_email').eq('organization_id',org).in('user_id',part)
+        .order('user_id',{ascending:true}).range(offset,offset+99);
+      if(error||!Array.isArray(data))throw new APIError('COUNSELOR_QUERY_FAILED',503);
+      if(!data.length)break;
+      for(const d of data){
+        if(!allowed.has(d.user_id)||out.has(d.user_id)||!nullable(d.phone)||!nullable(d.contact_email)||
+           (d.phone!==null&&!PHONE.test(d.phone))||(d.contact_email!==null&&(d.contact_email.length>254||!EMAIL.test(d.contact_email))))throw new APIError('COUNSELOR_QUERY_FAILED',503);
+        out.set(d.user_id,{phone:d.phone,email:d.contact_email});
+      }
+      offset+=data.length;
+    }
+  }
+  return out;
+}
+// Edit name, phone and real e-mail of one counselor of the administrator's organization (active or suspended; deleted is closed).
+// Compare-and-set against the values the administrator saw ("expected"): a concurrent change makes the write affect zero rows and the
+// request ends in COUNSELOR_UPDATE_CONFLICT. Two tables cannot change in one transaction without a new RPC, so a failure after the first
+// write is reported as COUNSELOR_UPDATE_PARTIAL (nothing is retried automatically; the screen reloads the stored values).
+async function editProfile(admin:any,org:string,b:Record<string,unknown>,enabled:boolean){
+  if(!enabled)throw new APIError('COUNSELOR_NOT_CONFIGURED',503);
+  const e=b.expected as Record<string,unknown>;
+  if(Object.keys(b).some(k=>!['action','counselorId','name','phone','email','expected'].includes(k))||!uuid(b.counselorId)||
+     !e||typeof e!=='object'||Array.isArray(e)||Object.keys(e).length!==3||!('name' in e)||!('phone' in e)||!('email' in e)||
+     typeof e.name!=='string'||!nullable(e.phone)||!nullable(e.email))throw new APIError('INVALID_REQUEST');
+  const id=(b.counselorId as string).toLowerCase(),name=typeof b.name==='string'?b.name.trim():'';
+  if(!validName(name))throw new APIError('INVALID_REQUEST');
+  const phone=contactPhone(b.phone),email=contactEmail(b.email);
+  const {data:target,error:targetError}=await admin.from('user_profiles').select('user_id,display_name,counselor_status').eq('user_id',id)
+    .eq('organization_id',org).eq('role','counselor').maybeSingle();
+  if(targetError)throw new APIError('COUNSELOR_QUERY_FAILED',503);
+  if(!target)throw new APIError('FORBIDDEN',403);
+  if(target.counselor_status==='deleted')throw new APIError('COUNSELOR_NOT_EDITABLE',409);
+  const current=(await readDetails(admin,org,[id])).get(id)??null;
+  const now={name:target.display_name,phone:current?.phone??null,email:current?.email??null};
+  const answer=()=>({counselorId:id,name,phone,email});
+  if(now.name===name&&now.phone===phone&&now.email===email)return answer();             // already stored: a repeated request is harmless
+  if(now.name!==e.name||now.phone!==e.phone||now.email!==e.email)throw new APIError('COUNSELOR_UPDATE_CONFLICT',409);
+  let wrote=false;
+  const partial=()=>new APIError(wrote?'COUNSELOR_UPDATE_PARTIAL':'COUNSELOR_UPDATE_CONFLICT',wrote?503:409);
+  if(now.name!==name){
+    const {data,error}=await admin.from('user_profiles').update({display_name:name}).eq('user_id',id).eq('organization_id',org).eq('role','counselor')
+      .eq('display_name',now.name).in('counselor_status',['active','suspended']).select('user_id');
+    if(error||!Array.isArray(data))throw new APIError('COUNSELOR_UPDATE_UNCONFIRMED',503);
+    if(data.length!==1)throw new APIError('COUNSELOR_UPDATE_CONFLICT',409);
+    wrote=true;
+  }
+  if(now.phone!==phone||now.email!==email){
+    try{
+      if(current){
+        let q=admin.from('counselor_details').update({phone,contact_email:email}).eq('user_id',id).eq('organization_id',org);
+        q=now.phone===null?q.is('phone',null):q.eq('phone',now.phone);
+        q=now.email===null?q.is('contact_email',null):q.eq('contact_email',now.email);
+        const {data,error}=await q.select('user_id');
+        if(error||!Array.isArray(data))throw Error();
+        if(data.length!==1)throw partial();
+      }else if(phone!==null||email!==null){
+        // First contact data of an account created without any: the primary key makes a concurrent first write fail instead of overwrite.
+        const {error}=await admin.from('counselor_details').insert({user_id:id,organization_id:org,phone,contact_email:email});
+        if(error)throw error.code==='23505'?partial():Error();
+      }
+    }catch(error){throw error instanceof APIError?error:new APIError(wrote?'COUNSELOR_UPDATE_PARTIAL':'COUNSELOR_UPDATE_UNCONFIRMED',503)}
+  }
+  return answer();
 }
 Deno.serve(handleAdminCounselors);

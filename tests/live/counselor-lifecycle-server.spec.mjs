@@ -21,7 +21,7 @@ test('existing counselors default to active and the list reports status and life
   const h=setup();
   const r=await list(h);expect(r.status).toBe(200);
   expect(r.data.lifecycleAvailable).toBe(true);
-  expect(r.data.counselors).toEqual([{id:ids.counselor,name:'상담사',loginId:'consult01',status:'active',updatedAt:'2026-01-01T00:00:00.000Z'}]);
+  expect(r.data.counselors).toEqual([{id:ids.counselor,name:'상담사',loginId:'consult01',phone:null,email:null,status:'active',updatedAt:'2026-01-01T00:00:00.000Z'}]);
   expect((await login(h)).status).toBe(200);
   expect((await account(h,ids.counselor)).status).toBe(200);
   expect((await assessment(h,ids.counselor)).status).toBe(200);
