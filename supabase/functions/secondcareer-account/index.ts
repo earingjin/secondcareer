@@ -44,6 +44,12 @@ export async function handleAccount(req: Request) {
       // password in an application table or user-editable metadata.
       const {error} = await admin.auth.admin.updateUserById(user.id, {password:body.password, app_metadata:{...user.app_metadata, temporary_password_digest:null, must_change_password:false}});
       if (error) throw new APIError('PASSWORD_UPDATE_FAILED', 503);
+      // D6-06: the temporary password stops being retrievable the moment the counselor sets an own one. The administrator's lookup already
+      // refuses on the Auth state alone (must_change_password is now false), so a failure here changes nothing about access; the next lookup
+      // finishes the cleanup. Nothing about the new password is sent anywhere.
+      if (profile.role === 'counselor') {
+        try { await admin.rpc('secondcareer_discard_counselor_temp_password_v1', {p_org:profile.organization_id, p_counselor:user.id, p_reason:'changed', p_issue:null}); } catch { /* follow-up cleanup at the next lookup */ }
+      }
       return respond({changed:true});
     }
     const mustChangePassword = accessError==='PASSWORD_CHANGE_REQUIRED';

@@ -56,19 +56,28 @@ test('excel: 정상 파일을 읽어 미리보기·개인정보 저장·일회�
   await bulk(page).locator('[data-bulk-run]').click();
   const res=page.locator('[data-bulk-results]');await expect(res).toBeVisible();
   await expect(res.locator('tbody tr')).toHaveCount(3);
-  const pws=await res.locator('code').allInnerTexts();expect(pws.every(p=>p.length>=12)).toBe(true);
+  await expect(page.locator('#admin-counselors [role="status"]')).toContainText('배정 후보를 갱신했습니다');
+  // D6-06: the results hold no password. One lookup at a time shows one password; the next lookup replaces it.
+  await expect(res.locator('code')).toHaveCount(0);await expect(page.locator('code')).toHaveCount(0);
+  await res.locator('[data-temp-show]').nth(0).click();
+  const shown=page.locator('[data-temp-password]');await expect(shown).toBeVisible();await expect(page.locator('code')).toHaveCount(1);
+  const first=await shown.locator('code').innerText();expect(first.length).toBeGreaterThanOrEqual(12);
+  await res.locator('[data-temp-show]').nth(1).click();
+  await expect(page.locator('code')).toHaveCount(1);await expect.poll(()=>shown.locator('code').innerText()).not.toBe(first);
+  await expect(page.locator('body')).not.toContainText(first);
+  await shown.getByRole('button',{name:'비밀번호 숨기기'}).click();await expect(page.locator('code')).toHaveCount(0);
   expect(detailsOf(h,'김합성')).toMatchObject({phone:'01012345678',contact_email:'kim@example.invalid'});
   expect(detailsOf(h,'이이름')).toBeUndefined();
   expect(detailsOf(h,'박공통')).toMatchObject({phone:'01022223333'});
   await expect(page.locator('#admin-counselors tbody').first()).toContainText('01012345678');
-  await expect(page.locator('#admin-counselors [role="status"]')).toContainText('배정 후보를 갱신했습니다');
-  // The workbook is read locally: no request body carries it, and the one-time passwords stay out of storage.
+  // The workbook is read locally: no request body carries it, and the looked-up passwords stay out of storage.
+  expect(sent.some(b=>b.includes('Aa1!'))).toBe(false);
   expect(sent.some(b=>b.includes('PK\u0003\u0004')||b.includes('sheet1.xml'))).toBe(false);
-  expect(await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}))).not.toContain(pws[0]);
+  expect(await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}))).not.toContain(first);
   const posts=calls.filter(c=>c.path.endsWith('/secondcareer-admin-counselors')&&c.body?.requestId);
   expect(posts).toHaveLength(3);expect(new Set(posts.map(p=>p.body.requestId)).size).toBe(3);
   expect(posts[1].body).not.toHaveProperty('phone');expect(posts[1].body).not.toHaveProperty('email');
-  await res.getByRole('button',{name:'비밀번호 모두 숨기기'}).click();await expect(res).toHaveCount(0);
+  await res.getByRole('button',{name:'결과 닫기'}).click();await expect(res).toHaveCount(0);
 });
 
 test('excel: 열 직접 지정·시트 선택·제목 행 없음',async({page})=>{
@@ -197,8 +206,10 @@ test('excel: 로그아웃하면 비밀번호·개인정보가 사라진다',asyn
   await setup(page);accept(page);await login(page);await open(page);
   await pick(page,await buildXlsx([{name:'s',rows:[HEAD,['로그아웃','01000001111',null]]}]));
   await bulk(page).locator('[data-bulk-run]').click();
-  await expect(page.locator('[data-bulk-results] code')).toBeVisible();
-  const password=await page.locator('[data-bulk-results] code').innerText();
+  await expect(page.locator('[data-bulk-results]')).toBeVisible();await expect(page.locator('code')).toHaveCount(0);
+  await page.locator('[data-bulk-results] [data-temp-show]').first().click();
+  await expect(page.locator('[data-temp-password] code')).toBeVisible();
+  const password=await page.locator('[data-temp-password] code').innerText();
   await page.getByRole('button',{name:'로그아웃',exact:true}).first().click();
   await expect(page.locator('#lg-id')).toBeVisible();
   const html=await page.evaluate(()=>document.documentElement.outerHTML);

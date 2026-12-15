@@ -48,13 +48,17 @@ test('live admin issues counselor, company-wide assignment controls are absent, 
   }
   await page.setViewportSize(viewport);
   await issueForm(page);
-  const issued=page.locator('[data-counselor-issued]');await expect(issued).toBeVisible();const pw=await issued.locator('code').innerText();
+  // D6-06: the issue result shows no password; only the explicit lookup does, one counselor at a time
+  const issued=page.locator('[data-counselor-issued]');await expect(issued).toBeVisible();await expect(issued.locator('code')).toHaveCount(0);await expect(page.locator('code')).toHaveCount(0);
   const id=h.state.tables.user_profiles.find(p=>p.display_name==='합성 상담사').user_id;
-  expect(await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}))).not.toContain(pw);
   await expect(page.locator('#admin-counselors tbody')).toContainText('new_counselor');
-  await expect(issued.locator('code')).toHaveText(pw);
   await expect(page.locator('#admin-counselors [role="status"]')).toContainText('배정 후보를 갱신했습니다');
-  await issued.getByRole('button',{name:'비밀번호 숨기기'}).click();await expect(issued).toHaveCount(0);
+  await expect(page.locator('#admin-counselors tbody tr').filter({hasText:'new_counselor'})).toContainText('조회 가능');
+  await issued.getByRole('button',{name:'임시 비밀번호 조회'}).click();
+  const shown=page.locator('[data-temp-password]');await expect(shown).toBeVisible();const pw=await shown.locator('code').innerText();expect(pw).toMatch(/^Aa1!/);
+  expect(await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}))).not.toContain(pw);
+  await shown.getByRole('button',{name:'비밀번호 숨기기'}).click();await expect(shown).toHaveCount(0);await expect(page.locator('body')).not.toContainText(pw);
+  await issued.getByRole('button',{name:'닫기'}).click();await expect(issued).toHaveCount(0);
   await page.getByRole('link',{name:'내담자 관리',exact:true}).click();
   await page.getByRole('button',{name:'관리',exact:true}).first().click();
   await expect(page.getByLabel('상담사 선택').locator('option').filter({hasText:'합성'})).not.toHaveCount(0);
@@ -76,7 +80,7 @@ test('issued password survives a failed assignment candidate refresh',async({pag
   h.state.failReadsOf='client_projects';
   await issueForm(page);
   await expect(page.locator('#admin-counselors [role="status"]')).toContainText('등록했습니다. 목록 일부를 갱신하지 못했습니다');
-  await expect(page.locator('[data-counselor-issued] code')).not.toBeEmpty();
+  await expect(page.locator('[data-counselor-issued]').getByRole('button',{name:'임시 비밀번호 조회'})).toBeVisible();
   await expect(page.locator('#admin-counselors tbody')).toContainText('new_counselor');
   expect(calls.filter(c=>c.path.endsWith('secondcareer-admin-counselors')&&c.body)).toHaveLength(1);
 });
@@ -160,7 +164,7 @@ test('a revoked counselor session is cleared from the screen with a revocation m
   await expect(page.locator('#lg-id')).toBeVisible();await expect(page.getByText('기존참여자')).toHaveCount(0);
 });
 
-test('admin reissues a temporary password: confirmation, one-time display, same account, old session cleared',async({page})=>{
+test('admin reissues a temporary password: confirmation, lookup on request, same account, old session cleared',async({page})=>{
   const {h,calls}=await setup(page);h.state.lifecycleEnabled=true;await login(page);
   const section=page.locator('#admin-counselors'),row=()=>section.locator('tbody tr').filter({hasText:'consult01'});
   await section.getByRole('button',{name:'상담사 목록 조회',exact:true}).click();
@@ -168,17 +172,20 @@ test('admin reissues a temporary password: confirmation, one-time display, same 
   // declining the confirmation sends nothing
   let prompt='';page.once('dialog',d=>{prompt=d.message();d.dismiss()});
   await button.click();await expect.poll(()=>prompt).toContain('즉시 사용할 수 없게');
-  expect(prompt).toContain('한 번만 표시');expect(prompt).toContain('내담자 배정과 이력은 유지');
+  expect(prompt).toContain('조회 버튼으로만');expect(prompt).toContain('내담자 배정과 이력은 유지');
   expect(calls.filter(c=>c.path.endsWith('secondcareer-admin-counselors')&&c.body?.requestId&&!c.body.name)).toHaveLength(0);
   page.once('dialog',d=>d.accept());await button.click();
   const issued=section.locator('[data-counselor-issued]');
   await expect(issued).toContainText('임시 비밀번호 재발급 완료');await expect(issued).toContainText('consult01');
-  const pw=(await issued.locator('code').textContent())||'';expect(pw).toMatch(/^Aa1!/);
+  await expect(issued.locator('code')).toHaveCount(0);
   await expect(issued).toContainText('이전 비밀번호와 기존 로그인 세션은 더 이상 사용할 수 없습니다');
+  await issued.getByRole('button',{name:'임시 비밀번호 조회'}).click();
+  const shown=page.locator('[data-temp-password]');await expect(shown).toBeVisible();
+  const pw=(await shown.locator('code').textContent())||'';expect(pw).toMatch(/^Aa1!/);
   expect(h.signIn('consult01',pw)?.id).toBe(ids.counselor);expect(h.signIn('consult01','Fixture-password-123!')).toBeNull();
   // the password is not kept in browser storage, and disappears when hidden
   expect(await page.evaluate(p=>JSON.stringify([...Object.entries(localStorage),...Object.entries(sessionStorage)]).includes(p),pw)).toBe(false);
-  await issued.getByRole('button',{name:'비밀번호 숨기기'}).click();await expect(issued).toHaveCount(0);
+  await shown.getByRole('button',{name:'비밀번호 숨기기'}).click();await expect(shown).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText(pw);
   // suspended accounts offer no reissue
   await row().getByRole('button',{name:'비활성화'}).click();await expect(row()).toContainText('비활성');

@@ -1,6 +1,7 @@
 import {APIError,failure,headers,readBody,secretDigest} from '../_shared/registration-http.ts';
 import {authenticateAdmin,chunks,readAll,readOrganizationCounselors} from '../_shared/admin-access.ts';
 import {generateTemporaryPassword} from '../_shared/temporary-password.ts';
+import {open,seal,vaultConfigured} from '../_shared/temp-password-vault.ts';
 
 const cors={...headers,'Access-Control-Allow-Methods':'GET, POST, PATCH, PUT, OPTIONS'};
 const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:cors});
@@ -42,6 +43,8 @@ export async function handleAdminCounselors(req:Request){
       let b:Record<string,unknown>|null=null;
       try{b=await readBody(req)}catch(error){if(lifecycleAvailable)throw error}
       if(b?.action==='profile')return reply(await editProfile(admin,user.id,profile.organization_id,b,registrationEnabled));
+      // D6-06: shows the current temporary password of one counselor, only on this explicit request. PATCH (not GET) so no cache or link can hold it.
+      if(b?.action==='temp-password')return reply(await revealPassword(admin,user.id,profile.organization_id,b));
       if(!lifecycleAvailable||!b)throw new APIError('COUNSELOR_LIFECYCLE_DISABLED',503);
       if(Object.keys(b).length!==4||!uuid(b.counselorId)||!uuid(b.requestId)||!statuses.includes(b.status)||
          !timestamp(b.expectedUpdatedAt))throw new APIError('INVALID_REQUEST');
@@ -69,6 +72,7 @@ export async function handleAdminCounselors(req:Request){
       if(targetError)throw new APIError('COUNSELOR_QUERY_FAILED',503);
       if(!target)throw new APIError('FORBIDDEN',403);
       if(target.counselor_status!=='active')throw new APIError('COUNSELOR_NOT_ACTIVE',409);
+      await requireVault(admin);
       const found=await admin.auth.admin.getUserById(id);
       if(found.error||found.data?.user?.id!==id)throw new APIError('COUNSELOR_QUERY_FAILED',503);
       const meta=found.data.user.app_metadata||{};
@@ -83,6 +87,7 @@ export async function handleAdminCounselors(req:Request){
       }
       const password=generateTemporaryPassword(),digest=await secretDigest(password),issuedAt=new Date();
       // After this point every failure is ambiguous: say so, never reveal or log the password.
+      let stored=false;
       try{
         const changed=await admin.auth.admin.updateUserById(id,{password,app_metadata:{...meta,must_change_password:true,temporary_password_digest:digest,
           password_reissue_request_id:requestId,password_reissue_ids:[...seen.filter(x=>x!==requestId),requestId].slice(-50),
@@ -93,12 +98,20 @@ export async function handleAdminCounselors(req:Request){
         const revoked=await admin.from('user_profiles').update({counselor_sessions_revoked_at:new Date(Math.max(Date.now(),issuedAt.getTime()+1)).toISOString()})
           .eq('user_id',id).eq('organization_id',profile.organization_id).eq('role','counselor').eq('counselor_status','active').select('user_id');
         if(revoked.error||!Array.isArray(revoked.data)||revoked.data.length!==1)throw Error();
+        // D6-06: keep the encrypted password so the administrator can look it up until the counselor changes it. The issue id is this request id
+        // (the same value Auth keeps as password_reissue_request_id). A failure here is not fatal: the state becomes "reissue required".
+        stored=await storePassword(admin,user.id,profile.organization_id,id,requestId,password,issuedAt);
         // Last step, after every write of this request: a concurrent reissue may have replaced the password meanwhile. Only the
         // request whose digest is still stored holds the valid password; the other one answers "unconfirmed" and shows nothing.
         const check=await admin.auth.admin.getUserById(id);
         if(check.error||check.data?.user?.app_metadata?.temporary_password_digest!==digest||check.data.user.app_metadata.password_reissue_request_id!==requestId)throw Error();
-      }catch{throw new APIError('COUNSELOR_PASSWORD_UNCONFIRMED',503)}
-      return reply({requestId,counselorId:id,temporaryPassword:password});
+      }catch{
+        // This request lost to a newer one (or could not be confirmed): its stored ciphertext must not outlive it.
+        if(stored)await discard(admin,profile.organization_id,id,'stale',requestId);
+        throw new APIError('COUNSELOR_PASSWORD_UNCONFIRMED',503);
+      }
+      // The password is never part of this response (D6-06): it is looked up on request, from the encrypted copy.
+      return reply({requestId,counselorId:id,passwordState:stored?'available':'reissue-required'});
     }
     if(req.method==='GET'){
       if(params.has('counselorId')){
@@ -144,10 +157,17 @@ export async function handleAdminCounselors(req:Request){
       }
       // Phone and real e-mail of the same organization (counselor_details). Accounts created before 6-C have no row.
       const details=await readDetails(admin,profile.organization_id,profiles.map(p=>p.user_id));
+      // D6-06 password state per counselor. null = the feature is not set up (key or database objects missing): the screen then hides it.
+      const states=await vaultConfigured()?await readPasswordStates(admin,profile.organization_id,profiles.map(p=>p.user_id)):null;
+      const passwordState=(p:any)=>{
+        if(!states)return null;
+        const st=states.get(p.user_id),base=st==='active'?'available':st==='changed'?'changed':'reissue-required';
+        return p.counselor_status!=='active'&&base==='available'?'inactive':base;
+      };
       const counselors=profiles.map(p=>({id:p.user_id,name:p.display_name||p.user_id,loginId:mappings.get(p.user_id)||null,
         phone:details.get(p.user_id)?.phone??null,email:details.get(p.user_id)?.email??null,
-        status:p.counselor_status,updatedAt:p.counselor_status_updated_at}));
-      return reply({counselors,lifecycleAvailable,registrationAvailable:Deno.env.get('SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED')==='true'});
+        status:p.counselor_status,updatedAt:p.counselor_status_updated_at,passwordState:passwordState(p)}));
+      return reply({counselors,lifecycleAvailable,registrationAvailable:Deno.env.get('SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED')==='true',temporaryPasswordAvailable:!!states});
     }
     // Enable only after the proposal, password gates, RPC permissions and Auth
     // hooks have been verified. Never fall back to non-atomic profile inserts.
@@ -166,9 +186,10 @@ export async function handleAdminCounselors(req:Request){
       throw new APIError('LOGIN_ID_UNAVAILABLE',409);
     }
     const requestId=b.requestId.toLowerCase();
+    await requireVault(admin);
     const {error:reserveError}=await admin.from('counselor_registration_requests').insert({id:requestId,actor_user_id:user.id,organization_id:profile.organization_id,login_id:loginId,display_name:name,contact_phone:contactTel,contact_email:contactMail,contact_provided:contactProvided});
     if(reserveError)throw new APIError(reserveError.code==='23505'?'COUNSELOR_ALREADY_REQUESTED':'COUNSELOR_NOT_CONFIGURED',reserveError.code==='23505'?409:503);
-    const password=generateTemporaryPassword(),passwordDigest=await secretDigest(password),email='sp-'+await secretDigest(loginId)+'@accounts.example.invalid';
+    const password=generateTemporaryPassword(),passwordDigest=await secretDigest(password),issuedAt=new Date(),email='sp-'+await secretDigest(loginId)+'@accounts.example.invalid';
     // After reservation any transport error is ambiguous. Do not release the
     // reservation, delete Auth, create again, log a password or disclose it.
     try{
@@ -188,7 +209,10 @@ export async function handleAdminCounselors(req:Request){
       // same Auth user. This never repeats Auth creation or reveals old secrets.
       if(!valid(result))result=await admin.rpc('secondcareer_complete_counselor_registration_v2',args);
       if(!valid(result))throw Error();
-      return reply({counselorId:args.new_user_id,name,loginId,contactSaved:contactProvided,temporaryPassword:password},201);
+      // D6-06: the issue result carries no password. The encrypted copy is stored now (issue id = request id = Auth registration_request_id);
+      // if that fails the account still exists and the state says "reissue required".
+      const stored=await storePassword(admin,user.id,profile.organization_id,args.new_user_id,requestId,password,issuedAt);
+      return reply({counselorId:args.new_user_id,name,loginId,contactSaved:contactProvided,passwordState:stored?'available':'reissue-required'},201);
     }catch{throw new APIError('COUNSELOR_OUTCOME_UNKNOWN',503)}
   }catch(error){const response=failure(error);return new Response(response.body,{status:response.status,headers:cors})}
 }
@@ -235,5 +259,88 @@ async function editProfile(admin:any,actor:string,org:string,b:Record<string,unk
   if(error?.code==='PGRST202'||error?.code==='42883')throw new APIError('COUNSELOR_NOT_CONFIGURED',503);
   if(error||!data||data.counselorId!==id||data.name!==name||data.phone!==phone||data.email!==email)throw new APIError('COUNSELOR_UPDATE_UNCONFIRMED',503);
   return {counselorId:id,name,phone,email};
+}
+// ---- D6-06 temporary password vault helpers --------------------------------------------------------------------------------------------
+// Issue id of the password Auth currently holds: the latest reissue request, otherwise the registration request.
+const issueOf=(meta:any):string|null=>typeof meta?.password_reissue_request_id==='string'?meta.password_reissue_request_id
+  :typeof meta?.registration_request_id==='string'?meta.registration_request_id:null;
+// Issuing or reissuing needs a working key and the C-03 objects. Checked before anything is created or changed, so a missing
+// setup never leaves an account whose password nobody can retrieve.
+async function requireVault(admin:any){
+  if(!await vaultConfigured())throw new APIError('TEMP_PASSWORD_NOT_CONFIGURED',503);
+  const {error}=await admin.from('counselor_temp_passwords').select('counselor_id').limit(1);
+  if(error)throw new APIError('TEMP_PASSWORD_NOT_CONFIGURED',503);
+}
+async function storePassword(admin:any,actor:string,org:string,counselor:string,issue:string,password:string,issuedAt:Date):Promise<boolean>{
+  try{
+    const sealed=await seal(password,{org,counselor,issue});
+    const {error}=await admin.rpc('secondcareer_store_counselor_temp_password_v1',{p_actor:actor,p_org:org,p_counselor:counselor,p_issue:issue,
+      p_issued_at:issuedAt.toISOString(),p_cipher:sealed.cipher,p_nonce:sealed.nonce,p_key_version:sealed.keyVersion});
+    return !error;
+  }catch{return false}
+}
+// Best effort: whatever happens, a stale or changed state is still refused at every lookup by the Auth comparison.
+async function discard(admin:any,org:string,counselor:string,reason:'changed'|'stale',issue:string|null){
+  try{await admin.rpc('secondcareer_discard_counselor_temp_password_v1',{p_org:org,p_counselor:counselor,p_reason:reason,p_issue:issue})}catch{/* follow-up cleanup happens at the next lookup */}
+}
+async function readPasswordStates(admin:any,org:string,ids:string[]){
+  const out=new Map<string,string>();
+  for(const part of chunks(ids,100)){
+    const allowed=new Set(part);let offset=0;
+    for(;;){
+      const {data,error}=await admin.from('counselor_temp_passwords').select('counselor_id,state').eq('organization_id',org).in('counselor_id',part)
+        .order('counselor_id',{ascending:true}).range(offset,offset+99);
+      if(error&&(error.code==='PGRST205'||error.code==='42P01'))return null;
+      if(error||!Array.isArray(data))throw new APIError('COUNSELOR_QUERY_FAILED',503);
+      if(!data.length)break;
+      for(const d of data){
+        if(!allowed.has(d.counselor_id)||out.has(d.counselor_id)||!['active','changed'].includes(d.state))throw new APIError('COUNSELOR_QUERY_FAILED',503);
+        out.set(d.counselor_id,d.state);
+      }
+      offset+=data.length;
+    }
+  }
+  return out;
+}
+// Look up the current temporary password of one counselor (administrator of the same organization only). The password leaves this function
+// only after: current organization/role/status (database), latest Auth state (must still be a temporary password of the same issue),
+// authenticated decryption bound to organization, counselor and issue, a match with Auth's keyed digest, and a successful history record.
+async function revealPassword(admin:any,actor:string,org:string,b:Record<string,unknown>){
+  if(Object.keys(b).length!==2||!uuid(b.counselorId))throw new APIError('INVALID_REQUEST');
+  const id=(b.counselorId as string).toLowerCase();
+  if(!await vaultConfigured())throw new APIError('TEMP_PASSWORD_NOT_CONFIGURED',503);
+  const rpcFailure=(e:any)=>{
+    if(e?.code==='42501')return new APIError('FORBIDDEN',403);
+    if(e?.code==='PGRST202'||e?.code==='42883')return new APIError('TEMP_PASSWORD_NOT_CONFIGURED',503);
+    return new APIError('TEMP_PASSWORD_UNCONFIRMED',503);
+  };
+  const read=await admin.rpc('secondcareer_read_counselor_temp_password_v1',{p_actor:actor,p_org:org,p_counselor:id}).then((r:any)=>r,()=>({error:{}}));
+  if(read.error)throw rpcFailure(read.error);
+  const row=read.data;
+  if(!row||row.counselorId!==id||typeof row.status!=='string'||!['none','active','changed'].includes(row.state))throw new APIError('TEMP_PASSWORD_UNCONFIRMED',503);
+  // Denials are recorded too (counselor, administrator, time, result - never the password). A failing record never turns a denial into a success.
+  const log=async(result:string,issue:string|null)=>{
+    try{return await admin.rpc('secondcareer_record_temp_password_view_v1',{p_actor:actor,p_org:org,p_counselor:id,p_issue:issue,p_result:result})}catch{return {error:{}}}
+  };
+  if(row.status!=='active'){await log('inactive',null);throw new APIError('COUNSELOR_NOT_ACTIVE',409)}
+  if(row.state==='none'){await log('not_issued',null);throw new APIError('TEMP_PASSWORD_REISSUE_REQUIRED',409)}
+  if(row.state==='changed'){await log('changed',null);throw new APIError('TEMP_PASSWORD_CHANGED',409)}
+  if(typeof row.issueId!=='string'||typeof row.cipher!=='string'||typeof row.nonce!=='string'||typeof row.keyVersion!=='string')throw new APIError('TEMP_PASSWORD_UNCONFIRMED',503);
+  const found=await admin.auth.admin.getUserById(id);
+  if(found.error||found.data?.user?.id!==id)throw new APIError('COUNSELOR_QUERY_FAILED',503);
+  const meta=found.data.user.app_metadata||{};
+  if(meta.must_change_password!==true||typeof meta.temporary_password_digest!=='string'){
+    // The counselor already set a own password. If the earlier cleanup failed, finish it now; the lookup stays closed either way.
+    await discard(admin,org,id,'changed',null);await log('changed',row.issueId);throw new APIError('TEMP_PASSWORD_CHANGED',409);
+  }
+  if(issueOf(meta)!==row.issueId){await discard(admin,org,id,'stale',row.issueId);await log('stale',row.issueId);throw new APIError('TEMP_PASSWORD_REISSUE_REQUIRED',409)}
+  const password=await open({cipher:row.cipher,nonce:row.nonce,keyVersion:row.keyVersion},{org,counselor:id,issue:row.issueId});
+  if(password===null||await secretDigest(password)!==meta.temporary_password_digest){await log('failed',row.issueId);throw new APIError('TEMP_PASSWORD_UNAVAILABLE',503)}
+  const recorded=await log('revealed',row.issueId);
+  if(recorded.error||recorded.data?.recorded!==true||typeof recorded.data.allowed!=='boolean')throw new APIError('TEMP_PASSWORD_UNCONFIRMED',503);
+  if(!recorded.data.allowed){
+    throw new APIError(recorded.data.result==='inactive'?'COUNSELOR_NOT_ACTIVE':recorded.data.result==='changed'?'TEMP_PASSWORD_CHANGED':'TEMP_PASSWORD_REISSUE_REQUIRED',409);
+  }
+  return {counselorId:id,temporaryPassword:password};
 }
 Deno.serve(handleAdminCounselors);
