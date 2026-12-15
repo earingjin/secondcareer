@@ -217,7 +217,7 @@ export function adminAggregateView({data,loading=false,message='',tab='r1'}, {sh
   const intro='<p class="hintline">관리자 소속 조직의 사전·사후 최종 제출자를 기준으로 집계하며, 8번은 사전진단 최종 제출자 중 진단과 첫 회기 기대 응답이 유효한 인원(8번 유효 사전진단)을 기준으로 합니다. 개인별 응답은 화면에 내려오지 않습니다. 통합보고서 9종 전체 인쇄는 현재 불러온 집계 결과로 1~9번 분석을 모두 출력합니다.</p>';
   if(!data)return head+status+intro;
   const tabs=`<div class="filters" role="tablist" aria-label="통합 분석 화면" data-agg-tabs>${AGGREGATE_TABS.map(([k,l,on])=>on?`<button class="btn ${k===active?'':'ghost '}sm" role="tab" aria-selected="${k===active}" data-agg-tab="${k}">${esc(l)}</button>`:`<button class="btn ghost sm" role="tab" aria-selected="false" disabled data-agg-tab="${k}" title="구현 예정">${esc(l)} · 구현 예정</button>`).join('')}</div>`;
-  const companyInfo=data.scope==='company'?`<p class="hintline" data-aggregate-company-info>고객사: ${esc(data.companyName)} · 사전진단 완료 ${data.prePopulation.n}명${data.post.available?` · 사전·사후 참여 ${data.population.n}명`:''} · 집계 시각 ${generatedLabel(data)}</p>`:'';
+  const companyInfo=data.scope==='company'?`<p class="hintline" data-aggregate-company-info>고객사: ${esc(data.companyName)} · 사전 제출 ${data.prePopulation.n+(data.prePopulation.excludedInvalid||0)}명 · 8번 유효 사전진단 ${data.prePopulation.n}명${data.post.available?` · 사전·사후 참여 ${data.population.n}명`:''} · 집계 시각 ${generatedLabel(data)}</p>`:'';
   return head+status+companyInfo+intro+tabs+tabParts(data,active);
 }
 // REQ-A-016: the whole report for printing or saving as PDF. It takes the same checked server

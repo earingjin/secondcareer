@@ -59,7 +59,7 @@ function listing(s){
 
 function breakdownView(title,rows,kind,index){
   if(!rows)return '';
-  return `<h3>${title}</h3>${rows.length?`<div class="scroll"><table class="t"><thead><tr><th>대상</th><th>기준 인원 (사전 / 대응 / 만족도)</th><th>사전 합계</th><th>사후 합계</th><th>변화율</th></tr></thead><tbody>${rows.map((row,i)=>{
+  return `<h3>${title}</h3>${rows.length?`<div class="scroll"><table class="t"><thead><tr><th>대상</th><th>기준 인원 (8번 유효 사전진단 / 사전·사후 대응 / 만족도)</th><th>사전 합계</th><th>사후 합계</th><th>변화율</th></tr></thead><tbody>${rows.map((row,i)=>{
     const total=row.analyses.r1?.total;
     return `<tr><td><button type="button" class="btn ghost sm" data-analysis-detail="${kind}:${i}" aria-pressed="${index===`${kind}:${i}`}">${esc(groupLabel(row))}</button></td><td>${row.prePopulation.n} / ${row.population.n} / ${row.population.satN}명</td>${total?`<td>${total.pre}</td><td>${total.post}</td><td>${total.rate}%</td>`:`<td colspan="3">${row.status==='no_data'?'자료 없음':'대응 자료 없음'}</td>`}</tr>`;
   }).join('')}</tbody></table></div>`:'<p>자료 없음</p>'}`;
