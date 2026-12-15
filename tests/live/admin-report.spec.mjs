@@ -243,6 +243,9 @@ test.describe('admin report screen',()=>{
     await page.emulateMedia({media:'print'});await page.evaluate(()=>window.dispatchEvent(new Event('beforeprint')));
     const s=(await page.pdf({preferCSSPageSize:true,printBackground:true})).toString('latin1');
     await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));await page.emulateMedia({media:null});
+    // 6-A: personal reports stay A4 portrait (the landscape page is only for the aggregate report).
+    const boxes=[...s.matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g)].map(m=>[+m[1],+m[2]]);
+    expect(boxes.length).toBeGreaterThan(0);for(const [w,h] of boxes){expect(h).toBeGreaterThan(w);expect(Math.abs(h-841.9)).toBeLessThan(2)}
     const counts=[...s.matchAll(/\/Type\s*\/Pages[^>]*?\/Count\s+(\d+)/g)].map(m=>+m[1]).concat([...s.matchAll(/\/Count\s+(\d+)[^>]*?\/Type\s*\/Pages/g)].map(m=>+m[1]));
     return counts.length?Math.max(...counts):null;
   }

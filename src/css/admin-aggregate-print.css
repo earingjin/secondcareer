@@ -23,8 +23,10 @@
   /* 분석마다 새 쪽에서 시작하고, 내용이 길면 다음 쪽으로 이어진다(쪽수를 고정하지 않는다). */
   .aggp-sec{break-before:page}
   .aggp-sec:first-of-type{break-before:auto}
-  .aggp-summary+.aggp-sec{break-before:page}
-  .aggp-summary{margin-bottom:4mm}
+  /* 6-A: 비교·추이 요약표는 9종 분석 뒤 새 쪽에서 시작하고, 길면 다음 쪽으로 이어지며 머리글을 반복한다. */
+  .aggp-summary{break-before:page}
+  .aggp .aggp-summary table{break-inside:auto}
+  .aggp .aggp-summary thead{display:table-header-group}
   .aggp-summary h2{font-size:15px;margin:0 0 6px}
   .aggp-h{font-size:17px;margin:0 0 8px;break-after:avoid}
   .aggp .rbase,.aggp .qbar,.aggp h3,.aggp .legend,.aggp .axisnote{break-after:avoid}

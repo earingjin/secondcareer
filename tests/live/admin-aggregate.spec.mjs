@@ -258,7 +258,19 @@ test.describe('admin aggregate screen',()=>{
       expect(printed.length).toBeGreaterThan(0);expect(printed).toEqual(screen);
     }
     await expect(report.locator('[data-aggp-summary] h2')).toHaveText('집단 비교·기간별 추이 요약');
-    expect(await report.locator('[data-aggp-summary]').evaluate(e=>e.nextElementSibling.dataset.aggp)).toBe('r1');
+    expect(await report.locator('[data-aggp-summary]').evaluate(e=>[e.previousElementSibling.dataset.aggp,e.nextElementSibling])).toEqual(['r9',null]);
+    expect(await report.locator('.aggp-head + [data-aggp]').evaluate(e=>e.dataset.aggp)).toBe('r1');
+    await expect(report.locator('[data-aggp-meta="집계 시각"]')).toContainText(/\(KST\)$/);
+    // A long summary table splits over pages (header repeats, rows stay whole) and the report stays A4 landscape.
+    await page.setViewportSize({width:1062,height:700});await page.emulateMedia({media:'print'});
+    const pagesOf=async()=>{const pdf=await page.pdf({preferCSSPageSize:true,printBackground:true}),s=pdf.toString('latin1');return {n:(s.match(/\/Type\s*\/Page[^s]/g)||[]).length,boxes:[...s.matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g)].map(m=>[+m[1],+m[2]])}};
+    const css=await report.locator('[data-aggp-summary-table="comparison"]').evaluate(t=>{const tb=t.tBodies[0],row=tb.rows[0];for(let i=0;i<80;i++)tb.appendChild(row.cloneNode(true));return {head:getComputedStyle(t.tHead).display,inside:getComputedStyle(t).breakInside,rowInside:getComputedStyle(row).breakInside,summaryBreak:getComputedStyle(t.closest('[data-aggp-summary]')).breakBefore}});
+    expect(css).toEqual({head:'table-header-group',inside:'auto',rowInside:'avoid',summaryBreak:'page'});
+    const after=await pagesOf();
+    // 9 analyses (one page or more each) + a summary table of 81 rows that needs several pages of its own.
+    expect(after.n).toBeGreaterThanOrEqual(9+3);
+    for(const [w,h] of after.boxes){expect(w).toBeGreaterThan(h);expect(Math.abs(w-841.9)).toBeLessThan(2)}
+    await page.emulateMedia({media:null});
     await box.getByRole('checkbox',{name:'테스트 2 선택'}).uncheck();
     await expect(report).toHaveCount(0);await expect(box.getByRole('button',{name:'통합보고서 9종 인쇄'})).toBeDisabled();
     await box.getByRole('button',{name:'조건으로 분석'}).click();

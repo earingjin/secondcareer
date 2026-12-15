@@ -191,7 +191,7 @@ export function r9View(d){
   <p class="hintline" data-agg-method>의견 앞뒤 공백을 제거한 후 내용이 있는 응답을 셉니다. 키워드는 표시 순서대로 고정하며 문구가 일부 문자열에 포함되어도 집계합니다. 같은 키워드의 반복은 의견당 1건이며 한 의견에 여러 키워드가 포함될 수 있습니다. 비율은 키워드 포함 의견 수 ÷ 내용이 있는 의견 ${r.opinions}건 × 100(소수 첫째 자리 반올림)이며 의견이 없으면 0%입니다. 대소문자 변환이나 내부 공백 제거는 하지 않습니다.</p>`;
 }
 const companyLabel=d=>d.analysisLabel?esc(d.analysisLabel):d.scope==='company'?esc(d.companyName):d.company===null?'전체 기업':esc(d.company);
-const generatedLabel=d=>esc(new Date(d.generatedAt).toLocaleString('ko-KR'));
+const generatedLabel=d=>esc(`${new Date(d.generatedAt).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})} (KST)`);
 // One analysis as the screen shows it: Base line, body, base/exclusion notes. The screen tab and
 // the printed report both use this, so they render the same server figures the same way.
 export function tabParts(data,key){
@@ -242,5 +242,5 @@ export function adminAggregatePrintView(data,{organizationName=''}={}){
   <p class="hintline" data-aggp-privacy>서버에서 집계한 인원·평균·비율만 담습니다. 개인별 응답, 이름, 연락처, 로그인 ID, 참여자 ID와 자유 의견 원문은 포함하지 않습니다. 화면과 같은 집계 결과를 그대로 출력하며 다시 계산하지 않습니다.</p></header>`;
   const summary=summaryView(data);
   const sections=AGGREGATE_TABS.map(([k,l])=>`<section class="aggp-sec" data-aggp="${k}"><h2 class="aggp-h">${esc(l)}</h2>${tabParts(data,k)}</section>`).join('');
-  return `<article class="aggp" data-aggp-company="${data.company===null?'':esc(data.company)}" data-aggp-generated="${esc(data.generatedAt)}">${head}${summary}${sections}</article>`;
+  return `<article class="aggp" data-aggp-company="${data.company===null?'':esc(data.company)}" data-aggp-generated="${esc(data.generatedAt)}">${head}${sections}${summary}</article>`;
 }
