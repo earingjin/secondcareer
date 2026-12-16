@@ -1,6 +1,6 @@
 import {APIError, failure, headers, readBody, respond} from '../_shared/registration-http.ts';
 import {authenticateAdmin, readAll} from '../_shared/admin-access.ts';
-import {loadAnalysisTargets, type AnalysisFilters, type ComparisonAxis} from '../_shared/admin-analysis-targets.ts';
+import {idSetDigest, loadAnalysisTargets, type AnalysisFilters, type ComparisonAxis} from '../_shared/admin-analysis-targets.ts';
 import {readOfficialCompanies} from '../_shared/official-companies.ts';
 import type {TrendGranularity} from '../_shared/admin-analysis-periods.ts';
 import {loadAggregateReport} from '../_shared/admin-aggregate.ts';
@@ -82,14 +82,16 @@ export async function handleAdminAggregate(req: Request) {
         const query = admin.from('client_projects').select('id,name,company_id,status').eq('organization_id',org);
         return companyId ? query.eq('company_id',companyId) : query;
       }, 'id');
-      return respond({companyId:companyId ?? null, filters:appliedFilters, candidates:candidateRows, companies, projects});
+      // 6-D1-2: candidateDigest fingerprints the candidate ID set; the analysis answers targetDigest built the same way.
+      return respond({companyId:companyId ?? null, filters:appliedFilters, candidates:candidateRows,
+        candidateDigest:await idSetDigest(candidateRows!.map(row => row.id)), companies, projects});
     }
-    const {companies, report, appliedFilters, targetCount, comparison, trend} = await loadAggregateReport(admin, profile.organization_id, {
+    const {companies, report, appliedFilters, targetCount, targetDigest, comparison, trend} = await loadAggregateReport(admin, profile.organization_id, {
       company, companyId:selectedCompany?.id, ...analysisRequest,
     });
     return respond({
       ...(selectedCompany?{scope:'company',companyId:selectedCompany.id,companyName:selectedCompany.name,company:null,companies:[]}:{scope:'organization',company,companies}), generatedAt:new Date().toISOString(),
-      ...(isPost && {filters:appliedFilters, targetCount}),
+      ...(isPost && {filters:appliedFilters, targetCount, targetDigest}),
       ...(comparison && {comparison}), ...(trend && {trend}),
       // Legacy response key for report rendering. Stored post submissions can be analyzed even when intake is closed.
       post:{available:true},

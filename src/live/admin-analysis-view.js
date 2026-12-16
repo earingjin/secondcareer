@@ -112,6 +112,15 @@ function selectionOverLimit(s){
   try{const body=requestBody({...s,onlySelected:false});return bodyBytes({...body,participantIds:[...s.selected]})>REQUEST_LIMIT?selectionLimitText(s,body):''}catch{return ''}
 }
 
+// 6-D1-2: fingerprint of a target ID set, built exactly as the server builds candidateDigest/targetDigest (lower-case IDs,
+// duplicates removed, sorted by code unit, newline-joined, SHA-256 hex). Equal head counts with different people differ here.
+const DIGEST=/^[0-9a-f]{64}$/;
+async function idSetDigest(ids){
+  const text=[...new Set([...ids].map(id=>String(id).toLowerCase()))].sort().join('\n');
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+}
+
 // UX-02: official customer and project names from the same candidate response tell people with the same name apart.
 function labelCandidates(rows,companies,projects){
   const companyNames=new Map(companies.map(x=>[x.id,x.name])), projectRows=new Map(projects.map(x=>[x.id,x]));
@@ -193,7 +202,11 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
       const namedRows=rows=>Array.isArray(rows)&&rows.every(row=>row&&typeof row.id==='string'&&typeof row.name==='string');
       const optionalId=value=>value===undefined||value===null||typeof value==='string';
       if(d.companyId!==s.companyId||!matchesFilters(d.filters,filters)||![d.candidates,d.companies,d.projects].every(namedRows)||
-        !d.candidates.every(row=>optionalId(row.companyId)&&optionalId(row.projectId)))throw Error('분석 후보 응답을 확인하지 못했습니다.');
+        !d.candidates.every(row=>optionalId(row.companyId)&&optionalId(row.projectId))||
+        new Set(d.candidates.map(row=>row.id)).size!==d.candidates.length||!DIGEST.test(d.candidateDigest??'')||
+        d.candidateDigest!==await idSetDigest(d.candidates.map(row=>row.id)))throw Error('분석 후보 응답을 확인하지 못했습니다.');
+      if(state!==s||s.run!==run)return;
+      s.candidateDigest=d.candidateDigest;
       s.companies=d.companies;s.projects=d.projects;s.candidates=labelCandidates(latestSubmissions(d.candidates),d.companies,d.projects);
       s.needsCandidates=false;s.targetsChanged=false;
     }catch(error){if(state===s&&s.run===run)s.message=error.message}
@@ -204,6 +217,10 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
     invalidate(s);s.busy=true;const run=s.run;repaint();
     try{
       const body=requestBody(s);
+      // 6-D1-2: the set this run means, fixed before sending. A whole-filter run means the looked-up candidates; a direct run
+      // means the selected IDs, also when every candidate is selected and the request goes without IDs (PERF-02).
+      const direct=s.onlySelected, expected=direct?s.selected.size:s.candidates.length, expectedDigest=direct?await idSetDigest(s.selected):s.candidateDigest;
+      if(state!==s||s.run!==run)return;
       let d;
       try{d=await api.adminAnalysis(body,s.companyId)}
       catch(error){
@@ -216,14 +233,18 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
       const groups=d?.comparison?.groups??[], buckets=d?.trend?.buckets??[];
       if(!valid||!matchesFilters(d.filters,body)||d.comparison?.axis!==body.comparisonAxis||d.trend?.granularity!==body.trendGranularity||
         (d.trend&&(!body.period||d.trend.basis!==body.period.basis||d.trend.startDate!==body.period.startDate||d.trend.endDate!==body.period.endDate))||
-        !Number.isInteger(d.targetCount)||d.targetCount<0||!Array.isArray(groups)||!Array.isArray(buckets)||
+        !Number.isInteger(d.targetCount)||d.targetCount<0||!DIGEST.test(d.targetDigest??'')||!Array.isArray(groups)||!Array.isArray(buckets)||
         ![...groups,...buckets].every(row=>validAggregate({...d,...row,scope:'organization'})))throw Error('분석 조건과 일치하는 응답을 확인하지 못했습니다.');
-      const expected=s.onlySelected?s.selected.size:s.candidates.length;
       if(d.targetCount!==expected){
         // The stored population moved after the lookup. Show nothing from this response, drop the stale candidates and any direct
         // selection (never adjusted silently), and let the next run reload them.
-        const direct=s.onlySelected;invalidateCandidates(s,true);
+        invalidateCandidates(s,true);
         throw Error(`서버의 분석 대상 ${d.targetCount}명이 조회한 ${direct?'선택':'후보'} ${expected}명과 달라 결과를 표시하지 않았습니다. 분석보고서 보기를 누르면 후보를 다시 조회합니다.${direct?' 직접 선택은 새 후보 목록에서 다시 선택해 주세요.':''}`);
+      }
+      if(d.targetDigest!==expectedDigest){
+        // 6-D1-2: same head count, different people (for example one left the filter and another joined after the lookup).
+        invalidateCandidates(s,true);
+        throw Error(`서버의 분석 대상은 ${expected}명으로 같지만 조회한 ${direct?'선택과':'후보와'} 대상자가 달라 결과를 표시하지 않았습니다. 분석보고서 보기를 누르면 후보를 다시 조회합니다.${direct?' 직접 선택은 새 후보 목록에서 다시 선택해 주세요.':''}`);
       }
       s.data=d;s.detail='all';s.tab='r1';
     }catch(error){if(state===s&&s.run===run)s.message=error.message}

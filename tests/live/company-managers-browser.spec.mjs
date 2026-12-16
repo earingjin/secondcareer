@@ -4,8 +4,8 @@ import {randomUUID} from 'node:crypto';
 import {serve} from '../tools/serve-static.mjs';
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
 let server;test.beforeAll(async()=>{server=await serve('src')});test.afterAll(async()=>{await server.close()});
-async function setup(page){
-  const h=harness();h.state.managerEnabled=true;const calls=[];
+async function setup(page,{enabled=true,realLogin=false}={}){
+  const h=harness();h.state.managerEnabled=enabled;const calls=[];
   const fields={start_date:'2026-11-01',end_date:'2027-01-31',pm_name:'합성 PM',pm_email:'pm@example.invalid',pm_phone:'01000000000'};
   const c=(await h.call(h.companies.handleAdminCompanies,ids.admin,{...fields,name:'허용 고객사'})).data.company;
   const b=(await h.call(h.companies.handleAdminCompanies,ids.admin,{...fields,name:'추가 고객사'})).data.company;
@@ -15,7 +15,8 @@ async function setup(page){
     const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,apikey,content-type','Access-Control-Allow-Methods':'GET,POST,PATCH,OPTIONS','Content-Type':'application/json'};
     if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
     calls.push({path:u.pathname,body});let r;
-    if(u.pathname.endsWith('/secondcareer-login')){const id=h.signIn(body.loginId,body.password)?.id;r=id?{status:200,data:{access_token:id,refresh_token:'refresh-'+id,expires_in:3600}}:{status:401,data:{error:'INVALID_CREDENTIALS'}}}
+    if(u.pathname.endsWith('/secondcareer-login')&&realLogin)r=await h.call(h.login,null,body);
+    else if(u.pathname.endsWith('/secondcareer-login')){const id=h.signIn(body.loginId,body.password)?.id;r=id?{status:200,data:{access_token:id,refresh_token:'refresh-'+id,expires_in:3600}}:{status:401,data:{error:'INVALID_CREDENTIALS'}}}
     else if(u.pathname==='/auth/v1/token'){const id=body.refresh_token.replace(/^refresh-/,'');r={status:200,data:{access_token:id,refresh_token:'refresh-'+id,expires_in:3600}}}
     else if(u.pathname==='/auth/v1/logout')return route.fulfill({status:204,headers});
     else{
@@ -125,4 +126,28 @@ test('6-C6 account deletion: hidden until the DB change exists, shows the impact
   await page.getByRole('button',{name:'로그아웃',exact:true}).click();
   await page.goto(server.url+'?entry=company-manager');await login(page,r.data.loginId,r.data.temporaryPassword);
   await expect(page.locator('#lg-id')).toBeVisible();await expect(page.getByText(c.name,{exact:true})).toHaveCount(0);
+});
+
+test('company-manager feature off (default): the admin screen shows no issuance or management, the manager login screen refuses e-mail sign-in without a token',async({page})=>{
+  const {h,c,calls}=await setup(page,{enabled:false,realLogin:true});
+  await login(page);await page.getByRole('link',{name:'고객사 관리',exact:true}).click();await page.getByRole('button',{name:'고객사 목록 조회',exact:true}).click();
+  await page.locator(`[data-company-id="${c.id}"]`).getByRole('button',{name:'고객사 설정'}).click();
+  const host=page.locator('[data-company-manager-host]');
+  // The screen does not know the server flag before a call: the first call is refused and the panel closes.
+  await host.getByRole('button',{name:'담당자 목록 조회'}).click();
+  await expect(host.locator('[role="status"]')).toHaveText('담당자 계정 연동 검증 전에는 사용할 수 없습니다.');
+  await expect(host.locator('[data-manager-feature-off]')).toContainText('기능 비활성');
+  await expect(host.locator('[data-manager-section]')).toHaveCount(0);
+  await expect(host.getByRole('button',{name:'담당자 계정 발급',exact:true})).toHaveCount(0);
+  await expect(host.locator('table')).toHaveCount(0);
+  expect(h.state.tables.company_manager_accounts).toHaveLength(0);expect(h.state.tables.company_manager_registration_requests).toHaveLength(0);
+  await page.getByRole('button',{name:'로그아웃',exact:true}).click();
+  await page.goto(server.url+'?entry=company-manager');
+  const before=calls.length;
+  await login(page,'manager@example.invalid','Manager-password-123!');
+  await expect(page.locator('#app')).toContainText('고객사 담당자 로그인은 현재 사용할 수 없습니다.');
+  await expect(page.locator('#lg-id')).toBeVisible();
+  // Only the refused login request was sent: no token, so no account or company read follows.
+  expect(calls.slice(before).map(x=>x.path.split('/').at(-1))).toEqual(['secondcareer-login']);
+  expect(await page.evaluate(()=>JSON.stringify({...sessionStorage,...localStorage}))).not.toMatch(/access_token|refresh-/);
 });

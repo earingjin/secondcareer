@@ -124,13 +124,16 @@ export function createAdminCompanies({api,canUse,onOpenDashboard}){
     if(action==='status'&&state.detail){
       const id=state.detail.id,name=state.detail.name,body={status:state.detail.status==='active'?'inactive':'active',expectedUpdatedAt:state.detail.updated_at};
       await operate(async run=>{
-        // 6-C6: a deactivation (business end) shows the server's impact counts first and sends the confirmed impact.
-        const d=body.status==='inactive'
-          ?await confirmImpact({kind:'company',name,load:()=>api.companyImpact(id),execute:key=>api.saveCompany(id,{...body,confirmedImpact:key}),question:'고객사를 비활성화(업무 종료)하시겠습니까?'})
-          :await api.saveCompany(id,body);
+        // 6-C6: a deactivation (business end) and a reactivation show the server's impact counts first and send the
+        // confirmed impact. The reactivation counts also tell which existing links accept again (nothing is changed in bulk).
+        const off=body.status==='inactive';let reopenEnded=0;
+        const d=await confirmImpact({kind:off?'company':'company-reactivate',name,load:()=>api.companyImpact(id),
+          execute:key=>api.saveCompany(id,{...body,confirmedImpact:key}),question:off?'고객사를 비활성화(업무 종료)하시겠습니까?':'고객사를 재활성화하시겠습니까?',
+          onConfirmed:i=>{reopenEnded=i.reopenEndedLinks||0}});
         if(!current(run))return;
-        if(d===null){state.message='고객사 비활성화를 취소했습니다. 변경한 내용은 없습니다.';return}
-        if(!detailOK(d?.company)||d.company.id!==id||d.company.status!==body.status)throw Error('운영 상태 변경 결과를 확인하지 못했습니다.');state.linkage=null;state.detail=d.company;state.message=`고객사를 ${statusLabel(body.status)} 상태로 변경했습니다.`;state.data=null;
+        if(d===null){state.message=`고객사 ${off?'비활성화':'재활성화'}를 취소했습니다. 변경한 내용은 없습니다.`;return}
+        if(!detailOK(d?.company)||d.company.id!==id||d.company.status!==body.status)throw Error('운영 상태 변경 결과를 확인하지 못했습니다.');state.linkage=null;state.detail=d.company;
+        state.message=`고객사를 ${statusLabel(body.status)} 상태로 변경했습니다.`+(reopenEnded?` 종료일이 지난 프로젝트의 링크 ${reopenEnded}개가 다시 접수를 받습니다. 진단 링크 관리의 "종료일 경과 링크 확인"에서 확인해 주세요.`:'');state.data=null;
         const q={...state.query,page:1};try{const data=await load(q);if(current(run)){state.data=data;state.query=q;state.search=q.search;state.status=q.status}}catch{if(current(run))state.message='상태는 변경했지만 목록을 불러오지 못했습니다. 다시 조회해 주세요.'}});
     }
   }

@@ -84,8 +84,11 @@ export async function handleAdminCompanyManagers(req:Request){
         // organization and expected status, and records the request (same request = same answer).
         if(Object.keys(body).some(k=>!['action','managerId','requestId','expectedStatus','confirmedImpact'].includes(k))||!uuid(body.managerId)||!uuid(body.requestId)||!['active','suspended'].includes(body.expectedStatus))throw new APIError('INVALID_REQUEST');
         const managerId=body.managerId.toLowerCase(),requestId=body.requestId.toLowerCase(),confirmed=confirmedImpact(body);
+        // An irreversible path never skips the impact confirmation (6-C6 follow-up): a request without it is refused.
+        if(confirmed===null)throw new APIError('IMPACT_CONFIRMATION_REQUIRED',400);
         const account=await readAccount(managerId);
-        if(confirmed!==null&&account.status!=='deleted'){
+        // An already deleted account is answered by the RPC (same request = same answer, other request = refused).
+        if(account.status!=='deleted'){
           const fresh=await managerImpact(admin,org,account);
           if(fresh.impactKey!==confirmed)return reply({error:'IMPACT_CHANGED',companyId,managerId,status:account.status,deleteAvailable:true,...fresh},409);
         }

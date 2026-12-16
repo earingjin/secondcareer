@@ -1,4 +1,4 @@
-import {loadAnalysisTargets, type AnalysisFilters, type ComparisonAxis} from './admin-analysis-targets.ts';
+import {idSetDigest, loadAnalysisTargets, type AnalysisFilters, type ComparisonAxis} from './admin-analysis-targets.ts';
 import type {TrendGranularity} from './admin-analysis-periods.ts';
 import {AREAS, FACTORS} from '../secondcareer-assessment/js/01-areas.js';
 import {AREA_COUNT, ITEMS_PER_AREA, RAW_MAX, SCALE_MIN, SCALE_MAX} from '../secondcareer-assessment/js/02-eval-config.js';
@@ -244,7 +244,7 @@ export async function loadAggregateReport(admin: any, organizationId: string, {
     return {...report, status, targetCount:memberIds.length};
   }
 
-  return {companies, appliedFilters, targetCount:ids.length, report:summarize(ids),
+  return {companies, appliedFilters, targetCount:ids.length, targetDigest:await idSetDigest(ids), report:summarize(ids),
     comparison:comparison && {...comparison, groups:comparison.groups.map(({ids, ...group}) => ({...group, ...summarizeBreakdown(ids)}))},
     trend:trend && {...trend, buckets:trend.buckets.map(({ids, ...bucket}) => ({...bucket, ...summarizeBreakdown(ids)}))},
   };

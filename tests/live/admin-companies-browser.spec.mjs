@@ -81,6 +81,13 @@ test('company settings create, edit and change project status independently and 
   page.once('dialog',dialog=>dialog.accept());
   await projects.getByRole('button',{name:'프로젝트 비활성화'}).click();
   await expect(projects.getByRole('button',{name:'프로젝트 재활성화'})).toBeEnabled();
+  // 6-C6 follow-up: the reactivation is confirmed with the server's reopening counts; cancelling changes nothing.
+  let prompt='';page.once('dialog',dialog=>{prompt=dialog.message();dialog.dismiss()});
+  await projects.getByRole('button',{name:'프로젝트 재활성화'}).click();
+  await expect(projects.locator('[data-project-message]')).toHaveText('프로젝트 재활성화를 취소했습니다. 변경한 내용은 없습니다.');
+  expect(prompt).toContain('[프로젝트 재활성화 영향 확인] 독립 프로젝트');expect(prompt).toContain('진단 링크 0개 / 전체 0개가 재활성화 즉시 다시 접수');
+  expect(h.state.tables.client_projects[0].status).toBe('inactive');
+  page.once('dialog',dialog=>dialog.accept());
   await projects.getByRole('button',{name:'프로젝트 재활성화'}).click();
   await expect(projects.getByRole('button',{name:'프로젝트 비활성화'})).toBeEnabled();
   await sec(page).getByRole('button',{name:'고객사 목록으로'}).click();
@@ -276,6 +283,11 @@ test('admin registers first and subsequent masters with zero participants, edits
   await expect(current(page)).toHaveText('고객사 비활성화를 취소했습니다. 변경한 내용은 없습니다.');expect(a.status).toBe('active');
   expect(prompt).toContain('연결된 내담자 0명');expect(prompt).toContain('그대로 보존됩니다');
   page.once('dialog',dialog=>dialog.accept());await sec(page).getByRole('button',{name:'고객사 비활성화'}).click();await expect(sec(page).getByRole('button',{name:'고객사 재활성화'})).toBeVisible();expect(a.status).toBe('inactive');
+  // 6-C6 follow-up: reactivation shows the reopening counts first; cancel keeps the company inactive.
+  page.once('dialog',dialog=>{prompt=dialog.message();dialog.dismiss()});await sec(page).getByRole('button',{name:'고객사 재활성화'}).click();
+  await expect(current(page)).toHaveText('고객사 재활성화를 취소했습니다. 변경한 내용은 없습니다.');expect(a.status).toBe('inactive');
+  expect(prompt).toContain('[고객사 재활성화 영향 확인] 합성 고객사 A');expect(prompt).toContain('진단 링크 0개 / 전체 0개');
+  page.once('dialog',dialog=>dialog.accept());
   await sec(page).getByRole('button',{name:'고객사 재활성화'}).click();await expect(sec(page).getByRole('button',{name:'고객사 비활성화'})).toBeVisible();expect(a.status).toBe('active');
   await expect(sec(page).getByRole('button',{name:/삭제/})).toHaveCount(0);
   await expect(page.locator('#admin-progress [data-kpi="total"] b')).toHaveText('0');await expect(page.locator('#admin-directory')).not.toContainText('합성 고객사 A');

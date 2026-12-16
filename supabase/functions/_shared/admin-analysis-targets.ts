@@ -23,6 +23,15 @@ type Project = {id: string; name?: string; company_id: string; project_type: str
 type Participant = {id: string; display_name?: string | null; company_name?: string | null; company_id?: string | null; project_id?: string | null};
 type Group = {key: string | null; label: string; ids: string[]};
 
+// 6-D1-2: fingerprint of a target ID set. The candidate view and the analysis build it the same way (lower-case IDs,
+// duplicates removed, sorted by code unit, joined by a newline, SHA-256 hex) so the screen can tell two sets of the same
+// size apart. It is a check value only: it carries no name or answer and is not a credential.
+export async function idSetDigest(values: Iterable<string>) {
+  const text = [...new Set([...values].map(value => value.toLowerCase()))].sort().join('\n');
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+
 function idSet(values: readonly string[] | undefined) {
   if (values === undefined) return undefined;
   if (values.some(value => typeof value !== 'string' || value.length !== 36 || !uuid.test(value))) throw new APIError('INVALID_REQUEST', 400);

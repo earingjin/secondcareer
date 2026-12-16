@@ -98,7 +98,7 @@ export function validManagedLinks(data){
   const links=data.links.every(l=>l&&linkIdPattern.test(l.id)&&typeof l.name==='string'&&l.name&&['pre','post'].includes(l.phase)&&
     idOrNull(l.companyId)&&idOrNull(l.projectId)&&(l.projectId===null||l.companyId!==null)&&typeof l.enabled==='boolean'&&
     (l.phase==='pre'||!l.enabled)&&(l.expiresAt===null||timestamp(l.expiresAt))&&timestamp(l.createdAt)&&exactTime(l.updatedAt)&&
-    textOrNull(l.companyName)&&textOrNull(l.projectName)&&boolOrNull(l.companyActive)&&boolOrNull(l.projectActive));
+    textOrNull(l.companyName)&&textOrNull(l.projectName)&&boolOrNull(l.companyActive)&&boolOrNull(l.projectActive)&&day(l.projectEndDate));
   return companies&&projects&&links&&new Set(data.links.map(l=>l.id.toLowerCase())).size===data.links.length;
 }
 export function validManagedLink(link){

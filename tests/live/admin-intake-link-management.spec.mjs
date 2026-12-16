@@ -49,7 +49,7 @@ test('management read: scoped names, inactive targets, active candidates only, e
   expect(r.data.links).toHaveLength(5);
   const by=id=>r.data.links.find(l=>l.id===id);
   expect(by(pub.id)).toEqual({id:pub.id,name:'기존 링크',phase:'pre',companyId:null,projectId:null,enabled:true,expiresAt:null,createdAt:'2026-01-01T03:00:00Z',
-    updatedAt:'2026-01-01T03:00:00.000123+00:00',companyName:null,companyActive:null,projectName:null,projectActive:null});
+    updatedAt:'2026-01-01T03:00:00.000123+00:00',companyName:null,companyActive:null,projectName:null,projectActive:null,projectEndDate:null});
   expect(by(proj.id)).toMatchObject({companyName:'활성 고객사',companyActive:true,projectName:'중지 프로젝트',projectActive:false});
   expect(by(inactive.id)).toMatchObject({companyName:'비활성 고객사',companyActive:false,projectName:'비활성 고객사 프로젝트',projectActive:true});
   expect(by(post.id)).toMatchObject({phase:'post',enabled:false});
@@ -690,6 +690,63 @@ test.describe('link management screen',()=>{
     await form.getByLabel('고객사').selectOption(C1);
     await form.getByLabel('프로젝트').selectOption(P1);
     await expect(form.locator('[data-intake-end-default]')).toContainText('지나');
+  });
+
+  test('6-C6 follow-up: ended-project links have a check route, reopening one and an unlimited link for an ended project need their own confirmation',async({page})=>{
+    const h=fixture(),t=h.state.tables;
+    Object.assign(t.client_projects.find(p=>p.id===P1),{start_date:'2019-01-01',end_date:'2020-01-31'});
+    Object.assign(t.client_projects.find(p=>p.id===P2),{start_date:'2019-01-01',end_date:'2020-06-30'});
+    const open1=seed(h,{name:'종료 사업 사용 중',enabled:true,company_id:C1,project_id:P1,created_at:'2026-02-01T00:00:00Z'});
+    seed(h,{name:'비활성 고객사 종료 사업',enabled:true,company_id:C2,project_id:P2,created_at:'2026-02-02T00:00:00Z'});
+    const off=seed(h,{name:'종료 사업 꺼짐',enabled:false,company_id:C1,project_id:P1,created_at:'2026-02-03T00:00:00Z'});
+    seed(h,{name:'고객사 링크',enabled:true,company_id:C1,created_at:'2026-02-04T00:00:00Z'});
+    seed(h,{name:'종료 사업 만료',enabled:true,company_id:C1,project_id:P1,expires_at:'2020-01-01T00:00:00Z',created_at:'2026-02-05T00:00:00Z'});
+    const calls=await open(page,h);
+    const list=settings(page).locator('[data-manager-list]'),notice=list.locator('[data-intake-ended-notice]');
+    // Enabled, within validity, project end date passed: the one in use and the one that reopens with its company.
+    await expect(notice).toContainText('프로젝트 종료일이 지났지만 활성화·유효기간 안인 링크 2개');
+    await notice.locator('[data-intake-filter-status="ended"]').click();
+    await expect(list.locator('[data-intake-link]')).toHaveCount(2);
+    await expect(list).toContainText('종료 사업 사용 중');await expect(list).toContainText('비활성 고객사 종료 사업');
+    await expect(list).not.toContainText('종료 사업 꺼짐');await expect(list).not.toContainText('고객사 링크');
+    expect(mutations(calls)).toEqual([]);
+    // Each link is handled one by one: deactivating still goes through its own impact confirmation.
+    let asked='';page.once('dialog',d=>{asked=d.message();d.accept()});
+    await list.locator(`[data-intake-link="${open1.id}"] [data-intake-toggle="disable"]`).click();
+    await expect(settings(page).locator('[data-intake-feedback]')).toHaveText('링크를 비활성화했습니다.');
+    expect(asked).toContain('[진단 링크 비활성화 영향 확인] 종료 사업 사용 중');
+    await expect(notice).toContainText('링크 1개');
+    // Reopening a link of an ended project asks separately; cancelling sends nothing.
+    await showAll(page);
+    page.once('dialog',d=>{asked=d.message();d.dismiss()});
+    await list.locator(`[data-intake-link="${off.id}"] [data-intake-toggle="enable"]`).click();
+    await expect(settings(page).locator('[data-intake-feedback]')).toHaveText('활성화를 취소했습니다. 변경한 내용은 없습니다.');
+    expect(asked).toContain('프로젝트 종료일(2020-01-31)이 지났습니다');
+    expect(mutations(calls)).toHaveLength(1);expect(row(h,off.id).enabled).toBe(false);
+    page.once('dialog',d=>d.accept());
+    await list.locator(`[data-intake-link="${off.id}"] [data-intake-toggle="enable"]`).click();
+    await expect(settings(page).locator('[data-intake-feedback]')).toHaveText('링크를 활성화했습니다.');
+    expect(row(h,off.id).enabled).toBe(true);
+    // A new link for an ended project is not made unlimited silently.
+    const form=settings(page).locator('[data-intake-create]');
+    await form.getByLabel('고객사').selectOption(C1);await form.getByLabel('프로젝트').selectOption(P1);
+    await expect(form.getByLabel('유효기간')).toHaveValue('none');
+    await expect(form.locator('[data-intake-end-default]')).toContainText('생성 전에 한 번 더 확인');
+    page.once('dialog',d=>{asked=d.message();d.dismiss()});
+    await form.getByRole('button',{name:'링크 생성'}).click();
+    await expect(settings(page).locator('[data-intake-feedback]')).toHaveText('링크 생성을 취소했습니다. 만든 링크는 없습니다.');
+    expect(asked).toContain('무기한 링크로 만들어집니다');expect(mutations(calls).filter(c=>c.method==='POST')).toEqual([]);
+    // With an explicit end date nothing extra is asked; accepting the unlimited link sends expiresAt null.
+    await form.getByLabel('유효기간').selectOption('date');await form.getByLabel('종료일').fill('2099-01-31');
+    await form.getByRole('button',{name:'링크 생성'}).click();
+    await expect(settings(page).locator('[data-intake-new]')).toBeVisible();
+    expect(mutations(calls).filter(c=>c.method==='POST').at(-1).body).toMatchObject({projectId:P1,expiresAt:endDateToExpiry('2099-01-31')});
+    await form.getByLabel('고객사').selectOption(C1);await form.getByLabel('프로젝트').selectOption(P1);
+    await form.getByLabel('유효기간').selectOption('none');
+    page.once('dialog',d=>d.accept());
+    await form.getByRole('button',{name:'링크 생성'}).click();
+    await expect.poll(()=>mutations(calls).filter(c=>c.method==='POST').length).toBe(2);
+    expect(mutations(calls).filter(c=>c.method==='POST').at(-1).body).toMatchObject({projectId:P1,expiresAt:null});
   });
 
   test('6-C6 list: in-use default, status counts, company filter, search, 20 per page and widths 1280/1440/1920',async({page})=>{

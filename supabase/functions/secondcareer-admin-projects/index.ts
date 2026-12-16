@@ -102,10 +102,11 @@ export async function handleAdminProjects(req: Request) {
         ('project_type' in body && body.project_type !== previous.project_type && !initialTypes.includes(body.project_type))) {
       throw new APIError('INVALID_REQUEST');
     }
-    // 6-C6: same confirmation rule as the company deactivation (see secondcareer-admin-companies).
+    // 6-C6: same confirmation rule as the company deactivation/reactivation (see secondcareer-admin-companies).
     const confirmed = confirmedImpact(body);
     if (confirmed !== null) {
-      if (body.status !== 'inactive') throw new APIError('INVALID_REQUEST');
+      if (!['active','inactive'].includes(body.status)) throw new APIError('INVALID_REQUEST');
+      if (body.status === previous.status) throw new APIError('PROJECT_CONFLICT', 409);
       const fresh = await projectImpact(admin, org, previous);
       if (fresh.impactKey !== confirmed) return reply({error:'IMPACT_CHANGED', projectId:previous.id, companyId:previous.company_id,
         status:previous.status, updatedAt:previous.updated_at, endDate:previous.end_date, ...fresh}, 409);

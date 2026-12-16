@@ -1,7 +1,7 @@
 import {APIError, secretDigest} from './registration-http.ts';
 import {readAll, chunks} from './admin-access.ts';
 
-// 6-C6 (requirements 10.4): counts shown before a business end (deactivation) or an account deletion.
+// 6-C6 (requirements 10.4): counts shown before a business end (deactivation), a reactivation or an account deletion.
 // - Counts only. No name, contact, answer, score or token is read beyond what a count needs, and nothing is returned
 //   except numbers and fixed flags.
 // - Every 6-C6 action keeps the data: participants keep their official company/project IDs, stored assessments and
@@ -87,33 +87,63 @@ async function managerImpact(admin: any, org: string, companyId: string) {
   return {activeManagersWithAccess: withAccess, managersWithoutOtherActiveCompany: withoutOtherActiveCompany};
 }
 
+// The KST calendar day (the existing link-expiry rule): a project whose end_date is before it has ended.
+const todayKst = (now: number) => new Date(now + 9 * 3600e3).toISOString().slice(0, 10);
+const ended = (project: any, now: number) => typeof project?.end_date === 'string' && project.end_date < todayKst(now);
+// The key covers every count and state the confirmation text shows (6-C6 follow-up): any of them changing between the
+// confirmation and the execution makes the execution answer IMPACT_CHANGED instead of writing.
+const keyOf = (kind: string, row: any, impact: Record<string, unknown>) =>
+  impactKey([kind, row.id, row.status, row.updated_at, ...Object.keys(impact).sort().map(k => [k, impact[k]])]);
+
+// Deactivation (business end) of an active company, or reactivation of an inactive one (mode tells which).
+// Reactivation changes no project or link state: the counts tell which existing links accept again at once
+// (enabled, within validity, project active or none) and how many of them belong to a project whose end date passed.
 export async function companyImpact(admin: any, org: string, company: any) {
   const now = Date.now();
   const participants = await participantImpact(admin, org, 'company_id', company.id);
-  const projects = await readAll(() => admin.from('client_projects').select('id,status').eq('organization_id', org).eq('company_id', company.id), 'id');
+  const projects = await readAll(() => admin.from('client_projects').select('id,status,end_date').eq('organization_id', org).eq('company_id', company.id), 'id');
   const links = await linksOf(admin, org, 'company_id', company.id);
-  const usage = await linkUsage(admin, links, now);
   const managers = await managerImpact(admin, org, company.id);
-  const impact = {
-    ...participants, statisticsPreserved: true,
-    projects: projects.length, activeProjects: projects.filter(p => p.status === 'active').length,
-    links: links.length, activeLinks: links.filter(l => linkActive(l, now)).length, ...usage,
-    managers
-  };
-  const key = await impactKey(['company', company.id, company.status, company.updated_at, impact.linkedParticipants, impact.activeProjects,
-    impact.activeLinks, impact.openPreDrafts, impact.openPostSessions, managers?.activeManagersWithAccess ?? null, managers?.managersWithoutOtherActiveCompany ?? null]);
-  return {impact, impactKey: key};
+  let impact: Record<string, unknown>;
+  if (company.status === 'inactive') {
+    const byId = new Map(projects.map(p => [p.id, p]));
+    const reopen = links.filter(l => linkActive(l, now) && (l.project_id === null || byId.get(l.project_id)?.status === 'active'));
+    impact = {
+      mode: 'reactivate', ...participants, statisticsPreserved: true,
+      projects: projects.length, activeProjects: projects.filter(p => p.status === 'active').length,
+      endedActiveProjects: projects.filter(p => p.status === 'active' && ended(p, now)).length,
+      links: links.length, reopenLinks: reopen.length,
+      reopenEndedLinks: reopen.filter(l => l.project_id !== null && ended(byId.get(l.project_id), now)).length,
+      managers
+    };
+  } else {
+    impact = {
+      mode: 'deactivate', ...participants, statisticsPreserved: true,
+      projects: projects.length, activeProjects: projects.filter(p => p.status === 'active').length,
+      links: links.length, activeLinks: links.filter(l => linkActive(l, now)).length, ...await linkUsage(admin, links, now),
+      managers
+    };
+  }
+  return {impact, impactKey: await keyOf('company', company, impact)};
 }
 
+// Same for a project. A reactivation also needs an active company (refused at execution otherwise).
 export async function projectImpact(admin: any, org: string, project: any) {
   const now = Date.now();
   const participants = await participantImpact(admin, org, 'project_id', project.id);
   const links = await linksOf(admin, org, 'project_id', project.id);
-  const usage = await linkUsage(admin, links, now);
-  const impact = {...participants, statisticsPreserved: true, links: links.length, activeLinks: links.filter(l => linkActive(l, now)).length, ...usage};
-  const key = await impactKey(['project', project.id, project.status, project.updated_at, impact.linkedParticipants, impact.activeLinks,
-    impact.openPreDrafts, impact.openPostSessions]);
-  return {impact, impactKey: key};
+  let impact: Record<string, unknown>;
+  if (project.status === 'inactive') {
+    const {data: company, error} = await admin.from('client_companies').select('id,status').eq('organization_id', org).eq('id', project.company_id).maybeSingle();
+    if (error || !company) throw new APIError('QUERY_FAILED', 503);
+    const reopen = links.filter(l => linkActive(l, now)).length, projectEnded = ended(project, now);
+    impact = {mode: 'reactivate', ...participants, statisticsPreserved: true, companyActive: company.status === 'active',
+      projectEnded, links: links.length, reopenLinks: reopen, reopenEndedLinks: projectEnded ? reopen : 0};
+  } else {
+    impact = {mode: 'deactivate', ...participants, statisticsPreserved: true, links: links.length,
+      activeLinks: links.filter(l => linkActive(l, now)).length, ...await linkUsage(admin, links, now)};
+  }
+  return {impact, impactKey: await keyOf('project', project, impact)};
 }
 
 // One link. lastActivePublicPre: turning it off leaves the organization without any active public pre-assessment link.
@@ -126,6 +156,5 @@ export async function intakeLinkImpact(admin: any, org: string, link: any) {
     lastActivePublicPre = !publics.some(l => l.id !== link.id && linkActive(l, now));
   }
   const impact = {...usage, active: linkActive(link, now), lastActivePublicPre, statisticsPreserved: true};
-  const key = await impactKey(['link', link.id, link.enabled, link.updated_at, impact.openPreDrafts, impact.openPostSessions, lastActivePublicPre]);
-  return {impact, impactKey: key};
+  return {impact, impactKey: await keyOf('link', {id: link.id, status: link.enabled, updated_at: link.updated_at}, impact)};
 }

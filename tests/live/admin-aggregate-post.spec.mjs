@@ -362,3 +362,32 @@ test('candidate view keeps roles and request shape closed', async () => {
   expect(await post(h,{companyIds:[foreignCompany]},'?view=candidates')).toMatchObject({status:403,data:{error:'FORBIDDEN'}});
   expect((await post(h,{},`?companyId=${foreignCompany}&view=candidates`)).status).toBe(403);
 });
+
+// 6-D1-2: candidateDigest/targetDigest fingerprint the sorted, lower-cased, de-duplicated ID set the same way.
+test('6-D1-2 ID-set fingerprints: candidate view and analysis agree under composite filters; equal counts with other IDs differ', async () => {
+  const {createHash} = await import('node:crypto');
+  const digest = list => createHash('sha256').update([...new Set(list.map(x => x.toLowerCase()))].sort().join('\n')).digest('hex');
+  const h = seed(), filters = {companyIds:[b], projectIds:[pb], projectTypes:['outplacement'], industries:['금융'], period:day};
+  const lookup = await post(h, filters, '?view=candidates');
+  expect(lookup.status).toBe(200);
+  const candidateIds = lookup.data.candidates.map(c => c.id);
+  expect(lookup.data.candidateDigest).toBe(digest(candidateIds));
+  const run = await post(h, filters);
+  expect(run.data.targetCount).toBe(candidateIds.length);expect(run.data.targetDigest).toBe(lookup.data.candidateDigest);
+  // Direct selections: same size, different people → different fingerprints; order, case and duplicates do not matter.
+  const x = await post(h, {...filters, participantIds:[p2,p3]}), y = await post(h, {...filters, participantIds:[p3,p4]});
+  const z = await post(h, {...filters, participantIds:[p3.toUpperCase(),p2,p2]});
+  expect([x.data.targetCount,y.data.targetCount]).toEqual([2,2]);
+  expect(x.data.targetDigest).toBe(digest([p2,p3]));expect(y.data.targetDigest).toBe(digest([p3,p4]));
+  expect(x.data.targetDigest).not.toBe(y.data.targetDigest);expect(z.data.targetDigest).toBe(x.data.targetDigest);
+  // Zero selection keeps its meaning (0 people) with the empty-set fingerprint.
+  const zero = await post(h, {participantIds:[]});
+  expect(zero.data.targetCount).toBe(0);expect(zero.data.targetDigest).toBe(createHash('sha256').update('').digest('hex'));
+  // The legacy GET report carries no fingerprint; another organization's person is refused as before.
+  expect((await get(h)).data).not.toHaveProperty('targetDigest');
+  expect((await post(h, {participantIds:[foreign]})).status).toBe(403);
+  // A customer workspace fingerprints only its own people.
+  const scoped = await post(h, {}, `?companyId=${b}`), scopedLookup = await post(h, {}, `?companyId=${b}&view=candidates`);
+  expect(scoped.data.targetDigest).toBe(scopedLookup.data.candidateDigest);
+  expect(scopedLookup.data.candidates.map(c => c.id)).not.toContain(p1);
+});

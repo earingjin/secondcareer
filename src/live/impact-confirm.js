@@ -9,9 +9,14 @@ export function validImpact(kind,d){
   const i=d?.impact;if(!i||typeof i!=='object'||!keyOK(d.impactKey))return false;
   const usage=count(i.openPreDrafts)&&(count(i.openPostSessions)||unknown(i.openPostSessions))&&count(i.preSubmittedViaLinks);
   const people=['linkedParticipants','preSubmitted','postSubmitted','draftAssessments'].every(k=>count(i[k]))&&i.statisticsPreserved===true;
-  if(kind==='company')return people&&usage&&['projects','activeProjects','links','activeLinks'].every(k=>count(i[k]))&&
-    (i.managers===null||(!!i.managers&&count(i.managers.activeManagersWithAccess)&&count(i.managers.managersWithoutOtherActiveCompany)));
-  if(kind==='project')return people&&usage&&count(i.links)&&count(i.activeLinks);
+  const managers=i.managers===null||(!!i.managers&&count(i.managers.activeManagersWithAccess)&&count(i.managers.managersWithoutOtherActiveCompany));
+  // The mode must be the one asked for: a state that moved meanwhile (another administrator) never shows the other text.
+  if(kind==='company')return i.mode==='deactivate'&&people&&usage&&['projects','activeProjects','links','activeLinks'].every(k=>count(i[k]))&&managers;
+  if(kind==='company-reactivate')return i.mode==='reactivate'&&people&&managers&&
+    ['projects','activeProjects','endedActiveProjects','links','reopenLinks','reopenEndedLinks'].every(k=>count(i[k]));
+  if(kind==='project')return i.mode==='deactivate'&&people&&usage&&count(i.links)&&count(i.activeLinks);
+  if(kind==='project-reactivate')return i.mode==='reactivate'&&people&&typeof i.companyActive==='boolean'&&typeof i.projectEnded==='boolean'&&
+    ['links','reopenLinks','reopenEndedLinks'].every(k=>count(i[k]));
   if(kind==='link')return usage&&typeof i.active==='boolean'&&typeof i.lastActivePublicPre==='boolean'&&i.statisticsPreserved===true;
   if(kind==='manager')return count(i.companies)&&count(i.activeCompanies)&&i.dataPreserved===true&&typeof d.deleteAvailable==='boolean';
   return false;
@@ -29,6 +34,20 @@ export function impactText(kind,name,i){
       `· 작성 중 접수: 사전 ${i.openPreDrafts}건, ${post(i)}. 작성 중 응답의 사업 종료 처리 정책은 아직 정해지지 않았습니다. 접수를 완전히 끝내려면 링크도 비활성화해 주세요.`);
     if(i.managers)lines.push(`· 고객사 담당자 ${i.managers.activeManagersWithAccess}명이 재활성화 전까지 이 고객사 현황을 볼 수 없습니다(이 중 다른 활성 고객사가 없는 담당자 ${i.managers.managersWithoutOtherActiveCompany}명). 담당자의 다른 고객사 접근은 유지됩니다.`);
     lines.push('· 공용 링크 접수와 내부 관리자 통계는 유지되며, 같은 고객사의 새 계약은 재활성화 후 새 프로젝트로 등록합니다.');
+  }else if(kind==='company-reactivate'){
+    lines.push(`[고객사 재활성화 영향 확인] ${name}`,
+      `· 연결된 내담자 ${i.linkedParticipants}명의 분류·진단 결과·통계는 그대로입니다. 새 분류와 새 프로젝트 등록이 다시 가능해집니다.`,
+      `· 프로젝트 활성 ${i.activeProjects}개 / 전체 ${i.projects}개: 상태는 바뀌지 않습니다. 비활성 프로젝트는 따로 재활성화해야 열립니다.${i.endedActiveProjects?` 활성 프로젝트 중 ${i.endedActiveProjects}개는 종료일이 지났습니다.`:''}`,
+      `· 진단 링크 ${i.reopenLinks}개 / 전체 ${i.links}개가 재활성화 즉시 다시 접수를 받습니다(활성화·유효기간 안·프로젝트 활성 또는 고객사 링크).`);
+    if(i.reopenEndedLinks)lines.push(`· 주의: 이 중 ${i.reopenEndedLinks}개는 종료일이 지난 프로젝트의 링크입니다. 링크 상태는 자동으로 바뀌지 않으니 재활성화 후 진단 링크 관리의 "종료일 경과 링크 확인"에서 확인하고 필요하면 비활성화해 주세요.`);
+    if(i.managers)lines.push(`· 이 고객사에 권한이 있는 활성 고객사 담당자 ${i.managers.activeManagersWithAccess}명의 현황 조회가 다시 열립니다.`);
+    lines.push('· 같은 고객사의 새 계약은 재활성화 후 새 프로젝트와 새 링크로 등록해 주세요.');
+  }else if(kind==='project-reactivate'){
+    lines.push(`[프로젝트 재활성화 영향 확인] ${name}`,
+      `· 연결된 내담자 ${i.linkedParticipants}명의 분류·진단 결과·통계는 그대로입니다.`,
+      `· 진단 링크 ${i.reopenLinks}개 / 전체 ${i.links}개가 재활성화 즉시 다시 접수를 받습니다(활성화·유효기간 안).`);
+    if(i.projectEnded)lines.push(`· 주의: 이 프로젝트는 종료일이 지났습니다.${i.reopenEndedLinks?` 다시 열리는 링크 ${i.reopenEndedLinks}개는 자동으로 바뀌지 않으니 필요하면 진단 링크 관리에서 비활성화해 주세요.`:''} 새 사업이면 재활성화 대신 새 프로젝트를 등록해 주세요.`);
+    if(!i.companyActive)lines.push('· 고객사가 비활성 상태라 재활성화할 수 없습니다. 고객사를 먼저 재활성화해 주세요.');
   }else if(kind==='project'){
     lines.push(`[프로젝트 업무 종료(비활성화) 영향 확인] ${name}`,people(i),
       `· 진단 링크 사용 중 ${i.activeLinks}개 / 전체 ${i.links}개: 이 프로젝트 링크로 새 접수를 시작하거나 처음 제출할 수 없습니다. 링크의 연결 대상은 바뀌지 않습니다.`,
@@ -50,12 +69,13 @@ export function impactText(kind,name,i){
 
 // load() → impact response; execute(key) → result. Shows the counts, asks, executes; on IMPACT_CHANGED shows the
 // fresh counts and asks again (at most twice more). Returns null when the administrator cancels.
-export async function confirmImpact({kind,name,load,execute,ask=text=>window.confirm(text),question}){
+export async function confirmImpact({kind,name,load,execute,ask=text=>window.confirm(text),question,onConfirmed=()=>{}}){
   let d=await load();
   for(let round=0;round<3;round++){
     if(!validImpact(kind,d))throw Error('영향 범위를 확인하지 못했습니다. 다시 조회해 주세요.');
     const prefix=round?'영향 범위가 바뀌었습니다. 최신 내용을 다시 확인해 주세요.\n\n':'';
     if(!ask(prefix+impactText(kind,name,d.impact)+'\n\n'+question))return null;
+    onConfirmed(d.impact);
     try{return await execute(d.impactKey)}
     catch(error){if(error.code!=='IMPACT_CHANGED'||!error.data)throw error;d=error.data}
   }

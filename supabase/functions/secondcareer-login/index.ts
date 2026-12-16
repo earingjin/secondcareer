@@ -14,6 +14,10 @@ Deno.serve(async(req:Request)=>{
  const managerEmail=loginId.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(loginId);
  const legacyLogin=/^[a-z0-9][a-z0-9_-]{5,31}$/.test(loginId);
  if((!managerEmail&&!legacyLogin)||password.length<8||password.length>128)return fail();
+ // Email login exists only for client-company managers. While the feature is off (SECONDCAREER_COMPANY_MANAGER_ENABLED,
+ // default off) no lookup or sign-in is attempted and no token is issued. Checked before any account read, so the answer
+ // says nothing about whether the address belongs to an account.
+ if(managerEmail&&Deno.env.get("SECONDCAREER_COMPANY_MANAGER_ENABLED")!=="true")return out({error:"MANAGER_LOGIN_UNAVAILABLE"},503);
  const url=Deno.env.get("SUPABASE_URL"),secret=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),pub=Deno.env.get("SUPABASE_ANON_KEY");
  if(!url||!secret||!pub)return out({error:"SERVER_CONFIG"},503);
  const admin=createClient(url,secret,{auth:{persistSession:false,autoRefreshToken:false}});

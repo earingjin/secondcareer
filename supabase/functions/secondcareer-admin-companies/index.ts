@@ -96,11 +96,14 @@ export async function handleAdminCompanies(req: Request) {
     const body = await readBody(req), keys = Object.keys(body).filter(k => k !== 'expectedUpdatedAt' && k !== 'confirmedImpact');
     if (!keys.length || keys.some(k => ![...FIELDS,'status'].includes(k as any)) || typeof body.expectedUpdatedAt !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(body.expectedUpdatedAt) || !Number.isFinite(Date.parse(body.expectedUpdatedAt))) throw new APIError('INVALID_REQUEST');
     if (body.status !== undefined && !['active','inactive'].includes(body.status)) throw new APIError('INVALID_REQUEST');
-    // 6-C6: a deactivation may carry the impact the administrator confirmed. The counts are taken again here; when an
-    // important one changed, nothing is written and the fresh counts are returned for a new confirmation.
+    // 6-C6: a deactivation or reactivation may carry the impact the administrator confirmed. The counts are taken again
+    // here; when any shown one changed, nothing is written and the fresh counts are returned for a new confirmation.
+    // Without confirmedImpact the earlier request shape still works (compatibility); the screen always sends it.
     const confirmed = confirmedImpact(body);
     if (confirmed !== null) {
-      if (body.status !== 'inactive') throw new APIError('INVALID_REQUEST');
+      if (!['active','inactive'].includes(body.status)) throw new APIError('INVALID_REQUEST');
+      // The state already moved (another administrator, or a lost answer being retried): the confirmation is void.
+      if (body.status === previous.status) throw new APIError('COMPANY_CONFLICT', 409);
       // A row changed since the confirmation is refused below by the updated_at condition (COMPANY_CONFLICT).
       const fresh = await companyImpact(admin, org, previous);
       if (fresh.impactKey !== confirmed) return reply({error:'IMPACT_CHANGED', companyId:previous.id, status:previous.status, updatedAt:previous.updated_at, ...fresh}, 409);

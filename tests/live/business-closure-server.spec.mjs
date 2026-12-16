@@ -76,9 +76,16 @@ test('company deactivation: server impact counts, confirmed execution, data and 
   // Projects, links and classifications are kept as they are; only the existing inactive rules apply.
   expect(w.t.client_projects.filter(p=>p.company_id===w.A.id).every(p=>p.status==='active')).toBe(true);
   const after=await statistics(w);expect(after).toEqual(before);
-  // Bad requests: confirmation on a reactivation, malformed key, view with a write or without id.
-  for(const [body,method,query] of [[{status:'active',expectedUpdatedAt:ok.data.company.updated_at,confirmedImpact:'0'.repeat(32)},'PATCH','?id='+w.A.id],
-    [{status:'inactive',expectedUpdatedAt:w.B.updated_at,confirmedImpact:'xyz'},'PATCH','?id='+w.B.id],[null,'GET','?view=impact'],[{status:'inactive'},'PATCH','?id='+w.B.id+'&view=impact']])
+  // A confirmation for a state that already moved is void (lost answer retried, other administrator): nothing is written.
+  const repeat=await w.h.call(w.h.companies.handleAdminCompanies,ids.admin,{status:'inactive',expectedUpdatedAt:ok.data.company.updated_at,confirmedImpact:stale.data.impactKey},'PATCH',U+'?id='+w.A.id);
+  expect(repeat.status).toBe(409);expect(repeat.data.error).toBe('COMPANY_CONFLICT');
+  // A reactivation confirmed with another key gets the reactivation counts back instead of a write.
+  const wrong=await w.h.call(w.h.companies.handleAdminCompanies,ids.admin,{status:'active',expectedUpdatedAt:ok.data.company.updated_at,confirmedImpact:'0'.repeat(32)},'PATCH',U+'?id='+w.A.id);
+  expect(wrong.status).toBe(409);expect(wrong.data).toMatchObject({error:'IMPACT_CHANGED',impact:{mode:'reactivate'}});
+  expect(w.t.client_companies.find(c=>c.id===w.A.id).status).toBe('inactive');
+  // Bad requests: malformed key, confirmation without a status change, view with a write or without id.
+  for(const [body,method,query] of [[{status:'inactive',expectedUpdatedAt:w.B.updated_at,confirmedImpact:'xyz'},'PATCH','?id='+w.B.id],
+    [{name:'다른 이름',expectedUpdatedAt:w.B.updated_at,confirmedImpact:'0'.repeat(32)},'PATCH','?id='+w.B.id],[null,'GET','?view=impact'],[{status:'inactive'},'PATCH','?id='+w.B.id+'&view=impact']])
     expect((await w.h.call(w.h.companies.handleAdminCompanies,ids.admin,body,method,U+query)).status).toBe(400);
   // Other roles and other organizations never see impact counts.
   for(const actor of [ids.counselor,ids.participant,ids.other])expect((await w.h.call(w.h.companies.handleAdminCompanies,actor,null,'GET',U+'?id='+w.B.id+'&view=impact')).status).toBe(403);
@@ -126,6 +133,72 @@ test('project and link deactivation: separated yearly projects/links, last publi
   expect(await statistics(w)).toEqual(before);
 });
 
+test('6-C6 follow-up reactivation: reopening and ended-project links are counted, nothing changes in bulk, changed counts are confirmed again',async()=>{
+  const w=await world(),before=await statistics(w),links=()=>structuredClone(w.t.public_intake_links);
+  const d=await companyImpact(w,w.A.id);
+  await w.h.call(w.h.companies.handleAdminCompanies,ids.admin,{status:'inactive',expectedUpdatedAt:w.A.updated_at,confirmedImpact:d.data.impactKey},'PATCH',U+'?id='+w.A.id);
+  const kept=links();
+  // P25 ended on 2025-12-31 (KST today is later), P26 runs through 2026-12-31. Both stay active while the company is closed.
+  const r=await companyImpact(w,w.A.id);expect(r.status).toBe(200);
+  expect(r.data.impact).toMatchObject({mode:'reactivate',linkedParticipants:5,projects:2,activeProjects:2,endedActiveProjects:1,links:3,reopenLinks:2,reopenEndedLinks:1,
+    managers:{activeManagersWithAccess:0,managersWithoutOtherActiveCompany:0}});
+  expect(r.data.impact).not.toHaveProperty('activeLinks');
+  // The management list flags the ended-project link for the check route (projectEndDate), with no state change.
+  const list=(await w.h.call(w.h.publicIntakeLinks.handleAdminPublicIntakeLinks,ids.admin,null,'GET',U+'?view=management')).data;
+  expect(list.links.find(l=>l.id===w.L25.id)).toMatchObject({enabled:true,companyActive:false,projectEndDate:'2025-12-31'});
+  expect(list.links.find(l=>l.id===w.LP.id).projectEndDate).toBeNull();
+  // Someone disables the ended link meanwhile: the confirmed reactivation is refused with the fresh counts, nothing is written.
+  const l25=w.t.public_intake_links.find(l=>l.id===w.L25.id);
+  const off=await w.h.call(w.h.publicIntakeLinks.handleAdminPublicIntakeLinks,ids.admin,{linkId:w.L25.id,expectedUpdatedAt:list.links.find(l=>l.id===w.L25.id).updatedAt,enabled:false},'PATCH',U);
+  expect(off.status).toBe(200);
+  const a=w.t.client_companies.find(c=>c.id===w.A.id);
+  const stale=await w.h.call(w.h.companies.handleAdminCompanies,ids.admin,{status:'active',expectedUpdatedAt:a.updated_at,confirmedImpact:r.data.impactKey},'PATCH',U+'?id='+w.A.id);
+  expect(stale.status).toBe(409);expect(stale.data).toMatchObject({error:'IMPACT_CHANGED',impact:{mode:'reactivate',reopenLinks:1,reopenEndedLinks:0}});
+  expect(a.status).toBe('inactive');
+  const ok=await w.h.call(w.h.companies.handleAdminCompanies,ids.admin,{status:'active',expectedUpdatedAt:a.updated_at,confirmedImpact:stale.data.impactKey},'PATCH',U+'?id='+w.A.id);
+  expect(ok.status).toBe(200);expect(ok.data.company.status).toBe('active');
+  // Only the link the administrator changed differs; projects and every other link keep their state.
+  expect(links().filter(l=>l.id!==w.L25.id)).toEqual(kept.filter(l=>l.id!==w.L25.id));expect(l25.enabled).toBe(false);
+  expect(w.t.client_projects.filter(p=>p.company_id===w.A.id).every(p=>p.status==='active')).toBe(true);
+  // Project reactivation: an ended project reports its reopening links; the company must be active.
+  const on=await w.h.call(w.h.publicIntakeLinks.handleAdminPublicIntakeLinks,ids.admin,{linkId:w.L25.id,expectedUpdatedAt:off.data.link.updatedAt,enabled:true},'PATCH',U);expect(on.status).toBe(200);
+  const p25=w.t.client_projects.find(p=>p.id===w.P25.id),pd=await projectImpact(w,w.P25.id);
+  expect((await w.h.call(w.h.projects.handleAdminProjects,ids.admin,{status:'inactive',expectedUpdatedAt:p25.updated_at,confirmedImpact:pd.data.impactKey},'PATCH',U+'?id='+w.P25.id)).status).toBe(200);
+  const pr=await projectImpact(w,w.P25.id);
+  expect(pr.data.impact).toMatchObject({mode:'reactivate',companyActive:true,projectEnded:true,links:1,reopenLinks:1,reopenEndedLinks:1,linkedParticipants:2});
+  const p26=await projectImpact(w,w.P26.id);expect(p26.data.impact.mode).toBe('deactivate');
+  const back=await w.h.call(w.h.projects.handleAdminProjects,ids.admin,{status:'active',expectedUpdatedAt:p25.updated_at,confirmedImpact:pr.data.impactKey},'PATCH',U+'?id='+w.P25.id);
+  expect(back.status).toBe(200);expect(back.data.project.status).toBe('active');
+  // Statistics, classifications and stored assessments are unchanged throughout.
+  expect(await statistics(w)).toEqual(before);
+});
+
+test('company-manager feature off (default): login, existing token, issuance, grant, status, impact and direct APIs are closed',async()=>{
+  const w=await world(),issue=await managers(w),m=await issue(w.A.id,'flag@example.invalid');
+  expect((await w.h.call(w.h.login,null,{loginId:'flag@example.invalid',password:'Changed-manager-123!'})).status).toBe(200);
+  w.h.state.managerEnabled=false;
+  // No token is issued: the e-mail login is refused before any account read, also for an unknown address.
+  for(const loginId of ['flag@example.invalid','nobody@example.invalid']){
+    const r=await w.h.call(w.h.login,null,{loginId,password:'Changed-manager-123!'});
+    expect(r.status).toBe(503);expect(r.data).toEqual({error:'MANAGER_LOGIN_UNAVAILABLE'});
+  }
+  // Other roles keep their login.
+  expect((await w.h.call(w.h.login,null,{loginId:'admin01',password:'Fixture-password-123!'})).status).toBe(200);
+  // A token issued earlier is refused by every manager API.
+  for(const r of [await ctx(w,m.managerId),await progress(w,m.managerId,w.A.id),await w.h.call(w.h.account.handleAccount,m.managerId),
+    await w.h.call(w.h.manager.handleCompanyManager,m.managerId,{action:'change-password',password:'Another-manager-123!'})])expect([403,503]).toContain(r.status);
+  // Administrator management is closed: list, impact, issuance, grant, status and deletion; nothing is written.
+  const snapshot=structuredClone({a:w.t.company_manager_accounts,b:w.t.company_manager_access,c:w.t.company_manager_registration_requests});
+  for(const [body,query] of [[null,''],[null,'&view=impact&managerId='+m.managerId],[null,'&view=available'],
+    [{name:'새 담당',email:'new@example.invalid',phone:'01000000000',requestId:randomUUID()},''],[{action:'grant',managerId:m.managerId},''],
+    [{action:'status',managerId:m.managerId,status:'suspended'},''],[{action:'delete',managerId:m.managerId,requestId:randomUUID(),expectedStatus:'active',confirmedImpact:'0'.repeat(32)},'']]){
+    const r=await adminM(w,w.B.id,body,body?(body.action?'PATCH':'POST'):'GET',query);expect(r.status).toBe(503);expect(r.data.error).toBe('MANAGER_NOT_CONFIGURED');
+  }
+  expect({a:w.t.company_manager_accounts,b:w.t.company_manager_access,c:w.t.company_manager_registration_requests}).toEqual(snapshot);
+  // Company impact does not read manager tables while the feature is off.
+  expect((await companyImpact(w,w.A.id)).data.impact.managers).toBeNull();
+});
+
 async function managers(w){
   const issue=async(companyId,email)=>{
     const r=await w.h.call(w.h.managers.handleAdminCompanyManagers,ids.admin,{name:'합성 담당자',email,phone:'01000000000',requestId:randomUUID()},'POST',U+'?companyId='+companyId);
@@ -171,8 +244,12 @@ test('manager deletion is closed until the c06 SQL exists; then it revokes every
   const tokenBefore=m.managerId;
   // Not applied: list and impact say unavailable, deletion answers 503 and changes nothing.
   expect((await adminM(w,w.A.id)).data.deleteAvailable).toBe(false);
-  const closed=await adminM(w,w.A.id,{action:'delete',managerId:m.managerId,requestId:randomUUID(),expectedStatus:'active'});
+  const early=await adminM(w,w.A.id,null,'GET','&view=impact&managerId='+m.managerId);expect(early.data.deleteAvailable).toBe(false);
+  const closed=await adminM(w,w.A.id,{action:'delete',managerId:m.managerId,requestId:randomUUID(),expectedStatus:'active',confirmedImpact:early.data.impactKey});
   expect(closed.status).toBe(503);expect(closed.data.error).toBe('MANAGER_DELETE_UNAVAILABLE');
+  // The irreversible path never skips the impact confirmation (6-C6 follow-up), with or without the DB change.
+  const skipped=await adminM(w,w.A.id,{action:'delete',managerId:m.managerId,requestId:randomUUID(),expectedStatus:'active'});
+  expect(skipped.status).toBe(400);expect(skipped.data.error).toBe('IMPACT_CONFIRMATION_REQUIRED');
   expect(w.t.company_manager_accounts.find(a=>a.user_id===m.managerId).status).toBe('active');
   w.h.state.managerDeleteApplied=true;
   const before=await statistics(w),snapshot=structuredClone({access:w.t.company_manager_access,lookup:w.t.server_login_lookup,profiles:w.t.user_profiles,requests:w.t.company_manager_registration_requests});
@@ -186,7 +263,9 @@ test('manager deletion is closed until the c06 SQL exists; then it revokes every
   expect(changed.status).toBe(409);expect(changed.data).toMatchObject({error:'IMPACT_CHANGED',impact:{companies:2,activeCompanies:1}});
   expect(w.t.company_manager_access_events).toHaveLength(0);
   // Stale expected status, other organization's admin and other roles are refused.
-  expect((await adminM(w,w.A.id,{action:'delete',managerId:m.managerId,requestId:randomUUID(),expectedStatus:'suspended'})).data.error).toBe('MANAGER_STATUS_CONFLICT');
+  expect((await adminM(w,w.A.id,{action:'delete',managerId:m.managerId,requestId:randomUUID(),expectedStatus:'suspended',confirmedImpact:changed.data.impactKey})).data.error).toBe('MANAGER_STATUS_CONFLICT');
+  expect((await adminM(w,w.A.id,{action:'delete',managerId:m.managerId,requestId:randomUUID(),expectedStatus:'active'})).data.error).toBe('IMPACT_CONFIRMATION_REQUIRED');
+  expect(w.t.company_manager_access_events).toHaveLength(0);
   expect((await w.h.call(w.h.managers.handleAdminCompanyManagers,ids.counselor,{action:'delete',managerId:m.managerId,requestId:randomUUID(),expectedStatus:'active'},'PATCH',U+'?companyId='+w.A.id)).status).toBe(403);
   expect((await w.h.call(w.h.managers.handleAdminCompanyManagers,m.managerId,{action:'delete',managerId:other.managerId,requestId:randomUUID(),expectedStatus:'active'},'PATCH',U+'?companyId='+w.A.id)).status).toBe(403);
   // Response lost: the same request returns the same result, once.
@@ -198,8 +277,9 @@ test('manager deletion is closed until the c06 SQL exists; then it revokes every
   expect(w.t.company_manager_access_events).toHaveLength(1);
   expect(Object.keys(w.t.company_manager_access_events[0]).sort()).toEqual(['actor_id','after_status','before_status','changed_at','manager_user_id','organization_id','request_id']);
   // A different request on the deleted account is denied; reuse of the request id with other content conflicts.
-  expect((await adminM(w,w.A.id,{action:'delete',managerId:m.managerId,requestId:randomUUID(),expectedStatus:'active'})).data.error).toBe('MANAGER_STATUS_DENIED');
-  expect((await adminM(w,w.A.id,{action:'delete',managerId:other.managerId,requestId,expectedStatus:'active'})).data.error).toBe('MANAGER_STATUS_CONFLICT');
+  expect((await adminM(w,w.A.id,{action:'delete',managerId:m.managerId,requestId:randomUUID(),expectedStatus:'active',confirmedImpact:'0'.repeat(32)})).data.error).toBe('MANAGER_STATUS_DENIED');
+  const otherKey=(await adminM(w,w.A.id,null,'GET','&view=impact&managerId='+other.managerId)).data.impactKey;
+  expect((await adminM(w,w.A.id,{action:'delete',managerId:other.managerId,requestId,expectedStatus:'active',confirmedImpact:otherKey})).data.error).toBe('MANAGER_STATUS_CONFLICT');
   // Login, the existing token, direct API calls, reactivation, new grants and revocation are all refused.
   expect((await w.h.call(w.h.login,null,{loginId:'delete@example.invalid',password:'Changed-manager-123!'})).status).toBe(401);
   expect((await w.h.call(w.h.login,null,{loginId:'keep@example.invalid',password:'Changed-manager-123!'})).status).toBe(200);
@@ -228,7 +308,8 @@ test('manager deletion is closed until the c06 SQL exists; then it revokes every
 
 test('concurrent and duplicate deletions record one event; a grant racing a deletion never leaves usable access',async()=>{
   const w=await world(),issue=await managers(w),m=await issue(w.A.id,'race@example.invalid');w.h.state.managerDeleteApplied=true;
-  const requestId=randomUUID(),body={action:'delete',managerId:m.managerId,requestId,expectedStatus:'active'};
+  const key=async id=>(await adminM(w,w.A.id,null,'GET','&view=impact&managerId='+id)).data.impactKey;
+  const requestId=randomUUID(),body={action:'delete',managerId:m.managerId,requestId,expectedStatus:'active',confirmedImpact:await key(m.managerId)};
   const results=await Promise.all([adminM(w,w.A.id,body),adminM(w,w.A.id,body),adminM(w,w.A.id,{...body,requestId:randomUUID()})]);
   expect(results.filter(r=>r.status===200).length).toBeGreaterThanOrEqual(2);
   expect(results.every(r=>r.status===200||['MANAGER_STATUS_DENIED','MANAGER_STATUS_CONFLICT'].includes(r.data.error))).toBe(true);
@@ -237,7 +318,7 @@ test('concurrent and duplicate deletions record one event; a grant racing a dele
   expect(g.data.error).toBe('MANAGER_DELETED');expect((await ctx(w,m.managerId)).status).toBe(403);
   // A DB failure during deletion reports an unknown outcome and writes nothing.
   const n=await issue(w.A.id,'fail@example.invalid');w.h.state.failManagerDelete=true;
-  expect((await adminM(w,w.A.id,{action:'delete',managerId:n.managerId,requestId:randomUUID(),expectedStatus:'active'})).data.error).toBe('MANAGER_OUTCOME_UNKNOWN');
+  expect((await adminM(w,w.A.id,{action:'delete',managerId:n.managerId,requestId:randomUUID(),expectedStatus:'active',confirmedImpact:await key(n.managerId)})).data.error).toBe('MANAGER_OUTCOME_UNKNOWN');
   expect(w.t.company_manager_accounts.find(a=>a.user_id===n.managerId).status).toBe('active');
 });
 

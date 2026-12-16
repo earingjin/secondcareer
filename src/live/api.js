@@ -112,7 +112,7 @@ export function createAPI(onExpired,env=runtimeEnv()){
       }
       if(path.startsWith('/functions/v1/secondcareer-admin-company-managers')&&response.status!==401){
         const errors={MANAGER_ALREADY_REQUESTED:'이미 발급 요청된 이메일입니다. 재발급하지 말고 처리 결과를 확인해 주세요.',MANAGER_NOT_CONFIGURED:'담당자 계정 연동 검증 전에는 사용할 수 없습니다.',INVALID_REQUEST:'담당자 이름·이메일·연락처를 확인해 주세요.',FORBIDDEN:'고객사 담당자를 관리할 권한이 없습니다.',
-          MANAGER_DELETE_UNAVAILABLE:'담당자 계정 삭제는 DB 적용·검증 후 사용할 수 있습니다. 계정은 변경하지 않았습니다.',MANAGER_DELETED:'삭제된 담당자 계정은 재활성화하거나 권한을 변경할 수 없습니다.',MANAGER_STATUS_CONFLICT:'다른 변경이 먼저 반영되었습니다. 담당자 목록을 다시 조회해 주세요.',MANAGER_STATUS_DENIED:'이미 삭제된 계정입니다. 목록을 다시 조회해 주세요.',IMPACT_CHANGED:'영향 범위가 바뀌어 삭제하지 않았습니다. 최신 내용을 확인해 주세요.',MANAGER_OUTCOME_UNKNOWN:'처리 결과를 확인하지 못했습니다. 같은 요청으로 다시 확인해 주세요.'};
+          MANAGER_DELETE_UNAVAILABLE:'담당자 계정 삭제는 DB 적용·검증 후 사용할 수 있습니다. 계정은 변경하지 않았습니다.',MANAGER_DELETED:'삭제된 담당자 계정은 재활성화하거나 권한을 변경할 수 없습니다.',MANAGER_STATUS_CONFLICT:'다른 변경이 먼저 반영되었습니다. 담당자 목록을 다시 조회해 주세요.',MANAGER_STATUS_DENIED:'이미 삭제된 계정입니다. 목록을 다시 조회해 주세요.',IMPACT_CHANGED:'영향 범위가 바뀌어 삭제하지 않았습니다. 최신 내용을 확인해 주세요.',IMPACT_CONFIRMATION_REQUIRED:'영향 범위를 확인한 뒤에만 삭제할 수 있습니다. 계정은 변경하지 않았습니다.',MANAGER_OUTCOME_UNKNOWN:'처리 결과를 확인하지 못했습니다. 같은 요청으로 다시 확인해 주세요.'};
         throw Object.assign(Error(errors[data?.error]||'담당자 처리 결과 미확인: 다시 발급하지 말고 관리자에게 확인해 주세요.'),{code:data?.error,data});
       }
       if(body?.action==='post-approve'&&response.status!==401){
@@ -130,7 +130,7 @@ export function createAPI(onExpired,env=runtimeEnv()){
         if(response.status!==401)throw Error(submitMessages[response.status]||'제출하지 못했습니다. 제출 여부를 확인한 뒤 다시 시도해 주세요.');
       }
       const messages={401:'아이디 또는 비밀번호를 확인해 주세요.',403:'이 작업에 대한 권한이 없습니다.',409:'다른 저장 또는 제출이 먼저 반영되었습니다. 새로 조회해 주세요.',429:'로그인 시도가 많습니다. 잠시 후 다시 시도해 주세요.'};
-      const errors={INVALID_PASSWORD:'새 비밀번호는 12~128자로 입력해 주세요.',PASSWORD_UPDATE_FAILED:'비밀번호 변경을 확인하지 못했습니다. 다시 로그인해 상태를 확인해 주세요.',PASSWORD_CHANGE_REQUIRED:'먼저 임시 비밀번호를 변경해 주세요.',INVALID_ASSESSMENT_URL:'올바른 HTTPS 진단 접속 주소를 입력해 주세요. 주소는 https://로 시작해야 합니다.',ORGANIZATION_UPDATE_FAILED:'진단 접속 주소를 저장하지 못했습니다.'};
+      const errors={MANAGER_LOGIN_UNAVAILABLE:'고객사 담당자 로그인은 현재 사용할 수 없습니다.',INVALID_PASSWORD:'새 비밀번호는 12~128자로 입력해 주세요.',PASSWORD_UPDATE_FAILED:'비밀번호 변경을 확인하지 못했습니다. 다시 로그인해 상태를 확인해 주세요.',PASSWORD_CHANGE_REQUIRED:'먼저 임시 비밀번호를 변경해 주세요.',INVALID_ASSESSMENT_URL:'올바른 HTTPS 진단 접속 주소를 입력해 주세요. 주소는 https://로 시작해야 합니다.',ORGANIZATION_UPDATE_FAILED:'진단 접속 주소를 저장하지 못했습니다.'};
       throw Object.assign(Error(errors[data?.error]||messages[response.status]||'처리 결과를 확인하지 못했습니다. 관리자에게 확인해 주세요.'),{status:response.status});
     }
     return data;

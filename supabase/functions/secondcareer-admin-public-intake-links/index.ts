@@ -99,7 +99,9 @@ async function managementList(admin: any, organizationId: string) {
     return {
       ...link,
       companyName: company?.name ?? null, companyActive: company ? company.status === 'active' : null,
-      projectName: project?.name ?? null, projectActive: project ? project.status === 'active' : null
+      projectName: project?.name ?? null, projectActive: project ? project.status === 'active' : null,
+      // 6-C6 follow-up: lets the screen find links of a project whose end date passed (kept open or reopened by a reactivation).
+      projectEndDate: project ? projectDate(project.end_date) : null
     };
   });
   const activeCompanies = companyRows.filter(c => c.status === 'active' && typeof c.name === 'string' && c.name);

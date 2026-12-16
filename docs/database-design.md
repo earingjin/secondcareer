@@ -18,7 +18,7 @@
 | 상담사 발급 예약·완료 RPC | `counselor-registration.sql` | 제안 파일은 맨 앞에서 중단되는 검토 전용. 2026-12-14 실제 서버 검증에서 발급이 동작했으므로 해당 표·RPC는 테스트 환경에 존재하는 것으로 보이나 이 문서에는 본문 근거가 없다(C-01 적용 전 preflight로 확인) |
 | C-01 상담사 개인정보 | `c01-counselor-details.sql`(+ 복구 `c01-counselor-details.rollback.sql`, 점검 `checks/c01-counselor-details-*.sql`) | **적용 완료(2026-12-15, 6-C2-2, 사용자·검수 쪽 실행)**. 마이그레이션 `20261215075105 c01_counselor_details`. 첫 시도 `20981bc`는 42601로 전체 롤백, `3544716`로 성공 |
 | C-02 상담사 기본정보 수정 RPC | `c02-counselor-profile-update.sql`(+ 복구 `c02-counselor-profile-update.rollback.sql`, 점검 `checks/c02-counselor-profile-update-verify.sql`) | **적용 완료(2026-12-15, 사용자·검수 쪽 실행)**. 마이그레이션 `20261215085409`, 적용·롤백 검증 완료(사용자 전달; 개발 에이전트는 DB를 변경하지 않았다). 함수가 없으면 기본정보 수정은 닫힌다(`COUNSELOR_NOT_CONFIGURED`). 실제 Auth 통합 검증은 미완료 |
-| C-06 고객사 담당자 계정 삭제 | `c06-company-manager-deletion.sql`(+ 복구 `c06-company-manager-deletion.rollback.sql`, 점검 `checks/c06-company-manager-deletion-verify.sql`) | **작성·미적용(2026-12-16, 6-C6)**. 적용 전에는 Edge가 RPC 부재를 확인해 삭제 기능을 닫는다(503 `MANAGER_DELETE_UNAVAILABLE`) |
+| C-06 고객사 담당자 계정 삭제 | `c06-company-manager-deletion.sql`(+ 복구 `c06-company-manager-deletion.rollback.sql`, 점검 `checks/c06-company-manager-deletion-verify.sql`) | **작성·미적용(2026-12-16, 6-C6, 커밋 `98ceff6`). 고객사 담당자 기능 보류 결정(2026-12-16)으로 실제 적용도 보류**(재개 시 별도 승인). 적용 전에는 Edge가 RPC 부재를 확인해 삭제 기능을 닫는다(503 `MANAGER_DELETE_UNAVAILABLE`) |
 | C-03 상담사 임시 비밀번호 조회 | `c03-counselor-temp-password.sql`(+ 복구 `c03-counselor-temp-password.rollback.sql`, 점검 `checks/c03-counselor-temp-password-verify.sql`) | **DB 적용·검증 완료(`20261215094208`, 사용자 전달)**. Secret Base64 설정 오류 해결 및 계정 관리 Edge v23·상담사 관리 Edge v21 배포가 전달됐다. 검증 SQL의 `SELECT 1` 기대값 수정과 실제 사용자 통합 검증은 남아 있다. |
 
 b01 읽기 전용 대조(사용자 전달): 함수 4종 본문 MD5, SECURITY INVOKER·빈 search_path·service_role만 실행, 제한 정책 2종, 신규 테이블 4종 RLS, 활성화 차단 제약 유지, 활성 사후 링크 0건이 일치했다. `post_link_events`에 남았던 service_role 과다 권한은 b01에 회수를 반영했고 4종 최소 권한 재검증을 통과했다. 매칭·제한·잠금 동작의 검증 범위는 `post-identity-link.md`를 따른다.
@@ -105,7 +105,7 @@ b01 읽기 전용 대조(사용자 전달): 함수 4종 본문 MD5, SECURITY INV
 - **검증 SQL 후속** — `checks/c03-counselor-temp-password-verify.sql`의 `service_role` 대상 `SELECT 1 FROM public.counselor_temp_passwords`는 허용이 기대된다. 허용된 메타데이터 열 조회, 테이블 수준 SELECT 권한 부재, `cipher`·`nonce`·`key_version`의 개별 직접 조회 거부, 일반 역할 차단과 쓰기 차단은 각각 확인한다. 저장소 검증문의 기대값을 수정하고 격리 환경에서 롤백 검증을 재실행할 계획이다. [PostgreSQL 권한 검사 코드](https://doxygen.postgresql.org/execMain_8c_source.html#l00704)
 - **확인 범위** — DB 적용·검증과 두 Edge 배포 및 Secret 오류 해결은 사용자 전달 근거다. 6-D/E 실제 Auth 사용자 통합, 프런트 배포본 연동, Deno 타입 검사 및 STEP 7 동시성·운영 검증은 남아 있다.
 
-## C-06 고객사 담당자 계정 삭제 (6-C6, 작성·미적용)
+## C-06 고객사 담당자 계정 삭제 (6-C6, 작성·미적용, 담당자 기능 보류로 적용 보류)
 
 삭제는 접근권한 회수이며 행을 지우지 않는다. 근거 정책은 `requirements.md` 10.4·REQ-A-003, 설계는 `step6-workflow.md` 3.1이다.
 - **상태:** `company_manager_accounts_status_check`를 `active·suspended·deleted`로 바꾼다. preflight는 표 존재, C-06 객체 부재, 현재 CHECK가 정확히 `active·suspended`인지, 실행 역할(superuser 또는 bypassrls)을 확인하고 하나라도 다르면 DDL 전에 중단한다.

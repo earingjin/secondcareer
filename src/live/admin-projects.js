@@ -113,16 +113,20 @@ export function createAdminProjects({api,canUse}){
   }
   async function save(id,body,name=null){
     await operate(async run=>{
-      // 6-C6: a deactivation (business end) shows the server's impact counts first and sends the confirmed impact.
-      const result=body.status==='inactive'
-        ?await confirmImpact({kind:'project',name,load:()=>api.projectImpact(id),execute:key=>api.saveProject(id,{...body,confirmedImpact:key}),question:'프로젝트를 비활성화(업무 종료)하시겠습니까?'})
+      // 6-C6: a deactivation (business end) and a reactivation show the server's impact counts first and send the
+      // confirmed impact. Other edits (name, dates, PM) are saved as before.
+      const off=body.status==='inactive';let reopenEnded=0;
+      const result=body.status
+        ?await confirmImpact({kind:off?'project':'project-reactivate',name,load:()=>api.projectImpact(id),execute:key=>api.saveProject(id,{...body,confirmedImpact:key}),
+          question:off?'프로젝트를 비활성화(업무 종료)하시겠습니까?':'프로젝트를 재활성화하시겠습니까?',onConfirmed:i=>{reopenEnded=i.reopenEndedLinks||0}})
         :await api.saveProject(id,body);
       if(!current(run))return;
-      if(result===null){state.message='프로젝트 비활성화를 취소했습니다. 변경한 내용은 없습니다.';return}
+      if(result===null){state.message=`프로젝트 ${off?'비활성화':'재활성화'}를 취소했습니다. 변경한 내용은 없습니다.`;return}
       if(!detailOK(result?.project,company.id)||(id&&result.project.id!==id)||(body.status&&result.project.status!==body.status)){
         throw Error('프로젝트 저장 결과를 확인하지 못했습니다. 목록을 다시 조회해 주세요.');
       }
-      state.detail=result.project;state.form=values(result.project);state.data=null;state.message='프로젝트를 저장했습니다.';
+      state.detail=result.project;state.form=values(result.project);state.data=null;
+      state.message='프로젝트를 저장했습니다.'+(reopenEnded?` 종료일이 지난 이 프로젝트의 링크 ${reopenEnded}개가 다시 접수를 받습니다. 진단 링크 관리의 "종료일 경과 링크 확인"에서 확인해 주세요.`:'');
       try{await load(run,{...state.query,page:1})}
       catch{if(current(run))state.message='프로젝트는 저장했지만 목록을 불러오지 못했습니다. 목록을 다시 조회해 주세요.'}
     });

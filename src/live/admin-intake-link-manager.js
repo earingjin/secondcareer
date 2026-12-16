@@ -29,6 +29,12 @@ export function defaultLinkName({phase,scope,company,project}){
   return parts.filter(Boolean).join(' ').slice(0,200);
 }
 const todayKst=()=>new Date(Date.now()+KST_OFFSET).toISOString().slice(0,10);
+// 6-C6 follow-up: an enabled pre link within its validity whose project end date (KST) passed. It accepts now, or will
+// again as soon as its company/project is reactivated. Only shown for a check; nothing is changed automatically.
+export function endedProjectLink(link,now,today=new Date(now+KST_OFFSET).toISOString().slice(0,10)){
+  return link.phase==='pre'&&link.enabled&&(link.expiresAt===null||Date.parse(link.expiresAt)>now)&&
+    typeof link.projectEndDate==='string'&&link.projectEndDate<today;
+}
 
 // A chosen end date means "through that day": expiry is the next day 00:00 KST (exclusive).
 export function endDateToExpiry(value){
@@ -116,7 +122,7 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
   function endHint(){
     const project=form.scope==='project'&&state().data?.projects.find(p=>p.id===form.projectId);
     if(!project?.endDate)return '';
-    if(project.endDate<todayKst())return `<p class="hintline" data-intake-end-default>프로젝트 종료일(${esc(project.endDate)})이 지나 기본 유효기간을 채우지 않았습니다.</p>`;
+    if(project.endDate<todayKst())return `<p class="hintline" data-intake-end-default>프로젝트 종료일(${esc(project.endDate)})이 지나 기본 유효기간을 채우지 않았습니다. 종료일을 지정하지 않으면 무기한 링크가 되므로 생성 전에 한 번 더 확인합니다. 새 사업이면 새 프로젝트를 등록해 주세요.</p>`;
     return form.endTouched?'':`<p class="hintline" data-intake-end-default>프로젝트 종료일(${esc(project.endDate)})을 기본 유효기간으로 채웠습니다. 수정할 수 있습니다.</p>`;
   }
   function renderForm(){
@@ -225,12 +231,16 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
     const scoped=data.links.filter(link=>(filter.company==='all'||(filter.company==='public'?link.companyId===null:link.companyId===filter.company))&&matches(link,needle));
     const counts=Object.fromEntries(LINK_FILTERS.map(([key])=>[key,key==='all'?scoped.length:scoped.filter(link=>linkCategory(link,now)===key).length]));
     const fresh=justCreated&&data.links.find(link=>link.id===justCreated);
-    const shown=scoped.filter(link=>(filter.status==='all'||linkCategory(link,now)===filter.status)&&link!==fresh)
+    const today=new Date(now+KST_OFFSET).toISOString().slice(0,10),ended=scoped.filter(link=>endedProjectLink(link,now,today)).length;
+    const shown=scoped.filter(link=>(filter.status==='all'||(filter.status==='ended'?endedProjectLink(link,now,today):linkCategory(link,now)===filter.status))&&link!==fresh)
       .sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)||(a.id<b.id?-1:1));
     const pages=Math.max(1,Math.ceil(shown.length/PAGE_SIZE));filter.page=Math.min(Math.max(1,filter.page),pages);
     const page=shown.slice((filter.page-1)*PAGE_SIZE,filter.page*PAGE_SIZE);
     const statusBar=`<div class="acts" data-intake-status-filter role="group" aria-label="링크 상태">${LINK_FILTERS.map(([key,label])=>
-      `<button type="button" class="btn ${filter.status===key?'':'ghost'} sm" data-intake-filter-status="${key}" aria-pressed="${filter.status===key}">${label} ${counts[key]}</button>`).join('')}</div>`;
+      `<button type="button" class="btn ${filter.status===key?'':'ghost'} sm" data-intake-filter-status="${key}" aria-pressed="${filter.status===key}">${label} ${counts[key]}</button>`).join('')}</div>`+
+      // Ended-project links: a check route, not a bulk action. Each link is deactivated one by one after its own impact check.
+      (ended||filter.status==='ended'?`<p class="hintline" data-intake-ended-notice>프로젝트 종료일이 지났지만 활성화·유효기간 안인 링크 ${ended}개가 있습니다. 고객사·프로젝트가 활성이면 지금 접수되고, 비활성이면 재활성화하는 즉시 다시 접수됩니다. 자동으로 바뀌지 않으니 확인한 뒤 필요하면 비활성화해 주세요.
+        <button type="button" class="btn ${filter.status==='ended'?'':'ghost'} sm" data-intake-filter-status="ended" aria-pressed="${filter.status==='ended'}">종료일 경과 링크 확인 ${ended}</button></p>`:'');
     const pager=shown.length>PAGE_SIZE?`<div class="acts" data-intake-pager><button type="button" class="btn ghost sm" data-intake-page="prev" ${filter.page<=1?'disabled':''}>이전</button>
       <span class="hintline" data-intake-page-label>${filter.page} / ${pages} 페이지 (${shown.length}개)</span>
       <button type="button" class="btn ghost sm" data-intake-page="next" ${filter.page>=pages?'disabled':''}>다음</button></div>`:'';
@@ -338,6 +348,13 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
     if(!pending){
       const result=buildCreate();
       if(result.error){setNote(result.error);renderForm();return}
+      // A project whose end date passed never gets an unlimited link silently: no default is filled, and an unlimited
+      // choice is confirmed separately (6-C6 follow-up). Cancelling creates nothing.
+      const project=form.scope==='project'&&state().data.projects.find(p=>p.id===result.value.projectId);
+      if(project?.endDate&&project.endDate<todayKst()&&result.value.expiresAt===null&&
+        !window.confirm(`[종료일이 지난 프로젝트의 무기한 링크 확인] ${project.name}\n· 프로젝트 종료일(${project.endDate})이 지났습니다. 유효기간을 지정하지 않아 무기한 링크로 만들어집니다.\n· 기간을 정하려면 취소한 뒤 "종료일 지정"을 선택해 주세요. 새 사업이면 새 프로젝트를 등록해 주세요.\n\n무기한 링크로 만드시겠습니까?`)){
+        setNote('링크 생성을 취소했습니다. 만든 링크는 없습니다.');return;
+      }
       pending={body:{linkId:crypto.randomUUID(),...result.value}};
     }
     const run=generation,body=pending.body;
@@ -463,6 +480,11 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
       const link=find(toggle.closest('[data-intake-link]')?.dataset.intakeLink);
       if(!link||link.phase==='post')return;
       const enable=toggle.dataset.intakeToggle==='enable';
+      // Reopening a link of a project whose end date passed needs its own confirmation (6-C6 follow-up).
+      if(enable&&typeof link.projectEndDate==='string'&&link.projectEndDate<todayKst()&&
+        !window.confirm(`[종료일이 지난 프로젝트의 링크 활성화 확인] ${link.name}\n· 프로젝트 종료일(${link.projectEndDate})이 지났습니다. 활성화하면 이 링크로 다시 접수를 받습니다.\n· 같은 고객사의 새 사업이면 새 프로젝트를 등록하고 새 링크를 만들어 주세요.\n\n이 링크를 활성화하시겠습니까?`)){
+        setNote('활성화를 취소했습니다. 변경한 내용은 없습니다.');return;
+      }
       void patchLink(link,{enabled:enable},enable?'링크를 활성화했습니다.':'링크를 비활성화했습니다.',{impact:!enable});
       return;
     }
