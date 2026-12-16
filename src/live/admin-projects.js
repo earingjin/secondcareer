@@ -51,17 +51,17 @@ export function createAdminProjects({api,canUse}){
         '<button class="btn ghost" type="button" data-project-action="close" ',off,'>프로젝트 목록으로</button>',
         '<form data-project-form><fieldset class="admin-settings-group"><legend>',s.detail?'프로젝트 설정':'새 프로젝트 등록',
         '</legend><div class="admin-settings-fields">',FIELDS.map(field).join(''),'</div>',
-        '<button class="btn" ',off,'>프로젝트 저장</button></fieldset></form>',
+        '<div class="acts admin-settings-actions"><button class="btn" ',off,'>프로젝트 저장</button></div></fieldset></form>',
         s.detail?'<button class="btn ghost" type="button" data-project-action="status" '+
           (s.detail.status==='inactive'&&company.status!=='active'?'disabled':off)+'>'+
           (s.detail.status==='active'?'프로젝트 비활성화':'프로젝트 재활성화')+'</button>':''
       ].join(''):[
-        '<form data-project-search><div class="filters"><label for="project-search">프로젝트명 검색</label>',
+        '<form data-project-search><div class="admin-form-toolbar"><label for="project-search">프로젝트명 검색 ',
         '<input class="in" id="project-search" name="search" maxlength="200" value="',esc(s.query.search),'" ',off,'>',
-        '<label for="project-status">프로젝트 상태</label><select class="in" id="project-status" name="status" ',off,'>',
+        '</label><label for="project-status">프로젝트 상태 <select class="in" id="project-status" name="status" ',off,'>',
         statuses.map(([v,label])=>'<option value="'+v+'" '+(s.query.status===v?'selected':'')+'>'+label+'</option>').join(''),
-        '</select><button class="btn ghost" ',off,'>프로젝트 목록 조회</button>',
-        '<button class="btn" type="button" data-project-action="new" ',company.status==='active'?off:'disabled','>프로젝트 등록</button></div></form>',
+        '</select></label><div class="acts"><button class="btn ghost" ',off,'>프로젝트 목록 조회</button>',
+        '<button class="btn" type="button" data-project-action="new" ',company.status==='active'?off:'disabled','>프로젝트 등록</button></div></div></form>',
         s.data?[
           '<div class="scroll admin-table-scroll" tabindex="0" role="region" aria-label="프로젝트 목록">',
           '<table class="t" data-project-list><thead><tr><th>프로젝트명</th><th>유형</th><th>사업 기간</th><th>담당 PM</th><th>상태</th><th>업무</th></tr></thead><tbody>',

@@ -141,6 +141,7 @@ function counselorForm(p,options,disabled,draft,currentName){
   const unavailable=current&&!options.some(item=>item.id===current)
     ?`<option value="${esc(current)}" ${selected===current?'selected':''} disabled>${esc(currentName)}</option>`:'';
   return `<form data-participant-assignment="counselor" data-participant-id="${esc(p.id)}">
+    <h3>상담사 배정</h3>
     <label>상담사 선택 <select class="in" name="target" ${disabled?'disabled':''}>${option('','미배정',selected)}${unavailable}${choices}</select></label>
     <button class="btn sm" ${disabled||selected===(current??'')?'disabled':''}>상담사 저장</button>
   </form>`;
@@ -156,6 +157,7 @@ function classificationForm(p,data,disabled,draft){
     company===currentCompany?currentProject:'';
   const unavailable=(id,name)=>`<option value="${esc(id)}" selected disabled>${esc(name)} (현재 연결)</option>`;
   return `<form data-participant-assignment="classification" data-participant-id="${esc(p.id)}">
+    <h3>소속 분류</h3>
     <label>고객사 선택 <select class="in" name="company" ${disabled?'disabled':''}>
       ${option('','미분류',company)}${company&&!activeCompany?unavailable(company,officialCompanyLabel(p)):''}
       ${companies.map(c=>option(c.id,c.label,company)).join('')}</select></label>
@@ -247,7 +249,7 @@ export function adminDirectoryView({data,loading=false,message='',editorNotice='
       <tbody>${ordered.map(p=>`<tr tabindex="-1" data-dir-participant="${esc(p.id)}">
         <td><strong>${esc(p.name||'-')}</strong></td>${companyScoped?'':`<td>${esc(companyLabel(p.companyName))}</td>`}
         <td>${!companyScoped&&isUnclassified(p)?'<span class="admin-status-chip needs-action">미분류</span>':esc(companyScoped?data.organizationName:officialCompanyLabel(p))}</td>
-        ${showProjects?`<td>${esc(projectName(p))}</td>`:''}
+        ${showProjects?`<td class="admin-directory-project">${esc(projectName(p))}</td>`:''}
         <td>${p.assignment==='assigned'?esc(assignmentLabel(p,byId)):`<span class="admin-status-chip ${p.assignment==='unassigned'?'needs-action':'needs-review'}">${esc(assignmentLabel(p,byId))}</span>`}</td>
         <td><span class="badge-s s-${p.preStatus==='submitted'?'pre':p.preStatus==='draft'?'prog':'new'}">${STATE_LABEL[p.preStatus]}</span></td>
         ${showDate?`<td class="admin-submitted-date">${submittedDate(p.submittedAt)}</td>`:''}
