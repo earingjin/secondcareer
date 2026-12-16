@@ -91,7 +91,8 @@ test('assigned counselor list and both report paths read the current official co
     const list=await getList();
     expect(list.status).toBe(200);
     expect(list.data.participants.map(p=>p.id)).toEqual([P.submitted,P.draft,P.none]);
-    expect(list.data.participants[0]).toMatchObject({anonymous_intake:true,company_name:'가 기업',company_id:id,official_company_name:name});
+    expect(list.data.participants[0]).toMatchObject({anonymous_intake:true,company_id:id,official_company_name:name});
+    expect(list.data.participants.every(p=>!('company_name' in p))).toBe(true);
     const reads=h.state.reads.filter(r=>r.table==='client_companies');
     expect(reads.length>0).toBe(!!id);
     for(const {filters} of reads)expect(filters).toEqual(expect.arrayContaining([['organization_id',ids.org,'eq'],['id',[id],'in']]));
@@ -303,12 +304,13 @@ test.describe('admin report screen',()=>{
 
   test('10 admin opens both report kinds from the list, prints and returns with filters kept',async({page},testInfo)=>{
     const errors=[];page.on('pageerror',e=>errors.push(String(e)));
-    const h=seed();const calls=await open(page,h);await login(page);
+    const h=seedCompanies(seed());h.state.tables.participants.find(p=>p.id===P.draft).company_id=COMPANY_A;
+    const calls=await open(page,h);await login(page);
     await page.locator('a[href="#admin-directory"]').click();
     await expect(row(page,'보고서대상')).toBeVisible();
     await expect(row(page,'임시저장대상').locator('[data-admin-report]')).toHaveCount(0);await expect(row(page,'임시저장대상')).toContainText('임시저장 상태 · 최종 제출 후 조회 가능');
     await expect(row(page,'미시작대상').locator('[data-admin-report]')).toHaveCount(0);await expect(row(page,'미시작대상')).toContainText('미시작 · 최종 제출 후 조회 가능');
-    await page.locator('#dir-company').selectOption({label:'가 기업'});
+    await page.locator('#dir-company').selectOption(COMPANY_A);
     const summary=row(page,'보고서대상').locator('summary');
     await summary.focus();await page.keyboard.press('Enter');
     const viewport=page.viewportSize();
@@ -337,7 +339,7 @@ test.describe('admin report screen',()=>{
     await expect(page.locator('a[href="#admin-directory"]')).toHaveAttribute('aria-current','page');
     await expect(page.locator('section.sheet')).toHaveCount(0);
     await expect(page.locator('#dir-name')).toHaveValue('보고서대상');await expect(summary).toBeFocused();
-    await expect(page.locator('#dir-company')).toHaveValue('0');await expect(page.locator('[data-dir-participants] tr[data-dir-participant]')).toHaveCount(1);
+    await expect(page.locator('#dir-company')).toHaveValue(COMPANY_A);await expect(page.locator('[data-dir-participants] tr[data-dir-participant]')).toHaveCount(1);
     await page.locator('#dir-name').fill('');await expect(page.locator('[data-dir-participants] tr[data-dir-participant]')).toHaveCount(2);
     await expect(page.locator('#admin-progress [data-kpi="total"] b')).toHaveText('4');
     expect(calls.filter(c=>c.includes('secondcareer-admin-report')).every(c=>!c.includes('companyId='))).toBe(true);

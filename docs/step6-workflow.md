@@ -36,7 +36,7 @@
 | 개인 추출 서버 | `supabase/functions/_shared/admin-analysis-targets.ts`의 `loadAnalysisTargets`, `requireAll`; `admin-access.ts`, `secondcareer-admin-aggregate` | 기존 조직·고객사·프로젝트·업종·기간·ID 검증 재사용. 통계 응답에 원문·개인 데이터를 추가하지 않고 별도 목적 제한 경로/계약으로 승인 항목만 반환. |
 | 상담사 일괄 발급 | `src/live/admin-counselors.js`, `src/live/api.js`의 `issueCounselor`, `supabase/functions/secondcareer-admin-counselors/index.ts` POST | 기존 관리자 인증·발급 설정 게이트, 이름/ID 검증, 요청 ID 예약, Auth 생성·완료 RPC, 최초 비밀번호 변경 재사용(임시 비밀번호는 D6-06). 엑셀 읽기·미리보기·행별 결과·안전한 순차 처리 신규. 서버 POST는 단일 행 계약이므로 배열을 그대로 보내지 않는다. |
 | 관리자 UX | `admin-dashboard-view.js`, `admin-directory-view.js`, `admin-analysis-view.js`, `admin-companies.js`, `admin-layout.css`, `app.js` | 기존 메뉴·상태·필터·후보·보고서 동선 유지. 기존 집계값으로 그래프를 표시하고 재계산 금지. |
-| 상담사 UX | `counselor-view.js`, `counselor-layout.css`, `app.js` | 담당자 KPI, 이름·공식 고객사·입력 소속기업·상태 검색, 20명 페이지, 결과물 3종 메뉴, 목록 복귀와 KST 날짜 함수 활용. |
+| 상담사 UX | `counselor-view.js`, `counselor-layout.css`, `app.js` | 담당자 KPI, 이름·고객사명 검색, 고객사 ID·미분류·상태 필터, 20명 페이지, 결과물 3종 메뉴, 목록 복귀와 KST 날짜 함수 활용. |
 | 내담자 UX | `public-survey.js`, `public-post-survey.js`, `survey-view.js`, `mobile-survey.js`, `mobile-survey.css` | 사전 모바일 한 문항, 사후 15문항/만족도 화면, 저장·재매칭·충돌·제출 처리 재사용. 사후 문항 이동·표시만 확장하고 저장 계약 보존. |
 | 도구 | `package.json`, `tests/live/` | Vite·Playwright, 승인된 `pptxgenjs@4.0.1`·`read-excel-file@9.3.28` 재사용. 신규 프레임워크 도입 금지. |
 
@@ -105,7 +105,7 @@
 5. **호환성·보장 범위:** 키 없는 기존 PATCH 유지(가역 변경, 화면은 항상 키 전송). 키가 있으면 확인 시점과 실행 직전 재계산의 모든 표시 건수·상태가 같을 때만 쓰고 `updated_at` 조건으로 대상 행 동시 변경 거부. 재계산과 갱신 사이의 하위 행(접수·링크·담당자) 변경, 상위 고객사 비활성화와 프로젝트 재활성화의 동시 실행은 잠그지 않는다(기존 한계; `decisions.md` 1.9-2).
 6. **기존 결과 유지:** 진단 결과·9종 통계·사후 링크 활성화 차단 불변(처리 전후 통계 응답 일치, 모의).
 
-**공식 고객사 기준 통일(6-D/E) 영향.** `participants.company_name`(설문 경력의 첫 기업명) 기준 경로는 `secondcareer-admin-progress`의 조직 화면 기업별 목록, `secondcareer-admin-aggregate`의 기업명 선택 통합 보고서(`?company=`·`companies` 목록, `admin-analysis-targets.ts`의 `includeLegacyCompanies`), `secondcareer-admin-directory`의 기존 `companies` 필드·입력 소속기업 필터다. 이 경로를 공식 고객사 ID(미연결은 '미분류') 기준으로 바꾸고 입력 소속기업은 원본 표시용으로만 남긴다. 모집단이 다를 수 있으므로 전환 전후 차이를 합성 데이터로 보여 주고 수용 여부를 확인한다. 비식별화 처리는 이 전환 뒤에 적용한다.
+**고객사 기준 통일(6-D/E).** 고객사 분류 원칙은 요구사항 4.3.1·10.4. 조직 진행 현황과 내담자 목록은 `officialCompanies`에 고객사 ID별 집계(미분류 ID는 `null`)를 반환한다. 통합 보고서는 조직 GET의 고객사 ID 목록(`officialCompanies`), 고객사 GET(`?companyId=`), 기존 후보·분석 POST의 `companyIds`를 사용한다. POST 배열의 `null`은 미분류이며 다른 ID와 함께 선택할 수 있다. 서버는 각 경로의 조직 범위를 확인하고, 조건별 분석 화면은 후보와 실행 결과의 대상 ID 집합 지문을 대조한다. 입력 기업명 필터·통계 계약은 종료했고 개인 결과물은 저장된 경력과 조회 시점 고객사를 구분한다. 비식별화 설계는 DB 설계 D-01, 데이터 전환 검증은 구현 현황 참조.
 
 ### 3.2 분석 화면 UX와 사용자 지정 기간 비교 설계(D6-12)
 

@@ -32,10 +32,13 @@ function people(seed,count,{tie=false,drop=false,companies=['가 기업','나 �
 }
 const DATASETS={varied:people(11,9),ties:people(23,6,{tie:true}),decline:people(37,5,{drop:true}),single:people(41,1)};
 
+const companyIds=new Map([['가 기업','30000000-0000-4000-8000-000000000001'],['나 기업','30000000-0000-4000-8000-000000000002']]);
+const companyQuery=name=>'?companyId='+companyIds.get(name);
 function seed(list,{postEnabled=true,extras=true}={}){
   const h=harness(),t=h.state.tables;t.participants.length=0;h.state.postEnabled=postEnabled;
+  t.client_companies.push(...[...companyIds].map(([name,id])=>({id,name,status:'active',organization_id:ids.org})));
   const add=(id,company,pre,post,org=ids.org,preStatus='submitted',postStatus='submitted')=>{
-    t.participants.push({id,organization_id:org,counselor_user_id:ids.counselor,auth_user_id:'u-'+id,display_name:'개인-'+id,phone:'01012341234',company_name:company});
+    t.participants.push({id,organization_id:org,counselor_user_id:ids.counselor,auth_user_id:'u-'+id,display_name:'개인-'+id,phone:'01012341234',company_name:company,company_id:companyIds.get(company.trim())??null});
     if(pre)t.assessments.push({id:'pre-'+id,participant_id:id,phase:'pre',status:preStatus,answers:{reg:{name:'응답원문-'+id,phone:'010-9999-0000'},pre},result:{comment:'결과원문'}});
     if(post)t.assessments.push({id:'post-'+id,participant_id:id,phase:'post',status:postStatus,answers:{post,sat:{q7txt:'자유의견원문'}}});
   };
@@ -114,9 +117,9 @@ test('8·9·10·11 server figures equal the legacy report for the same answers, 
 
 test('company filter equals the legacy company base and stays inside the organization',async({page})=>{
   const list=DATASETS.varied,h=seed(list);
-  const all=await get(h,ids.admin);expect(all.data.companies).toEqual(['가 기업','나 기업']);expect(all.data.company).toBeNull();
-  const ga=await get(h,ids.admin,'?company='+encodeURIComponent('가 기업'));
-  expect(ga.status).toBe(200);expect(ga.data.company).toBe('가 기업');
+  const all=await get(h,ids.admin);expect(all.data.officialCompanies.map(c=>[c.id,c.name])).toEqual([...companyIds].map(([name,id])=>[id,name]));
+  const ga=await get(h,ids.admin,companyQuery('가 기업'));
+  expect(ga.status).toBe(200);expect(ga.data.companyName).toBe('가 기업');
   expectSameAsLegacy(await legacyFigures(page,list,'가 기업'),ga.data.analyses.r1,ga.data.population.n);
   for(const q of ['?company=','?company=%20','?company='+encodeURIComponent('다른 조직 기업'),'?company=x&company=y'])expect((await get(h,ids.admin,q)).status).toBe(400);
 });
@@ -124,12 +127,12 @@ test('company filter equals the legacy company base and stays inside the organiz
 test('1·4·5·6·12 population is submitted pre and post only; response and reads carry no personal data',async()=>{
   const h=seed(DATASETS.varied),r=await get(h,ids.admin),text=JSON.stringify(r.data);
   expect(r.status).toBe(200);expect(r.headers.get('cache-control')).toBe('no-store');
-  expect(Object.keys(r.data).sort()).toEqual(['analyses','companies','company','generatedAt','population','post','prePopulation','scope']);
+  expect(Object.keys(r.data).sort()).toEqual(['analyses','generatedAt','officialCompanies','population','post','prePopulation','scope']);
   expect(Object.keys(r.data.analyses)).toEqual(['r1','r2','r3','r4','r5','r6','r7','r8','r9']);
   for(const hidden of ['개인-','응답원문','결과원문','자유의견원문','01012341234','010-9999','u-p','"p000"','x-','other-org',ids.counselor])expect(text).not.toContain(hidden);
   expect(text).not.toMatch(/\[(\d,){14}\d\]/);
   const cols=table=>[...new Set(h.state.reads.filter(x=>x.table===table).flatMap(x=>x.columns.split(',')))].sort();
-  expect(cols('participants')).toEqual(['company_name','id']);
+  expect(cols('participants')).toEqual(['id']);
   expect(cols('assessments')).toEqual(ASSESSMENT_COLUMNS);
   expect(h.state.reads.filter(x=>x.table==='participants').every(x=>x.filters.some(([k,v,op])=>k==='organization_id'&&v===ids.org&&op==='eq'))).toBe(true);
   expect(h.state.reads.filter(x=>x.table==='assessments').flatMap(x=>x.filters.find(([k])=>k==='participant_id')[1]).includes('x-other-org')).toBe(false);
@@ -151,9 +154,9 @@ test('7 zero population is empty and closed intake preserves previously submitte
   const zero=seed([]),r=await get(zero,ids.admin);
   expect(r.status).toBe(200);expect(r.data.population).toEqual({n:0,satN:0,detailN:0,excludedInvalid:1});expect(r.data.analyses).toEqual({r1:null,r2:null,r3:null,r4:null,r5:null,r6:null,r7:null,r8:null,r9:null});
   const empty=seed([],{extras:false}),e=await get(empty,ids.admin);
-  expect(e.data).toMatchObject({companies:[],population:{n:0,excludedInvalid:0},analyses:{r1:null}});
+  expect(e.data).toMatchObject({population:{n:0,excludedInvalid:0},analyses:{r1:null}});
   const off=seed(DATASETS.varied,{postEnabled:false}),o=await get(off,ids.admin);
-  expect(o.data).toMatchObject({post:{available:true},population:{n:9},analyses:{r1:{}}});expect(o.data.companies).toEqual(['가 기업','나 기업']);
+  expect(o.data).toMatchObject({post:{available:true},population:{n:9},analyses:{r1:{}}});expect(o.data.officialCompanies.map(c=>c.name)).toEqual(['가 기업','나 기업']);
 });
 
 test('13 failed reads and invalid stored states fail closed without partial figures',async()=>{
@@ -164,7 +167,7 @@ test('13 failed reads and invalid stored states fail closed without partial figu
   const dup=seed(DATASETS.varied);dup.state.tables.assessments.push({id:'pre-dup',participant_id:'p001',phase:'pre',status:'submitted',answers:{pre:answers(5,1)[0]}});
   expect((await get(dup,ids.admin)).data).toEqual({error:'ASSESSMENT_STATE_INVALID'});
   const big=harness();big.state.pageSize=37;big.state.postEnabled=true;big.state.tables.participants.length=0;
-  const list=people(53,230);list.forEach((p,i)=>{const id='q'+String(i).padStart(4,'0');big.state.tables.participants.push({id,organization_id:ids.org,company_name:p.company});big.state.tables.assessments.push({id:'a'+id,participant_id:id,phase:'pre',status:'submitted',answers:{pre:p.pre}},{id:'b'+id,participant_id:id,phase:'post',status:'submitted',answers:{post:p.post}})});
+  const list=people(53,230);list.forEach((p,i)=>{const id='q'+String(i).padStart(4,'0');big.state.tables.participants.push({id,organization_id:ids.org,company_name:p.company,company_id:companyIds.get(p.company)??null});big.state.tables.assessments.push({id:'a'+id,participant_id:id,phase:'pre',status:'submitted',answers:{pre:p.pre}},{id:'b'+id,participant_id:id,phase:'post',status:'submitted',answers:{post:p.post}})});
   const r=await get(big,ids.admin);expect(r.data.population.n).toBe(230);
 });
 
@@ -274,6 +277,7 @@ test.describe('admin aggregate screen',()=>{
     // One action: the candidate lookup (population check) and then the analysis with the same conditions.
     await box.getByRole('button',{name:'분석보고서 보기'}).click();
     await expect(box.locator('[data-analysis-target-count]')).toHaveText('이번 분석 대상: 0명');
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 0명');
     expect(requests.filter(r=>r.candidates).at(-1)).toEqual({candidates:true,body:{companyIds:[b],projectIds:[project]}});
     expect(requests.at(-1)).toEqual({candidates:false,body:{companyIds:[b],projectIds:[project]}});
     await expect(box.locator('[data-analysis-refresh-needed]')).toHaveCount(0);
@@ -431,6 +435,22 @@ test.describe('admin aggregate screen',()=>{
   });
 
   // D6-07 / UX-02: people with the same name differ by official customer, project and pre submission date; search covers all three.
+  test('the customer filter selects unclassified participants independently of their career name',async({page})=>{
+    const h=seed(DATASETS.single,{extras:false}), p=h.state.tables.participants[0];
+    p.company_id=null;
+    const requests=[];
+    await open(page,h,{beforeAggregate:(request)=>{if(request.method()==='POST')requests.push(request.postDataJSON())}});
+    await login(page);
+    await sec(page).getByRole('button',{name:'조건별 통합 분석',exact:true}).click();
+    const box=sec(page).locator('[data-analysis-workspace]');
+    await expect(box.locator('[data-analysis-target-count]')).toHaveText('이번 분석 대상: 1명');
+    await checkFilter(box,'companyIds','__unclassified');
+    await box.getByRole('button',{name:'분석보고서 보기'}).click();
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 1명');
+    expect(requests.slice(-2)).toEqual([{companyIds:[null]},{companyIds:[null]}]);
+    await expect(box.getByRole('region',{name:'분석 결과'})).toContainText('고객사 미분류');
+  });
+
   test('D6-07 same names are told apart, search covers name/customer/project, and page/all/clear selection survives search and paging',async({page})=>{
     const fx=crowdFixture(),{h,a,b}=fx,t=h.state.tables;
     const twin=[t.participants[0],t.participants[2]];for(const p of twin)p.display_name='동명 이';
@@ -440,7 +460,7 @@ test.describe('admin aggregate screen',()=>{
     await sec(page).getByRole('button',{name:'조건별 통합 분석',exact:true}).click();
     const box=sec(page).locator('[data-analysis-workspace]'), people=box.locator('[data-analysis-person]'), search=box.locator('[data-analysis-search]');
     await box.getByRole('radio',{name:/직접 선택한 내담자만 분석/}).check();
-    await expect(box.locator('thead th')).toHaveText(['선택','내담자','공식 고객사','프로젝트','사전 제출일 (한국시간)']);
+    await expect(box.locator('thead th')).toHaveText(['선택','내담자','고객사','프로젝트','사전 제출일 (한국시간)']);
     const find=async q=>{await search.fill(q);await search.press('Enter')};
     for(const width of [1280,1440,1920]){
       await page.setViewportSize({width,height:800});
@@ -1022,7 +1042,7 @@ test.describe('admin aggregate screen',()=>{
     const api=(await get(h,ids.admin)).data.analyses.r1;
     await expect(sec(page).locator('[data-agg-kpi="n"] b')).toHaveText('9명');
     await expect(sec(page).locator('[data-agg-kpi="pre-total"] b')).toHaveText(String(api.total.pre));
-    await expect(sec(page).locator('[data-agg-base]')).toContainText('[Base: 전체 기업 사전·사후 참여자(n=9), 단위: 명]');
+    await expect(sec(page).locator('[data-agg-base]')).toContainText('[Base: 조직 전체 사전·사후 참여자(n=9), 단위: 명]');
     const cells=row=>sec(page).locator(`[data-agg-areas] tr[data-row="${row}"] td`);
     await expect(cells('pre')).toHaveText([...api.areas.map(a=>String(a.pre)),String(api.total.pre)]);
     await expect(cells('rank')).toHaveText([...api.areas.map(a=>`${a.rank}위`),'-']);
@@ -1030,7 +1050,7 @@ test.describe('admin aggregate screen',()=>{
     await expect(sec(page).locator('[data-agg-tab]')).toHaveCount(9);
     await expect(sec(page).locator('[data-agg-tab]:disabled')).toHaveCount(0);await expect(sec(page).locator('[data-agg-tab="r7"]')).toBeEnabled();
     await expect(sec(page).locator('[data-agg-excluded]')).toContainText('1명');
-    await sec(page).locator('#agg-company').selectOption('가 기업');
+    await sec(page).locator('#agg-company').selectOption(companyIds.get('가 기업'));
     await expect(sec(page).locator('[data-agg-base]')).toContainText('[Base: 가 기업 사전·사후 참여자(n=5)');
     const text=await sec(page).innerText();
     for(const hidden of ['개인-','응답원문','자유의견원문'])expect(text).not.toContain(hidden);

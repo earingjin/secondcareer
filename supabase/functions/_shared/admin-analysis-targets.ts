@@ -1,4 +1,4 @@
-import {chunks, companyOf, phaseRows, readAll} from './admin-access.ts';
+import {chunks, phaseRows, readAll} from './admin-access.ts';
 import {buildTrendBuckets, overlaps, submittedDay, type TrendGranularity} from './admin-analysis-periods.ts';
 import {readOfficialCompanies} from './official-companies.ts';
 import {APIError} from './registration-http.ts';
@@ -10,7 +10,7 @@ const industryValues = new Set<string>(OPT['reg.industry']);
 const collator = new Intl.Collator('ko');
 
 export type AnalysisFilters = {
-  companyIds?: readonly string[];
+  companyIds?: readonly (string | null)[]; // null selects unclassified customers
   projectIds?: readonly string[];
   projectTypes?: readonly string[];
   industries?: readonly (string | null)[]; // null selects unclassified A9
@@ -20,7 +20,7 @@ export type AnalysisFilters = {
 export type ComparisonAxis = 'company' | 'project' | 'projectType' | 'industry';
 
 type Project = {id: string; name?: string; company_id: string; project_type: string; start_date: string; end_date: string};
-type Participant = {id: string; display_name?: string | null; company_name?: string | null; company_id?: string | null; project_id?: string | null};
+type Participant = {id: string; display_name?: string | null; company_id?: string | null; project_id?: string | null};
 type Group = {key: string | null; label: string; ids: string[]};
 
 // 6-D1-2: fingerprint of a target ID set. The candidate view and the analysis build it the same way (lower-case IDs,
@@ -76,7 +76,7 @@ function industryOf(row: {status: string; industry?: string} | undefined) {
 function buildComparison(axis: ComparisonAxis, participants: Participant[], {
   officialCompanies, companyIds, projectIds, projects, types, industries, pre, companyId,
 }: {
-  officialCompanies: ReadonlyMap<string, {name: string}>; companyIds?: Set<string>; projectIds?: Set<string>;
+  officialCompanies: ReadonlyMap<string, {name: string}>; companyIds?: Set<string | null>; projectIds?: Set<string>;
   projects: ReadonlyMap<string, Project>; types?: Set<string>; industries?: Set<string | null>;
   pre: Awaited<ReturnType<typeof phaseRows>>; companyId: string | null;
 }) {
@@ -84,7 +84,7 @@ function buildComparison(axis: ComparisonAxis, participants: Participant[], {
   const requested = {company:companyIds, project:projectIds, projectType:types, industry:industries}[axis];
   const labelFor = (key: string | null) => {
     if (key === null) return '미분류';
-    if (axis === 'company') return officialCompanies.get(key)?.name ?? key;
+    if (axis === 'company') return officialCompanies.get(key)?.name ?? '고객사 확인 필요';
     if (axis === 'project') return projects.get(key)?.name ?? key;
     if (axis === 'projectType') return projectTypes.get(key) ?? key;
     return key;
@@ -96,7 +96,7 @@ function buildComparison(axis: ComparisonAxis, participants: Participant[], {
   for (const participant of participants) {
     const project = linkedProject(participant, projects);
     const type = project?.project_type;
-    const key = axis === 'company' ? (participant.company_id && officialCompanies.has(participant.company_id) ? participant.company_id : null)
+    const key = axis === 'company' ? participant.company_id ?? null
       : axis === 'project' ? project?.id ?? null
       : axis === 'projectType' ? (type && projectTypes.has(type) ? type : null)
       : industryOf(pre.get(participant.id));
@@ -114,10 +114,13 @@ function buildComparison(axis: ComparisonAxis, participants: Participant[], {
 // The caller supplies the organization from authenticateAdmin and an already authorized fixed customer scope.
 // Filters apply to participant IDs before the caller selects the eligible population for each statistic.
 export async function loadAnalysisTargets(admin: any, organizationId: string, {
-  company = null, companyId = null, filters = {}, includeLegacyCompanies = true, preColumns, postColumns, comparisonAxis, trendGranularity, includeCandidates = false,
-}: {company?: string | null; companyId?: string | null; filters?: AnalysisFilters; includeLegacyCompanies?: boolean; preColumns?: string; postColumns?: string;
+  companyId = null, filters = {}, preColumns, postColumns, comparisonAxis, trendGranularity, includeCandidates = false,
+}: {companyId?: string | null; filters?: AnalysisFilters; preColumns?: string; postColumns?: string;
   comparisonAxis?: ComparisonAxis; trendGranularity?: TrendGranularity; includeCandidates?: boolean} = {}) {
-  const companyIds = idSet(filters.companyIds), projectIds = idSet(filters.projectIds), participantIds = idSet(filters.participantIds);
+  const linkedCompanyIds = idSet(filters.companyIds?.filter((id): id is string => id !== null));
+  const companyIds = linkedCompanyIds && new Set<string | null>(linkedCompanyIds);
+  if (filters.companyIds?.includes(null)) companyIds!.add(null);
+  const projectIds = idSet(filters.projectIds), participantIds = idSet(filters.participantIds);
   const types = filters.projectTypes && new Set(filters.projectTypes);
   const industries = filters.industries && new Set(filters.industries);
   if ((types && [...types].some(type => !projectTypes.has(type))) ||
@@ -129,15 +132,14 @@ export async function loadAnalysisTargets(admin: any, organizationId: string, {
   const buckets = trendGranularity && period ? buildTrendBuckets(period, trendGranularity) : undefined;
   const filtersByProject = !!(projectIds || types || period?.basis === 'project');
   const needsProject = filtersByProject || comparisonAxis === 'project' || comparisonAxis === 'projectType';
-  const companyFilterRows = companyIds ? await readOfficialCompanies(admin, organizationId, [...companyIds]) : undefined;
-  if (companyFilterRows) requireAll(companyIds, companyFilterRows);
+  const companyFilterRows = linkedCompanyIds ? await readOfficialCompanies(admin, organizationId, [...linkedCompanyIds]) : undefined;
+  if (companyFilterRows) requireAll(linkedCompanyIds, companyFilterRows);
 
   const participants: Participant[] = [];
-  const participantGroups = participantIds && company === null ? chunks([...participantIds].sort()) : [null];
-  const needsCompanyNames = includeLegacyCompanies || company !== null;
+  const participantGroups = participantIds ? chunks([...participantIds].sort()) : [null];
   // Candidate rows carry the official company and project IDs so people with the same name can be told apart (D6-07).
   const needsCompanyIds = companyIds || needsProject || comparisonAxis === 'company' || includeCandidates;
-  const participantColumns = `id${includeCandidates ? ',display_name' : ''}${needsCompanyNames ? ',company_name' : ''}${needsCompanyIds ? ',company_id' : ''}${needsProject || includeCandidates ? ',project_id' : ''}`;
+  const participantColumns = `id${includeCandidates ? ',display_name' : ''}${needsCompanyIds ? ',company_id' : ''}${needsProject || includeCandidates ? ',project_id' : ''}`;
   for (const group of participantGroups) {
     const rows = await readAll(() => {
       const query = admin.from('participants').select(participantColumns).eq('organization_id', organizationId);
@@ -148,11 +150,7 @@ export async function loadAnalysisTargets(admin: any, organizationId: string, {
     for (const row of rows) participants.push(row);
   }
   requireAll(participantIds, new Set(participants.map(p => p.id)));
-  const companies = [...new Set(participants.map(p => companyOf(p.company_name)).filter((name): name is string => name !== null))].sort(collator.compare);
-  if (company !== null && !companies.includes(company)) throw new APIError('INVALID_REQUEST', 400);
-  let candidates = participants.filter(p =>
-    (!participantIds || participantIds.has(p.id)) && (company === null || companyOf(p.company_name) === company) &&
-    (!companyIds || (p.company_id != null && companyIds.has(p.company_id))));
+  let candidates = participants.filter(p => !companyIds || companyIds.has(p.company_id ?? null));
 
   const projects = new Map<string, Project>();
   if (needsProject) {
@@ -231,5 +229,5 @@ export async function loadAnalysisTargets(admin: any, organizationId: string, {
     return {id:p.id, name:p.display_name || '이름 미등록', submittedAt:row?.status === 'submitted' ? row.submitted_at ?? null : null,
       companyId:p.company_id ?? null, projectId:p.project_id ?? null};
   }) : undefined;
-  return {ids, companies, pre, post, appliedFilters, comparison, trend, candidateRows};
+  return {ids, pre, post, appliedFilters, comparison, trend, candidateRows};
 }

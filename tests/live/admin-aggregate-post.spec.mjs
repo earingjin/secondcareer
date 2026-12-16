@@ -45,7 +45,7 @@ test('POST applies the intersection and returns independent expected values for 
     industries:['금융'],period:day,participantIds:[p1,p2,p3,p4,p1]});
   expect(result.status).toBe(200);
   expect(result.headers.get('cache-control')).toBe('no-store');
-  expect(result.data).toMatchObject({scope:'organization',companies:[],filters:{companyIds:[a,b],projectIds:[pa,pb],
+  expect(result.data).toMatchObject({scope:'organization',filters:{companyIds:[a,b],projectIds:[pa,pb],
     projectTypes:['reemployment','outplacement'],industries:['금융'],period:{...day,basis:'pre'},participantSelectionCount:4},
     targetCount:4,post:{available:true},prePopulation:{n:4,excludedInvalid:0},population:{n:4,satN:2,detailN:2,excludedInvalid:0}});
   const {r1,r2,r3,r4,r5,r6,r7,r8,r9} = result.data.analyses;
@@ -91,12 +91,11 @@ test('POST distinguishes scope, an explicit empty selection, and eligible popula
 test('GET shapes and filter behavior persist and both methods use submitted data in all intake flag combinations', async () => {
   const h = seed();
   const whole = (await get(h)).data;
-  const legacy = (await get(h,`?company=${encodeURIComponent('기존 기업명')}`)).data;
+  expect((await get(h,`?company=${encodeURIComponent('기존 기업명')}`)).status).toBe(400);
   const scoped = (await get(h,`?companyId=${a}`)).data;
-  expect(whole).toMatchObject({scope:'organization',company:null,companies:['기존 기업명'],post:{available:true}});
+  expect(whole).toMatchObject({scope:'organization',officialCompanies:[{id:a},{id:b}],post:{available:true}});
   expect(whole.filters).toBeUndefined();expect(whole.targetCount).toBeUndefined();
-  expect(legacy.analyses).toEqual(whole.analyses);
-  expect(scoped).toMatchObject({scope:'company',companyId:a,company:null,companies:[],population:{n:1}});
+  expect(scoped).toMatchObject({scope:'company',companyId:a,population:{n:1}});
   for (const [draft, link] of [[false,false],[true,false],[false,true],[true,true]]) {
     h.state.postEnabled = draft;h.state.postLinkEnabled = link;
     for (const response of [await get(h),await post(h)]) {
@@ -104,6 +103,58 @@ test('GET shapes and filter behavior persist and both methods use submitted data
       expect(response.data).toMatchObject({post:{available:true},prePopulation:whole.prePopulation,population:whole.population,analyses:whole.analyses});
     }
   }
+});
+
+
+test('customer ID transition preserves nine analyses for the same IDs and keeps renamed inactive repeat contracts', async () => {
+  const h = seed(), {tables} = h.state;
+  const renewal = key(4, 30);
+  tables.client_projects.push({...tables.client_projects[0], id:renewal});
+  const oldName = tables.client_companies[0].name;
+  for (const p of tables.participants) {
+    p.company_name = [p1,p3,p4].includes(p.id) ? oldName : '다른 경력 회사';
+    if (p.id === p2) Object.assign(p,{company_id:a,project_id:renewal});
+    if (p.id === p4) Object.assign(p,{company_id:null,project_id:null});
+    const assessment = tables.assessments.find(row=>row.participant_id===p.id&&row.phase==='pre');
+    assessment.answers.reg.careers = [{co:p.company_name}];
+  }
+  // Recreate the old membership rule, then run both ID sets through the same nine analyses.
+  const oldIds = tables.participants.filter(p=>p.organization_id===ids.org&&p.company_name.trim()===oldName).map(p=>p.id);
+  expect(oldIds).toEqual([p1,p3,p4]);
+  const before = (await post(h,{participantIds:oldIds})).data;
+  const lookup = (await post(h,{companyIds:[a]},'?view=candidates')).data;
+  expect(lookup.candidates.map(p=>p.id)).toEqual([p1,p2]);
+  const after = (await post(h,{companyIds:[a],comparisonAxis:'company'})).data;
+  expect(after.targetDigest).toBe(lookup.candidateDigest);
+  expect(after.targetDigest).not.toBe(before.targetDigest);
+  expect(before).toMatchObject({targetCount:3,prePopulation:{n:3},population:{n:3,satN:1,detailN:1},analyses:{r1:{total:{pre:35,post:50,rate:42.9}}}});
+  expect(after).toMatchObject({targetCount:2,prePopulation:{n:2},population:{n:2,satN:2,detailN:2},analyses:{r1:{total:{pre:30,post:45,rate:50}}}});
+  const sameIds = (await post(h,{participantIds:[p1,p2]})).data;
+  const figures = ({prePopulation,population,analyses})=>({prePopulation,population,analyses});
+  expect(Object.values(after.analyses).every(Boolean)).toBe(true);
+  expect(figures(after)).toEqual(figures(sameIds));
+  expect(figures((await get(h,'?companyId='+a)).data)).toEqual(figures(after));
+  expect((await post(h,{companyIds:[a],projectIds:[renewal]},'?view=candidates')).data.candidates.map(p=>p.id)).toEqual([p2]);
+
+  const whole = (await post(h,{comparisonAxis:'company'})).data;
+  const byCustomer = whole.comparison.groups;
+  expect(byCustomer.map(g=>[g.key,g.targetCount])).toEqual([[a,2],[b,4],[null,1]]);
+  expect(byCustomer.reduce((sum,g)=>sum+g.targetCount,0)).toBe(whole.targetCount);
+  expect((await post(h,{companyIds:[null]},'?view=candidates')).data.candidates.map(p=>p.id)).toEqual([p4]);
+
+  tables.client_companies[0].name='변경된 고객사';
+  expect(tables.client_companies[0].status).toBe('inactive');
+  for (const p of tables.participants) delete p.company_name;
+  for (const row of tables.assessments) if(row.phase==='pre') delete row.answers.reg.careers[0].co;
+  const stripped = (await post(h,{companyIds:[a],comparisonAxis:'company'})).data;
+  expect(stripped.targetDigest).toBe(after.targetDigest);
+  expect(figures(stripped)).toEqual(figures(after));
+  expect(stripped.comparison.groups).toEqual([expect.objectContaining({key:a,label:'변경된 고객사',targetCount:2})]);
+
+  Object.assign(tables.participants.find(p=>p.id===p2),{company_id:b,project_id:pb});
+  const moved = (await post(h,{companyIds:[a]},'?view=candidates')).data;
+  expect(moved.candidates.map(p=>p.id)).toEqual([p1]);
+  expect(moved.candidateDigest).not.toBe(lookup.candidateDigest);
 });
 
 test('POST rejects invalid shapes, values, unexpected scope fields and oversized JSON', async () => {

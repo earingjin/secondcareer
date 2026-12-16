@@ -11,7 +11,7 @@ const industries=[...OPT['reg.industry'].map(x=>[x,x]),['__unclassified','미분
 const options=(entries,values)=>entries.map(([key,label])=>`<option value="${esc(key)}" ${values.includes(key)?'selected':''}>${esc(label)}</option>`).join('');
 const groupLabel=x=>x.label ?? `${x.key} (${x.startDate}~${x.endDate})`;
 const filterKeys=['companyIds','projectIds','projectTypes','industries'];
-const filterLabels={companyIds:'공식 고객사',projectIds:'프로젝트',projectTypes:'프로젝트 유형',industries:'A9 업종'};
+const filterLabels={companyIds:'고객사',projectIds:'프로젝트',projectTypes:'프로젝트 유형',industries:'A9 업종'};
 const summaryKeys=[...filterKeys,'period','participantSelectionCount'];
 const ordered=x=>Array.isArray(x)?[...x].sort():x;
 
@@ -26,7 +26,7 @@ function matchesFilters(actual,requested){
 
 function criteria(s){
   const {fields:f}=s, filters={};
-  for(const key of filterKeys)if(f[key]?.length)filters[key]=f[key].map(x=>key==='industries'&&x==='__unclassified'?null:x);
+  for(const key of filterKeys)if(f[key]?.length)filters[key]=f[key].map(x=>(key==='industries'||key==='companyIds')&&x==='__unclassified'?null:x);
   if(f.startDate||f.endDate){
     if(!f.startDate||!f.endDate||f.startDate>f.endDate)throw Error('시작일과 종료일을 확인해 주세요.');
     filters.period={startDate:f.startDate,endDate:f.endDate,basis:f.basis||'pre'};
@@ -38,7 +38,7 @@ function catalogOptions(s){
   const entry=x=>[x.id,`${x.name}${x.status==='inactive'?' (비활성)':''}`];
   const companyNames=new Map(s.companies.map(x=>[x.id,x.name]));
   return {
-    companyIds:s.companies.map(entry),projectTypes:types,industries,
+    companyIds:[...s.companies.map(entry),['__unclassified','미분류']],projectTypes:types,industries,
     projectIds:s.projects.map(x=>[x.id,`${entry(x)[1]} · ${companyNames.get(x.company_id)??'고객사 미분류'}`]),
   };
 }
@@ -127,7 +127,7 @@ function labelCandidates(rows,companies,projects){
   return rows.map(p=>{
     const project=projectRows.get(p.projectId);
     return {...p,
-      companyLabel:p.companyId===undefined?'—':companyNames.get(p.companyId)??'고객사 미분류',
+      companyLabel:p.companyId===null?'고객사 미분류':companyNames.get(p.companyId)??'고객사 확인 필요',
       projectLabel:p.projectId===undefined?'—':project&&project.company_id===p.companyId?project.name:'프로젝트 미분류'};
   });
 }
@@ -162,7 +162,7 @@ function targetView(s){
       <button type="button" class="btn ghost sm" data-analysis-action="all-select" ${allSelected(s)?'disabled':''}>조건 결과 전체 선택 (${count}명)</button>
       <button type="button" class="btn ghost sm" data-analysis-action="all-clear" ${s.selected.size?'':'disabled'}>선택 전체 해제</button></div></div>
     ${s.search.trim()?`<p class="hintline" data-analysis-search-count>검색 결과 ${matches.length}명 (선택은 검색과 관계없이 유지됩니다)</p>`:''}
-    ${rows.length?`<div class="scroll admin-table-scroll" tabindex="0" role="region" aria-label="분석 후보 목록"><table class="t"><thead><tr><th>선택</th><th>내담자</th><th>공식 고객사</th><th>프로젝트</th><th>사전 제출일 (한국시간)</th></tr></thead><tbody>${rows.map(p=>`<tr><td><input type="checkbox" data-analysis-person="${esc(p.id)}" aria-label="${esc(`${p.name} 선택 (${p.companyLabel} · ${p.projectLabel})`)}" ${s.selected.has(p.id)?'checked':''}></td><td>${esc(p.name)}</td><td>${esc(p.companyLabel)}</td><td>${esc(p.projectLabel)}</td><td>${submittedDate(p.submittedAt)}</td></tr>`).join('')}</tbody></table></div>`:'<p>검색과 일치하는 후보가 없습니다.</p>'}
+    ${rows.length?`<div class="scroll admin-table-scroll" tabindex="0" role="region" aria-label="분석 후보 목록"><table class="t"><thead><tr><th>선택</th><th>내담자</th><th>고객사</th><th>프로젝트</th><th>사전 제출일 (한국시간)</th></tr></thead><tbody>${rows.map(p=>`<tr><td><input type="checkbox" data-analysis-person="${esc(p.id)}" aria-label="${esc(`${p.name} 선택 (${p.companyLabel} · ${p.projectLabel})`)}" ${s.selected.has(p.id)?'checked':''}></td><td>${esc(p.name)}</td><td>${esc(p.companyLabel)}</td><td>${esc(p.projectLabel)}</td><td>${submittedDate(p.submittedAt)}</td></tr>`).join('')}</tbody></table></div>`:'<p>검색과 일치하는 후보가 없습니다.</p>'}
     <div class="acts"><button type="button" class="btn ghost" data-analysis-action="prev" ${s.page?'':'disabled'}>이전 후보</button><button type="button" class="btn ghost" data-analysis-action="next" ${hasNext?'':'disabled'}>다음 후보</button></div>`;
 }
 
@@ -229,12 +229,12 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
         throw error;
       }
       if(state!==s||s.run!==run)return;
-      const valid=s.companyId?validCompanyAggregate(d,s.companyId):d?.scope==='organization'&&validAggregate(d);
+      const valid=report=>s.companyId?validCompanyAggregate(report,s.companyId):validAggregate(report);
       const groups=d?.comparison?.groups??[], buckets=d?.trend?.buckets??[];
-      if(!valid||!matchesFilters(d.filters,body)||d.comparison?.axis!==body.comparisonAxis||d.trend?.granularity!==body.trendGranularity||
+      if(!valid(d)||!matchesFilters(d.filters,body)||d.comparison?.axis!==body.comparisonAxis||d.trend?.granularity!==body.trendGranularity||
         (d.trend&&(!body.period||d.trend.basis!==body.period.basis||d.trend.startDate!==body.period.startDate||d.trend.endDate!==body.period.endDate))||
         !Number.isInteger(d.targetCount)||d.targetCount<0||!DIGEST.test(d.targetDigest??'')||!Array.isArray(groups)||!Array.isArray(buckets)||
-        ![...groups,...buckets].every(row=>validAggregate({...d,...row,scope:'organization'})))throw Error('분석 조건과 일치하는 응답을 확인하지 못했습니다.');
+        ![...groups,...buckets].every(row=>valid({...d,...row})))throw Error('분석 조건과 일치하는 응답을 확인하지 못했습니다.');
       if(d.targetCount!==expected){
         // The stored population moved after the lookup. Show nothing from this response, drop the stale candidates and any direct
         // selection (never adjusted silently), and let the next run reload them.

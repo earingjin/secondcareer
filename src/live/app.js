@@ -20,7 +20,7 @@ import {createIntakeLinkManager} from './admin-intake-link-manager.js';
 import {createAdminCounselors} from './admin-counselors.js';
 import {createAdminCompanies} from './admin-companies.js';
 import {kstDay} from './admin-directory-view.js';
-import {adminAggregateView,adminAggregatePrintView,validAggregate,validCompanyAggregate} from './admin-aggregate-view.js';
+import {adminAggregateView,adminAggregatePrintView,validAggregate,validCompanyAggregate,validCompanyOptions} from './admin-aggregate-view.js';
 import {createAdminAnalysis} from './admin-analysis-view.js';
 import {managerDashboardView,validManagerProgress} from './company-manager-dashboard.js';
 import {esc,getPath,matchesOfficialCompany,setPath} from './fields.js';
@@ -35,7 +35,7 @@ let postTimer=null,postSaving=null,postDirty=false,postUpdatedAt=null,postMessag
 let satIssues=[],postLocked=false,postSubmitting=false,postAvailable=false,postLinkOn=false;
 // DEV-014: participant-side post approval from the server (the server still checks every request).
 let postApproved=false;
-let counselorFilter={name:'',status:'all',company:'all',officialCompany:'all',page:1};
+let counselorFilter={name:'',status:'all',company:'all',page:1};
 let counselorReturn=null,counselorLoadError=false,counselorLastLoadedAt=null;
 let mustChangePassword=false,managerCompanies=[];
 let assessmentUrl='',assessmentUrlMessage='',assessmentUrlInput='';
@@ -133,7 +133,7 @@ const survey=createSurvey({save:()=>{},render,nav,toast,getPath,setPath,OPT,LIM,
 const mobileSurvey=createMobileSurvey({getProfile:()=>profile,steps:view.WSTEPS,missing:survey.missing,goStep:survey.goStep,goQ:survey.goQ,nextFrom:survey.nextFrom,render,toast});
 const edits=createCounselorEdit({byId,getDB:()=>records,save:()=>{},nav,render,toast,missing:survey.missing,ansText:view.ansText,getWSTEPS:()=>view.WSTEPS,getCounselors:()=>COUNSELORS,persistEdit, EVAL_VERSION:'',toAssessment:()=>null});
 
-function reset(){compareData=null;compareRecord=null;counselorReturn=null;counselorLoadError=false;clearPublicIntakeLinks();assignmentRetries.clear();adminReportReturn=null;clearCompanyProgress();selectedAdminCompany=null;adminCompanyTab='progress';counselorAccounts.reset();managerCompanies=[];managerProgress={companyId:null,data:null,loading:false,message:''};managerRun++;companyManager.reset();clearAggregatePrint();organizationName='';mobileSurvey.reset();progress={data:null,loading:false,message:''};progressRun++;directory={data:null,loading:false,message:'',filter:{...NO_FILTER}};directoryRun++;aggregate={data:null,loading:false,message:'',tab:'r1'};aggregateRun++;assessmentUrl='';assessmentUrlInput='';assessmentUrlMessage='';epoch++;clearTimeout(postTimer);postSaving=null;postDirty=false;postUpdatedAt=null;postMessage='';postLocked=false;postSubmitting=false;satIssues=[];postAvailable=false;postApproved=false;profile=null;records=[];participants=[];setCounselors({});S.user=null;S.cedit=null;S.res=null;S.mode='participant';S.mode2='pre';S.view='login';S.step=0;S.showMiss={};busy=false;reportHTML='';counselorFilter={name:'',status:'all',company:'all',officialCompany:'all',page:1}}
+function reset(){compareData=null;compareRecord=null;counselorReturn=null;counselorLoadError=false;clearPublicIntakeLinks();assignmentRetries.clear();adminReportReturn=null;clearCompanyProgress();selectedAdminCompany=null;adminCompanyTab='progress';counselorAccounts.reset();managerCompanies=[];managerProgress={companyId:null,data:null,loading:false,message:''};managerRun++;companyManager.reset();clearAggregatePrint();organizationName='';mobileSurvey.reset();progress={data:null,loading:false,message:''};progressRun++;directory={data:null,loading:false,message:'',filter:{...NO_FILTER}};directoryRun++;aggregate={data:null,loading:false,message:'',tab:'r1'};aggregateRun++;assessmentUrl='';assessmentUrlInput='';assessmentUrlMessage='';epoch++;clearTimeout(postTimer);postSaving=null;postDirty=false;postUpdatedAt=null;postMessage='';postLocked=false;postSubmitting=false;satIssues=[];postAvailable=false;postApproved=false;profile=null;records=[];participants=[];setCounselors({});S.user=null;S.cedit=null;S.res=null;S.mode='participant';S.mode2='pre';S.view='login';S.step=0;S.showMiss={};busy=false;reportHTML='';counselorFilter={name:'',status:'all',company:'all',page:1}}
 function hydrate(data){
   counselorLoadError=false;
   if(!data.profile||!['participant','counselor','admin','company_manager'].includes(data.profile.role)||!Array.isArray(data.participants)||!Array.isArray(data.assessments))throw Error('권한 또는 조회 응답이 올바르지 않습니다.');
@@ -148,12 +148,11 @@ function hydrate(data){
   assessmentUrl=typeof data.assessmentUrl==='string'?data.assessmentUrl.trim():'';assessmentUrlInput=assessmentUrl;organizationName=typeof data.organizationName==='string'?data.organizationName.trim():'';
   records=participants.map(p=>{
     const a=data.assessments.find(a=>a.participant_id===p.id&&a.phase==='pre');
-    return {id:p.id,nick:p.display_name,company:p.company_name||a?.answers?.reg?.careers?.[0]?.co||'',reg:{careers:[{co:p.company_name||''},{},{}],phone:view.fmtPhone(p.phone||''),consent:false},goal:{},expect:{},pre:Array(ITEM_COUNT).fill(null),post:null,done:{reg:false,goal:false,expect:false},...a?.answers,counselor:p.counselor_user_id,status:a?.status||'draft',submittedAt:a?.submitted_at||null,preDate:a?.dateOfAssessment||null,_updatedAt:a?.updated_at||null,_assessmentId:a?.id||null,companyId:p.company_id,officialCompanyName:p.official_company_name,loginId:typeof p.login_id==='string'?p.login_id:null,anonymousIntake:p.anonymous_intake===true};
+    return {id:p.id,nick:p.display_name,reg:{careers:[{co:p.company_name||''},{},{}],phone:view.fmtPhone(p.phone||''),consent:false},goal:{},expect:{},pre:Array(ITEM_COUNT).fill(null),post:null,done:{reg:false,goal:false,expect:false},...a?.answers,counselor:p.counselor_user_id,status:a?.status||'draft',submittedAt:a?.submitted_at||null,preDate:a?.dateOfAssessment||null,_updatedAt:a?.updated_at||null,_assessmentId:a?.id||null,companyId:p.company_id,officialCompanyName:p.official_company_name,loginId:typeof p.login_id==='string'?p.login_id:null,anonymousIntake:p.anonymous_intake===true};
   });
   if(profile.role==='counselor'){
     counselorLastLoadedAt=new Date().toLocaleString('ko-KR');
-    if(counselorFilter.company!=='all'&&!records.some(p=>p.company===counselorFilter.company)){counselorFilter.company='all';counselorFilter.page=1}
-    if(counselorFilter.officialCompany!=='all'&&!records.some(p=>matchesOfficialCompany(p,counselorFilter.officialCompany))){counselorFilter.officialCompany='all';counselorFilter.page=1}
+    if(counselorFilter.company!=='all'&&!records.some(p=>matchesOfficialCompany(p,counselorFilter.company))){counselorFilter.company='all';counselorFilter.page=1}
   }
   // Post status is shown only when both the browser gate and the server flag allow it.
   postAvailable=postTestGate&&profile.role==='counselor'&&Array.isArray(data.postAssessments);
@@ -304,15 +303,20 @@ function paintAggregate(){
   el.innerHTML=aggregateScreen(aggregate);
   if(busy)el.querySelectorAll('button,select').forEach(e=>e.disabled=true);
 }
-async function loadAggregate(company=null){
+async function loadAggregate(companyId=null){
   if(profile?.role!=='admin'||mustChangePassword)return;
-  const run=++aggregateRun;clearAggregatePrint();aggregate={...aggregate,loading:true,message:''};paintAggregate();
+  const run=++aggregateRun;clearAggregatePrint();
+  aggregate={...aggregate,companyId,data:null,loading:true,message:''};paintAggregate();
   try{
-    const data=await api.adminAggregate(company);if(run!==aggregateRun)return;
-    if(!validAggregate(data)||data.company!==company)throw Error('통합 분석 응답을 확인하지 못했습니다. 다시 불러와 주세요.');
-    aggregate={data,loading:false,message:'',tab:aggregate.tab};
-  }catch(error){if(run===aggregateRun)aggregate={data:null,loading:false,message:error.message,tab:aggregate.tab}}
-  finally{if(run===aggregateRun){aggregate.loading=false;paintAggregate()}}
+    const data=await api.adminAggregate(companyId);if(run!==aggregateRun)return;
+    const valid=companyId?validCompanyAggregate(data,companyId):validAggregate(data)&&validCompanyOptions(data.officialCompanies);
+    if(!valid){
+      throw Error('통합 분석 응답을 확인하지 못했습니다. 다시 불러와 주세요.');
+    }
+    const companyOptions=companyId?aggregate.companyOptions.map(c=>c.id===companyId?{...c,name:data.companyName}:c):data.officialCompanies;
+    aggregate={...aggregate,data,companyOptions,loading:false};
+  }catch(error){if(run===aggregateRun)aggregate={...aggregate,data:null,loading:false,message:error.message}}
+  finally{if(run===aggregateRun)paintAggregate()}
 }
 // REQ-A-016: whole-report printing. The printable copy is built from the loaded, checked response
 // (no new request, no recalculation, nothing stored) outside #app so re-rendering cannot change it,
@@ -321,7 +325,7 @@ function clearAggregatePrint(){pptRun++;document.getElementById('admin-aggregate
 async function loadCompanyAggregate(){
   if(profile?.role!=='admin'||!selectedAdminCompany||mustChangePassword)return;
   const id=selectedAdminCompany.id,run=++companyAggregateRun;clearAggregatePrint();companyAggregate={...companyAggregate,companyId:id,data:null,loading:true,message:''};render();
-  try{const data=await api.adminCompanyAggregate(id);if(run!==companyAggregateRun||selectedAdminCompany?.id!==id)return;if(!validCompanyAggregate(data,id))throw Error('선택한 고객사의 통합 분석 응답을 확인하지 못했습니다.');companyAggregate={...companyAggregate,data,loading:false}}
+  try{const data=await api.adminAggregate(id);if(run!==companyAggregateRun||selectedAdminCompany?.id!==id)return;if(!validCompanyAggregate(data,id))throw Error('선택한 고객사의 통합 분석 응답을 확인하지 못했습니다.');companyAggregate={...companyAggregate,data,loading:false}}
   catch(error){if(run!==companyAggregateRun||selectedAdminCompany?.id!==id)return;companyAggregate={...companyAggregate,data:null,loading:false,message:error.message}}
   const view=$('.admin-company-view');
   if(view&&adminCompanyTab==='aggregate'&&!adminSub())view.innerHTML=aggregateScreen(companyAggregate,id);
@@ -336,15 +340,20 @@ function pptCompanyAggregate(){
   if(!id||adminCompanyTab!=='aggregate'||companyAggregate.loading||companyAggregate.companyId!==id||!validCompanyAggregate(data,id))return;
   void exportPptx(data,()=>adminCompanyTab==='aggregate'&&companyAggregate.data===data&&selectedAdminCompany?.id===id&&!companyAggregate.loading);
 }
+function activeAggregate(data){
+  const id=aggregate.companyId??null,select=$('#admin-aggregate [data-aggregate-company]');
+  return !aggregate.loading&&!!select&&(select.value||null)===id&&
+    (id?validCompanyAggregate(data,id):validAggregate(data));
+}
 function pptAggregate(){
-  const data=aggregate.data,select=$('#admin-aggregate [data-aggregate-company]'),status=$('#admin-aggregate-status');
-  if(aggregate.loading||!data||!validAggregate(data)||!select||(select.value||null)!==data.company){if(status)status.textContent='현재 기업 선택과 불러온 집계 결과가 일치하지 않아 PPT를 만들 수 없습니다. 통합 분석을 다시 불러와 주세요.';return}
-  void exportPptx(data,()=>aggregate.data===data&&!aggregate.loading&&validAggregate(data)&&($('#admin-aggregate [data-aggregate-company]')?.value||null)===data.company);
+  const data=aggregate.data,status=$('#admin-aggregate-status');
+  if(!activeAggregate(data)){if(status)status.textContent='현재 고객사 선택과 집계 결과를 확인하지 못해 PPT를 만들 수 없습니다. 통합 분석을 다시 불러와 주세요.';return}
+  void exportPptx(data,()=>aggregate.data===data&&activeAggregate(data));
 }
 function printAggregate(){
-  const data=aggregate.data,select=$('#admin-aggregate [data-aggregate-company]'),status=$('#admin-aggregate-status');
+  const data=aggregate.data,status=$('#admin-aggregate-status');
   clearAggregatePrint();
-  if(aggregate.loading||!data||!validAggregate(data)||!select||(select.value||null)!==data.company){if(status)status.textContent='현재 기업 선택과 불러온 집계 결과가 일치하지 않아 인쇄할 수 없습니다. 통합 분석을 다시 불러와 주세요.';return}
+  if(!activeAggregate(data)){if(status)status.textContent='현재 고객사 선택과 집계 결과를 확인하지 못해 인쇄할 수 없습니다. 통합 분석을 다시 불러와 주세요.';return}
   const el=document.createElement('div');el.id='admin-aggregate-print';el.hidden=true;el.innerHTML=adminAggregatePrintView(data,{organizationName});
   document.body.appendChild(el);document.body.classList.add('agg-printing');
   window.addEventListener('afterprint',clearAggregatePrint,{once:true});
@@ -483,12 +492,12 @@ async function loadDirectory(){
     const data=await api.adminDirectory();if(run!==directoryRun)return;
     if(!validDirectory(data))throw Error('운영 관리 목록 응답을 확인하지 못했습니다. 새로 조회해 주세요.');
     // Keep a filter only while it still points at something in the new lists.
-    const f=directory.filter,previous=data.companies.findIndex(c=>c.name===directory.data?.companies[Number(f.company)]?.name);
-    const keep={...f,company:f.company==='all'||previous===-1?'all':String(previous),
+    const f=directory.filter;
+    const keep={...f,
       counselor:f.counselor==='all'||['unassigned','unknown'].includes(f.counselor)||data.counselors.some(c=>c.id===f.counselor)?f.counselor:'all',
-      officialCompany:f.officialCompany==='unclassified'||data.assignmentCompanies?.some(c=>c.id===f.officialCompany)||data.participants.some(p=>p.companyId===f.officialCompany)?f.officialCompany:'all'};
+      company:f.company==='unclassified'||data.assignmentCompanies?.some(c=>c.id===f.company)||data.participants.some(p=>p.companyId===f.company)?f.company:'all'};
     if(!Array.isArray(data.assignmentProjects)||(!['all','unclassified'].includes(keep.project)&&
-       !directoryProjects(data,keep.officialCompany).some(p=>p.id===keep.project)))keep.project='all';
+       !directoryProjects(data,keep.company).some(p=>p.id===keep.project)))keep.project='all';
     directory={...directory,data,loading:false,message:'',filter:keep};
     return true;
   }catch(error){if(run===directoryRun)directory={...directory,data:null,loading:false,message:error.message}}
@@ -692,7 +701,7 @@ async function openRes(id,kind='c'){
 }
 function filterCounselor(clear=false){
   if(busy||profile?.role!=='counselor'||S.view!=='cns')return;
-  counselorFilter=clear?{name:'',status:'all',company:'all',officialCompany:'all',page:1}:{name:$('#cns-name').value.trim(),status:$('#cns-status').value,company:$('#cns-company').value,officialCompany:$('#cns-official-company').value,page:1};
+  counselorFilter=clear?{name:'',status:'all',company:'all',page:1}:{name:$('#cns-name').value.trim(),status:$('#cns-status').value,company:$('#cns-company').value,page:1};
   render();
 }
 function counselorPage(page){if(busy||profile?.role!=='counselor'||S.view!=='cns'||!Number.isInteger(page)||page<1)return;counselorFilter.page=page;render();document.querySelector('#plist')?.scrollIntoView({block:'start'});}
@@ -1115,7 +1124,7 @@ $('#app').addEventListener('click',event=>{
   const button=event.target.closest('[data-admin-aggregate="load"]');
   if(button&&adminScope==='company'&&selectedAdminCompany&&adminCompanyTab==='aggregate'){if(!button.disabled&&!busy)void loadCompanyAggregate();return}
   if(!button||button.disabled||busy||aggregate.loading||profile?.role!=='admin')return;
-  loadAggregate(aggregate.data?.company??null);
+  loadAggregate(aggregate.companyId??null);
 });
 $('#app').addEventListener('click',event=>{
   const button=event.target.closest('[data-admin-aggregate="print"]');
@@ -1147,7 +1156,7 @@ function updateDirectoryFilter(input){
   if(busy||profile?.role!=='admin'||!state.data||!Object.hasOwn(NO_FILTER,key))return;
   if(state.filter[key]===input.value)return;
   state.filter={...state.filter,[key]:input.value};
-  if(key==='officialCompany')state.filter.project='all';
+  if(key==='company')state.filter.project='all';
   state.editorNotice='';
   const search=input.type==='search';
   const caret=search?[input.selectionStart,input.selectionEnd]:null;

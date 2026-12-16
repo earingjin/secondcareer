@@ -207,8 +207,8 @@ Deno.serve(async(req)=>{
  // STEP 4: counselor guidance for the no-login post link. Status and a link id only; never links' admin data or answers.
  const postLinkEnabled=Deno.env.get('SECONDCAREER_POST_LINK_ENABLED')==='true';
  const participantQuery=()=>{
-  const columns='id,display_name,counselor_user_id,phone,company_name,auth_user_id';
-  let q=db.from('participants').select(req.method==='GET'&&me.role==='counselor'?columns+',company_id':columns).eq('organization_id',me.organization_id);
+  const columns='id,display_name,counselor_user_id,phone,auth_user_id';
+  let q=db.from('participants').select(me.role==='participant'?columns+',company_name':req.method==='GET'?columns+',company_id':columns).eq('organization_id',me.organization_id);
   q=me.role==='participant'?q.eq('auth_user_id',user.id):q.eq('counselor_user_id',user.id);
   return reportId?q.eq('id',reportId):q;
  };

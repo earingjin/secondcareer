@@ -33,10 +33,13 @@ function people(seed,count,{tie=false,drop=false,noSat=[],allFive=false,companie
 const DATASETS={varied:people(11,9,{noSat:[2,5]}),ties:people(23,6,{tie:true}),decline:people(37,5,{drop:true}),single:people(41,1),top:people(5,4,{allFive:true})};
 const fullSat=s=>({...s,q3a:3,q3b:4,q3c:5,q5fit:4,d32:['x'],d33:['a','b','c'],d34:['y'],d35:['z'],q7:['w'],q7txt:'자유의견원문'});
 
+const companyIds=new Map([['가 기업','30000000-0000-4000-8000-000000000001'],['나 기업','30000000-0000-4000-8000-000000000002']]);
+const companyQuery=name=>'?companyId='+companyIds.get(name);
 function seed(list,{postEnabled=true,extras=true}={}){
   const h=harness(),t=h.state.tables;t.participants.length=0;h.state.postEnabled=postEnabled;
+  t.client_companies.push(...[...companyIds].map(([name,id])=>({id,name,status:'active',organization_id:ids.org})));
   const add=(id,company,pre,post,{org=ids.org,preStatus='submitted',postStatus='submitted',sat=null,satRaw}={})=>{
-    t.participants.push({id,organization_id:org,counselor_user_id:ids.counselor,auth_user_id:'u-'+id,display_name:'개인-'+id,phone:'01012341234',company_name:company});
+    t.participants.push({id,organization_id:org,counselor_user_id:ids.counselor,auth_user_id:'u-'+id,display_name:'개인-'+id,phone:'01012341234',company_name:company,company_id:companyIds.get(company.trim())??null});
     if(pre)t.assessments.push({id:'pre-'+id,participant_id:id,phase:'pre',status:preStatus,answers:{reg:{name:'응답원문-'+id},pre},result:{comment:'결과원문'}});
     if(post)t.assessments.push({id:'post-'+id,participant_id:id,phase:'post',status:postStatus,answers:{post,...(satRaw!==undefined?{sat:satRaw}:sat?{sat:fullSat(sat)}:{})}});
   };
@@ -108,7 +111,7 @@ test('detail structure: 15 factors, 5 areas, ranks 1..15 and 1..5, areas equal s
 
 test('company filter keeps legacy equality for detail and satisfaction',async({page})=>{
   const {r2View,r3View}=await views(),list=DATASETS.varied,{h}=seed(list);
-  const ga=(await get(h,ids.admin,'?company='+encodeURIComponent('가 기업'))).data,L=await legacy(page,list,{company:'가 기업'});
+  const ga=(await get(h,ids.admin,companyQuery('가 기업'))).data,L=await legacy(page,list,{company:'가 기업'});
   expect(ga.population).toEqual({n:L.N,satN:L.sv,detailN:0,excludedInvalid:0});
   same(body(r2View(ga)),norm(L.rp2),'company rp2');same(body(r3View(ga)),norm(L.rp3),'company rp3');
 });
@@ -216,7 +219,7 @@ test.describe('admin aggregate screens 2 and 3',()=>{
     const aggCalls=()=>calls.filter(c=>c.includes('admin-aggregate')).length;
     expect(aggCalls()).toBe(1);
     await expect(sec(page).locator('[data-agg-tab]')).toHaveCount(9);await expect(sec(page).locator('[data-agg-tab]:disabled')).toHaveCount(0);
-    await expect(sec(page).locator('[data-agg-base]')).toHaveText(/\[Base: 전체 기업 사전·사후 참여자\(n=9\), 단위: 명\]/);
+    await expect(sec(page).locator('[data-agg-base]')).toHaveText(/\[Base: 조직 전체 사전·사후 참여자\(n=9\), 단위: 명\]/);
     const r=(await get(h,ids.admin)).data.analyses;
     await tab(page,'r2').click();
     await expect(tab(page,'r2')).toHaveAttribute('aria-selected','true');await expect(sec(page).locator('[data-agg-detail]')).toBeVisible();
@@ -233,7 +236,7 @@ test.describe('admin aggregate screens 2 and 3',()=>{
     await expect(sec(page).locator('[data-agg-sat="q1"] .hbrow.tot .hv')).toHaveText(`${r.r3.q1.positive.pct}%${r.r3.q1.positive.count}명`);
     expect(aggCalls()).toBe(1);
     // Company change reloads once and keeps the selected screen.
-    await sec(page).locator('#agg-company').selectOption('가 기업');
+    await sec(page).locator('#agg-company').selectOption(companyIds.get('가 기업'));
     await expect(sec(page).locator('[data-agg-base]')).toContainText('[Base: 가 기업 사전·사후 참여자(n=5), 만족도 응답 n=');
     await expect(tab(page,'r3')).toHaveAttribute('aria-selected','true');expect(aggCalls()).toBe(2);
     const text=await sec(page).innerText();

@@ -1,4 +1,4 @@
-import {esc} from './fields.js';
+import {esc,namedChoices} from './fields.js';
 import {AREA_COUNT,ITEM_COUNT,SCALE_MIN,SCALE_MAX} from '../js/02-eval-config.js';
 
 // REQ-A-006..015 admin aggregate report. Every figure comes from the server
@@ -41,9 +41,11 @@ function validStability(r,n){
   return !!q&&[q.pre,q.post,q.change].every(num)&&Array.isArray(r.scores)&&r.scores.length===3&&r.scores.every((s,i)=>s&&s.key===['q3a','q3b','q3c'][i]&&num(s.avg));
 }
 export function validAggregate(d){
-  if(!d||typeof d!=='object'||d.scope!=='organization'||typeof d.generatedAt!=='string'||!Number.isFinite(Date.parse(d.generatedAt)))return false;
-  if(!Array.isArray(d.companies)||!d.companies.every(c=>typeof c==='string'&&c.trim())||new Set(d.companies).size!==d.companies.length)return false;
-  if(!(d.company===null||d.companies.includes(d.company))||!d.post||typeof d.post.available!=='boolean'||!d.analyses)return false;
+  return d?.scope==='organization'&&d.companyId===undefined&&d.companyName===undefined&&validReport(d);
+}
+function validReport(d){
+  if(typeof d.generatedAt!=='string'||!Number.isFinite(Date.parse(d.generatedAt)))return false;
+  if('company' in d||'companies' in d||!d.post||typeof d.post.available!=='boolean'||!d.analyses)return false;
   const pre=d.prePopulation,r8=d.analyses.r8;
   if(!pre||pre.available!==true||!count(pre.n)||!count(pre.excludedInvalid))return false;
   if(!pre.n ? r8!==null : !(r8&&r8.n===pre.n&&Array.isArray(r8.options)&&r8.options.length>=3&&r8.options.every(o=>typeof o==='string'&&o)&&Array.isArray(r8.labels)&&r8.labels.length===r8.options.length&&Array.isArray(r8.counts)&&r8.counts.length===r8.options.length&&r8.counts.every(c=>count(c)&&c<=pre.n)&&Array.isArray(r8.percentages)&&r8.percentages.length===r8.options.length&&r8.percentages.every(num)&&r8.selections===r8.counts.reduce((a,b)=>a+b,0)&&r8.selections>=pre.n&&r8.selections<=2*pre.n&&Array.isArray(r8.top)&&r8.top.length===3&&r8.top.every((t,i)=>t&&t.index===top3Of(r8.counts)[i]&&t.rank===i+1&&t.count===r8.counts[t.index]&&num(t.pct))))return false;
@@ -64,7 +66,10 @@ export function validAggregate(d){
   if(N===0)return r4===null&&r5===null&&r6===null;
   return !!r4&&r4.n===N&&validStability(r4,N)&&!!r5&&r5.n===N&&validChoices(r5,N,{rankBy:'pre',change:true})&&!!r6&&r6.n===N&&validChoices(r6.q5,N,{single:true,rankBy:'pre'})&&validChoices(r6.q6,N,{rankBy:'post'})&&validSatItem(r6.fit,N);
 }
-export function validCompanyAggregate(d,id){return !!d&&d.scope==='company'&&d.companyId===id&&typeof d.companyName==='string'&&!!d.companyName.trim()&&d.company===null&&Array.isArray(d.companies)&&d.companies.length===0&&validAggregate({...d,scope:'organization'})}
+export const validCompanyOptions=options=>Array.isArray(options)&&
+  options.every(c=>c&&typeof c.id==='string'&&c.id.trim()&&typeof c.name==='string'&&c.name.trim()&&['active','inactive'].includes(c.status))&&
+  new Set(options.map(c=>c.id)).size===options.length;
+export function validCompanyAggregate(d,id){return !!d&&d.scope==='company'&&d.companyId===id&&typeof d.companyName==='string'&&!!d.companyName.trim()&&validReport(d)}
 
 // Display helpers from the legacy report (arrow, sgn, legend2, gbars, hbrow); no calculation.
 const arrow=v=>v>0?'▲':v<0?'▼':'';
@@ -190,7 +195,7 @@ export function r9View(d){
   <h3 class="st">의견 키워드 (문구 포함 여부 기준 자동 집계)</h3>${r.keywords.map(k=>hbrow(esc(k.label),k.pct,`<b>${k.pct}%</b>${k.count}건`)).join('')}
   <p class="hintline" data-agg-method>의견 앞뒤 공백을 제거한 후 내용이 있는 응답을 셉니다. 키워드는 표시 순서대로 고정하며 문구가 일부 문자열에 포함되어도 집계합니다. 같은 키워드의 반복은 의견당 1건이며 한 의견에 여러 키워드가 포함될 수 있습니다. 비율은 키워드 포함 의견 수 ÷ 내용이 있는 의견 ${r.opinions}건 × 100(소수 첫째 자리 반올림)이며 의견이 없으면 0%입니다. 대소문자 변환이나 내부 공백 제거는 하지 않습니다.</p>`;
 }
-const companyLabel=d=>d.analysisLabel?esc(d.analysisLabel):d.scope==='company'?esc(d.companyName):d.company===null?'전체 기업':esc(d.company);
+const companyLabel=d=>d.analysisLabel?esc(d.analysisLabel):d.scope==='company'?esc(d.companyName):'조직 전체';
 const generatedLabel=d=>esc(`${new Date(d.generatedAt).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})} (KST)`);
 // One analysis as the screen shows it: Base line, body, base/exclusion notes. The screen tab and
 // the printed report both use this, so they render the same server figures the same way.
@@ -208,9 +213,11 @@ export function tabParts(data,key){
   const excluded=key==='r8'&&data.prePopulation.excludedInvalid?`<p class="hintline" data-agg-excluded>사전진단을 제출했지만 진단 또는 첫 회기 기대 응답이 유효하지 않아 제외한 참여자 ${data.prePopulation.excludedInvalid}명</p>`:key!=='r8'&&data.post.available&&p.excludedInvalid?`<p class="hintline" data-agg-excluded>두 진단을 모두 제출했지만 응답이 완전하지 않아 제외한 참여자 ${p.excludedInvalid}명</p>`:'';
   return base+body+partial+excluded;
 }
-export function adminAggregateView({data,loading=false,message='',tab='r1'}, {showAnalysis=false}={}){
+export function adminAggregateView({data,loading=false,message='',tab='r1',companyOptions,companyId=null}, {showAnalysis=false}={}){
   const active=IMPLEMENTED.includes(tab)?tab:'r1';
-  const select=data&&data.scope!=='company'?`<label class="hintline" for="agg-company">기업</label><select class="in" id="agg-company" data-aggregate-company ${loading?'disabled':''}><option value="" ${data.company===null?'selected':''}>전체</option>${data.companies.map(c=>`<option value="${esc(c)}" ${data.company===c?'selected':''}>${esc(c)}</option>`).join('')}</select>`:'';
+  const choices=companyOptions&&namedChoices(companyOptions.map(c=>({...c,name:c.name+(c.status==='inactive'?' (비활성)':'')}))
+    .sort((a,b)=>a.name.localeCompare(b.name,'ko')||a.id.localeCompare(b.id)));
+  const select=choices?`<label class="hintline" for="agg-company">고객사</label><select class="in" id="agg-company" data-aggregate-company ${loading?'disabled':''}><option value="">전체</option>${choices.map(c=>`<option value="${esc(c.id)}" ${companyId===c.id?'selected':''}>${esc(c.label)}</option>`).join('')}</select>`:'';
   const print=`<button class="btn" data-admin-aggregate="print" ${data&&!loading?'':'disabled'} title="${data&&!loading?'1~9번 분석 전체를 인쇄하거나 PDF로 저장합니다':'통합 분석을 불러온 뒤 인쇄할 수 있습니다'}">통합보고서 9종 전체 인쇄</button>`;
   const ppt=`<button class="btn ghost" data-admin-aggregate="ppt" ${data&&!loading?'':'disabled'} title="${data&&!loading?'같은 보고서를 편집 가능한 PPT 파일로 내려받습니다':'통합 분석을 불러온 뒤 내려받을 수 있습니다'}">통합보고서 PPT 다운로드</button>`;
   const head=`<div class="filters" style="justify-content:space-between"><h2>통합 분석보고서</h2><div class="acts">${select}<button class="btn ghost" data-admin-aggregate="load" ${loading?'disabled aria-busy="true"':''}>${data?'통합 분석 다시 불러오기':'통합 분석보고서 열기'}</button>${print}${ppt}${showAnalysis?'<button type="button" class="btn ghost" data-analysis-open>조건별 통합 분석</button>':''}</div></div>`;
@@ -238,10 +245,10 @@ function summaryView(data){
 export function adminAggregatePrintView(data,{organizationName=''}={}){
   const p=data.population,org=typeof organizationName==='string'&&organizationName.trim()?esc(organizationName.trim()):'관리자 계정의 소속 조직 (조직명 정보 없음)';
   const counts=[...(Number.isInteger(data.targetCount)?[`분석 대상 ${data.targetCount}명`]:[]),`사전 제출 ${data.prePopulation.n+(data.prePopulation.excludedInvalid||0)}명 · 8번 유효 사전진단 ${data.prePopulation.n}명`,...(data.post.available?[`사전·사후 참여자 ${p.n}명`,`만족도 응답 ${p.satN}명`]:['사전·사후 분석 미집계 (사후진단 기능 사용 안 함)'])].join(' · ');
-  const meta=[['대상 조직',org],['선택 기업',data.scope==='company'?esc(data.companyName):data.analysisLabel?esc(data.analysisLabel):data.company===null?'전체':esc(data.company)],['집계 시각',generatedLabel(data)],['기준 인원',counts],...(data.analysisConditions?[['분석 조건',esc(data.analysisConditions)]]:[])].map(([k,v])=>`<div><dt>${k}</dt><dd data-aggp-meta="${k}">${v}</dd></div>`).join('');
+  const meta=[['대상 조직',org],['선택 고객사',data.scope==='company'?esc(data.companyName):companyLabel(data)],['집계 시각',generatedLabel(data)],['기준 인원',counts],...(data.analysisConditions?[['분석 조건',esc(data.analysisConditions)]]:[])].map(([k,v])=>`<div><dt>${k}</dt><dd data-aggp-meta="${k}">${v}</dd></div>`).join('');
   const head=`<header class="aggp-head"><h1>세컨플래닝 통합 분석보고서</h1><dl class="aggp-meta">${meta}</dl>
   <p class="hintline" data-aggp-privacy>서버에서 집계한 인원·평균·비율만 담습니다. 개인별 응답, 이름, 연락처, 로그인 ID, 참여자 ID와 자유 의견 원문은 포함하지 않습니다. 화면과 같은 집계 결과를 그대로 출력하며 다시 계산하지 않습니다.</p></header>`;
   const summary=summaryView(data);
   const sections=AGGREGATE_TABS.map(([k,l])=>`<section class="aggp-sec" data-aggp="${k}"><h2 class="aggp-h">${esc(l)}</h2>${tabParts(data,k)}</section>`).join('');
-  return `<article class="aggp" data-aggp-company="${data.company===null?'':esc(data.company)}" data-aggp-generated="${esc(data.generatedAt)}">${head}${sections}${summary}</article>`;
+  return `<article class="aggp" data-aggp-company="${esc(data.companyId??'')}" data-aggp-generated="${esc(data.generatedAt)}">${head}${sections}${summary}</article>`;
 }

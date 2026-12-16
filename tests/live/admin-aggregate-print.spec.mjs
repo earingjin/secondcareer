@@ -29,11 +29,14 @@ function people(seed,count,{noSat=[],companies=['가 기업','나 기업']}={}){
     exp:{d32:pickN(O.d32,1,r),d33:pickN(O.d33,3,r),d34:pickN(O.d34,1,r),d35:pickN(O.d35,2,r),d36:pickN(O.d36,r()<.5?1:2,r)},
     sat:noSat.includes(i)?null:{q1:sc(),q2:sc(),q3a:sc(),q3b:sc(),q3c:sc(),q5fit:sc(),d32:pickN(O.d32,1,r),d33:pickN(O.d33,3,r),d34:pickN(O.d34,1,r),d35:pickN(O.d35,r()<.5?1:2,r),q7:pickN(['상담 시간·회기 수','결과 리포트 내용','특별히 없음'],1,r),q7txt:i%3?'자유의견원문 상담 도움':''}}));
 }
+const companyIds=new Map([['가 기업','30000000-0000-4000-8000-000000000001'],['나 기업','30000000-0000-4000-8000-000000000002']]);
+const companyQuery=name=>'?companyId='+companyIds.get(name);
 function seed(list,{postEnabled=true}={}){
   const h=harness(),t=h.state.tables;t.participants.length=0;h.state.postEnabled=postEnabled;
+  t.client_companies.push(...[...companyIds].map(([name,id])=>({id,name,status:'active',organization_id:ids.org})));
   list.forEach((p,i)=>{
     const id='p'+String(i).padStart(3,'0');
-    t.participants.push({id,organization_id:ids.org,counselor_user_id:ids.counselor,auth_user_id:'u-'+id,display_name:'개인-'+id,phone:'01012341234',company_name:p.company});
+    t.participants.push({id,organization_id:ids.org,counselor_user_id:ids.counselor,auth_user_id:'u-'+id,display_name:'개인-'+id,phone:'01012341234',company_name:p.company,company_id:companyIds.get(p.company)??null});
     t.assessments.push({id:'pre-'+id,participant_id:id,phase:'pre',status:'submitted',answers:{reg:{name:'응답원문-'+id},pre:p.pre,expect:p.exp},result:{comment:'결과원문'}});
     if(p.post)t.assessments.push({id:'post-'+id,participant_id:id,phase:'post',status:'submitted',answers:{post:p.post,...(p.sat?{sat:p.sat}:{})}});
   });
@@ -58,7 +61,7 @@ test('1·2·3·5 print view holds all nine analyses in order, each equal to its 
   expect(new Set(KEYS.map(()=>adminAggregatePrintView(data,{organizationName:'테스트 기업'}))).size).toBe(1);
   expect(printed).toContain('세컨플래닝 통합 분석보고서');
   expect(printed).toContain('<dd data-aggp-meta="대상 조직">테스트 기업</dd>');
-  expect(printed).toContain('<dd data-aggp-meta="선택 기업">전체</dd>');
+  expect(printed).toContain('<dd data-aggp-meta="선택 고객사">조직 전체</dd>');
   expect(printed).toContain(`사전·사후 참여자 ${data.population.n}명`);
   // Base and denominators stay as on the screens: satisfaction screens use satN, 8 uses the pre population.
   expect(sectionPart(printed,'r1')).toContain(`사전·사후 참여자(n=${data.population.n}), 단위: 명]`);
@@ -77,14 +80,14 @@ test('1·2·3·5 print view holds all nine analyses in order, each equal to its 
 
 test('4 company filter: the printed copy carries only that company\'s server figures',async()=>{
   const {adminAggregatePrintView}=await views();
-  const h=seed(people(11,9,{noSat:[2,5]})),all=(await get(h)).data,co=(await get(h,'?company='+encodeURIComponent('가 기업'))).data;
+  const h=seed(people(11,9,{noSat:[2,5]})),all=(await get(h)).data,co=(await get(h,companyQuery('가 기업'))).data;
   const printed=adminAggregatePrintView(co);
   expect(co.population.n).toBeLessThan(all.population.n);
-  expect(printed).toContain('<dd data-aggp-meta="선택 기업">가 기업</dd>');
-  expect(printed).toContain('data-aggp-company="가 기업"');
+  expect(printed).toContain('<dd data-aggp-meta="선택 고객사">가 기업</dd>');
+  expect(printed).toContain(`data-aggp-company="${companyIds.get('가 기업')}"`);
   expect(sectionPart(printed,'r1')).toContain(`[Base: 가 기업 사전·사후 참여자(n=${co.population.n})`);
   expect(sectionPart(printed,'r8')).toContain(`[Base: 가 기업 8번 유효 사전진단 응답자(n=${co.prePopulation.n})`);
-  expect(printed).not.toContain('전체 기업');
+  expect(printed).not.toContain('조직 전체');
   expect(sectionPart(printed,'r1')).toContain(`<b>${co.population.n}명</b>`);
 });
 
@@ -175,7 +178,7 @@ const mediaBoxes=pdf=>[...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s
     expect(await root.locator('.aggp-h').allTextContents()).toEqual(TITLES);
     for(const k of KEYS)expect(sectionPart(await root.innerHTML(),k),k).toBe(screens[k]);
     await expect(root.locator('[data-aggp-meta="대상 조직"]')).toHaveText('테스트 기업');
-    await expect(root.locator('[data-aggp-meta="선택 기업"]')).toHaveText('전체');
+    await expect(root.locator('[data-aggp-meta="선택 고객사"]')).toHaveText('조직 전체');
     const layout=await printLayout(page);
     expect(layout.app).toBe('none');expect(layout.shown).toBe('block');
     expect(layout.over).toEqual([]);expect(layout.tall).toEqual([]);expect(layout.scroll.every(v=>v<=0)).toBe(true);
@@ -204,24 +207,24 @@ const mediaBoxes=pdf=>[...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s
   test('4·11 company filter: printing after a company change carries only that company and keeps the choice',async({page})=>{
     const h=seed(people(11,9,{noSat:[2,5]})),calls=await open(page,h);await openReport(page);
     await sec(page).locator('[data-agg-tab="r8"]').click();
-    await sec(page).locator('#agg-company').selectOption('가 기업');
+    await sec(page).locator('#agg-company').selectOption(companyIds.get('가 기업'));
     await expect(sec(page).locator('[data-agg-base]')).toContainText('가 기업');
-    const co=(await get(h,'?company='+encodeURIComponent('가 기업'))).data;
+    const co=(await get(h,companyQuery('가 기업'))).data;
     await printButton(page).click();
     const root=page.locator('#admin-aggregate-print');
-    await expect(root.locator('[data-aggp-meta="선택 기업"]')).toHaveText('가 기업');
+    await expect(root.locator('[data-aggp-meta="선택 고객사"]')).toHaveText('가 기업');
     await expect(root.locator('[data-aggp="r1"] [data-agg-base]')).toContainText(`[Base: 가 기업 사전·사후 참여자(n=${co.population.n})`);
     await expect(root.locator('[data-aggp="r8"] [data-agg-base]')).toContainText(`[Base: 가 기업 8번 유효 사전진단 응답자(n=${co.prePopulation.n})`);
     await expect(root.locator('[data-agg-kpi="n"] b')).toHaveText(`${co.population.n}명`);
-    expect(await root.innerText()).not.toContain('전체 기업');
+    expect(await root.innerText()).not.toContain('조직 전체');
     await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
-    await expect(sec(page).locator('#agg-company')).toHaveValue('가 기업');
+    await expect(sec(page).locator('#agg-company')).toHaveValue(companyIds.get('가 기업'));
     await expect(sec(page).locator('[data-agg-tab="r8"]')).toHaveAttribute('aria-selected','true');
     // A company change removes a copy that was not printed yet; the next print uses the new response only.
     await printButton(page).click();await expect(root).toHaveCount(1);
-    await sec(page).locator('#agg-company').selectOption('나 기업');
+    await sec(page).locator('#agg-company').selectOption(companyIds.get('나 기업'));
     await expect(sec(page).locator('[data-agg-base]')).toContainText('나 기업');await expect(root).toHaveCount(0);
-    await printButton(page).click();await expect(root.locator('[data-aggp-meta="선택 기업"]')).toHaveText('나 기업');
+    await printButton(page).click();await expect(root.locator('[data-aggp-meta="선택 고객사"]')).toHaveText('나 기업');
     expect(aggCalls(calls)).toBe(3);
   });
 
@@ -238,10 +241,10 @@ const mediaBoxes=pdf=>[...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s
     gate=null;openGate();
     await expect(sec(page).locator('[data-agg-base]')).toBeVisible();await expect(printButton(page)).toBeEnabled();
     // Selection changed without a matching response (stale state): refused with a message.
-    await page.evaluate(()=>{document.querySelector('#agg-company').value='가 기업'});
+    await page.evaluate(id=>{document.querySelector('#agg-company').value=id},companyIds.get('가 기업'));
     await printButton(page).click();
     expect(await page.evaluate(()=>window.printCalls.length)).toBe(0);await expect(page.locator('#admin-aggregate-print')).toHaveCount(0);
-    await expect(sec(page).locator('#admin-aggregate-status')).toContainText('일치하지 않아 인쇄할 수 없습니다');
+    await expect(sec(page).locator('#admin-aggregate-status')).toContainText('인쇄할 수 없습니다');
     // A failed reload drops the old figures: nothing left to print.
     fail=true;await sec(page).getByRole('button',{name:'통합 분석 다시 불러오기'}).click();
     await expect(sec(page).locator('#admin-aggregate-status')).not.toHaveText('');

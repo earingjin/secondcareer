@@ -213,8 +213,7 @@ export function createAPI(onExpired,env=runtimeEnv()){
     // STEP 14-D: counts for one allowed company; the server re-checks account, password state and access.
     managerProgress:id=>request('/functions/v1/secondcareer-company-manager-progress?companyId='+encodeURIComponent(id)),
     // REQ-A-006/007: server-side aggregate; company narrows inside the server-checked organization.
-    adminAggregate:(company=null)=>request('/functions/v1/secondcareer-admin-aggregate'+(company?'?company='+encodeURIComponent(company):'')),
-    adminCompanyAggregate:companyId=>request('/functions/v1/secondcareer-admin-aggregate?companyId='+encodeURIComponent(companyId)),
+    adminAggregate:(companyId=null)=>request('/functions/v1/secondcareer-admin-aggregate'+(companyId?'?companyId='+encodeURIComponent(companyId):'')),
     adminAnalysis:(body,companyId=null,candidates=false)=>{
       const params=new URLSearchParams();if(companyId)params.set('companyId',companyId);if(candidates)params.set('view','candidates');
       return request('/functions/v1/secondcareer-admin-aggregate'+(params.size?'?'+params:''),{body});

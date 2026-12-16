@@ -25,7 +25,7 @@ test('anonymous submitted participant follows admin assignment and reassignment 
   const report=actor=>h.call(h.assessment,actor,null,'GET','https://fixture.invalid/?id='+id+'&kind=c');
   expect((await list(ids.counselor)).data.participants.some(x=>x.id===id)).toBe(false);
   expect((await change(ids.counselor,null)).status).toBe(200);
-  expect((await list(ids.counselor)).data.participants.find(x=>x.id===id)).toMatchObject({login_id:null,anonymous_intake:true,company_name:'입력 기업'});
+  expect((await list(ids.counselor)).data.participants.find(x=>x.id===id)).toMatchObject({login_id:null,anonymous_intake:true,company_id:null,official_company_name:null});
   expect((await report(ids.counselor)).status).toBe(200);
   h.state.postEnabled=true;
   const readsBefore=h.state.reads.length,assignmentRpc=h.db.rpc;

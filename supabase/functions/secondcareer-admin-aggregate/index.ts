@@ -15,7 +15,7 @@ function stringList(value: unknown): string[] | undefined {
   return value;
 }
 
-function industryList(value: unknown): (string | null)[] | undefined {
+function nullableStringList(value: unknown): (string | null)[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.some(item => item !== null && typeof item !== 'string')) throw new APIError('INVALID_REQUEST');
   return value;
@@ -42,8 +42,8 @@ async function readAnalysisRequest(req: Request): Promise<{filters: AnalysisFilt
   if (trendGranularity !== undefined && trendGranularity !== 'month' && trendGranularity !== 'quarter' && trendGranularity !== 'year') throw new APIError('INVALID_REQUEST');
   return {
     comparisonAxis, trendGranularity,
-    filters: {companyIds: stringList(body.companyIds), projectIds: stringList(body.projectIds), projectTypes: stringList(body.projectTypes),
-      industries: industryList(body.industries), participantIds: stringList(body.participantIds), period: requestedPeriod(body.period)},
+    filters: {companyIds: nullableStringList(body.companyIds), projectIds: stringList(body.projectIds), projectTypes: stringList(body.projectTypes),
+      industries: nullableStringList(body.industries), participantIds: stringList(body.participantIds), period: requestedPeriod(body.period)},
   };
 }
 
@@ -53,10 +53,9 @@ export async function handleAdminAggregate(req: Request) {
   if (req.method !== 'GET' && req.method !== 'POST') return respond({error:'METHOD_NOT_ALLOWED'}, 405);
   try {
     const isPost = req.method === 'POST';
-    const {profile, admin, params} = await authenticateAdmin(req, isPost ? ['companyId','view'] : ['company','companyId']);
+    const {profile, admin, params} = await authenticateAdmin(req, isPost ? ['companyId','view'] : ['companyId']);
     const candidateView = params.get('view') === 'candidates';
     if (params.has('view') && !candidateView) throw new APIError('INVALID_REQUEST');
-    if(params.has('company')&&params.has('companyId'))throw new APIError('INVALID_REQUEST',400);
     const analysisRequest = isPost ? await readAnalysisRequest(req) : undefined;
     let selectedCompany: {id:string,name:string}|null=null;
     if(params.has('companyId')){
@@ -67,16 +66,11 @@ export async function handleAdminAggregate(req: Request) {
       if(!data)throw new APIError('FORBIDDEN',403);
       selectedCompany=data;
     }
-    let company: string | null = null;
-    if (params.has('company')) {
-      company = (params.get('company') || '').trim();
-      if (!company || company.length > 200) throw new APIError('INVALID_REQUEST', 400);
-    }
     if (candidateView) {
       const {filters, comparisonAxis, trendGranularity} = analysisRequest!;
       if (filters.participantIds !== undefined || comparisonAxis || trendGranularity) throw new APIError('INVALID_REQUEST');
       const org = profile.organization_id, companyId = selectedCompany?.id;
-      const {candidateRows, appliedFilters} = await loadAnalysisTargets(admin, org, {filters, companyId, includeLegacyCompanies:false, includeCandidates:true});
+      const {candidateRows, appliedFilters} = await loadAnalysisTargets(admin, org, {filters, companyId, includeCandidates:true});
       const companies = [...(await readOfficialCompanies(admin, org, companyId ? [companyId] : undefined)).values()];
       const projects = await readAll(() => {
         const query = admin.from('client_projects').select('id,name,company_id,status').eq('organization_id',org);
@@ -86,11 +80,12 @@ export async function handleAdminAggregate(req: Request) {
       return respond({companyId:companyId ?? null, filters:appliedFilters, candidates:candidateRows,
         candidateDigest:await idSetDigest(candidateRows!.map(row => row.id)), companies, projects});
     }
-    const {companies, report, appliedFilters, targetCount, targetDigest, comparison, trend} = await loadAggregateReport(admin, profile.organization_id, {
-      company, companyId:selectedCompany?.id, ...analysisRequest,
+    const {report, appliedFilters, targetCount, targetDigest, comparison, trend} = await loadAggregateReport(admin, profile.organization_id, {
+      companyId:selectedCompany?.id, ...analysisRequest,
     });
     return respond({
-      ...(selectedCompany?{scope:'company',companyId:selectedCompany.id,companyName:selectedCompany.name,company:null,companies:[]}:{scope:'organization',company,companies}), generatedAt:new Date().toISOString(),
+      ...(selectedCompany?{scope:'company',companyId:selectedCompany.id,companyName:selectedCompany.name}:{scope:'organization'}), generatedAt:new Date().toISOString(),
+      ...(!isPost && !selectedCompany && {officialCompanies:[...(await readOfficialCompanies(admin, profile.organization_id)).values()]}),
       ...(isPost && {filters:appliedFilters, targetCount, targetDigest}),
       ...(comparison && {comparison}), ...(trend && {trend}),
       // Legacy response key for report rendering. Stored post submissions can be analyzed even when intake is closed.

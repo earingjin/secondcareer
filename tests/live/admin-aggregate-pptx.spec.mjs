@@ -25,6 +25,7 @@ function people(seed,count,{noSat=[],companies=['가 기업','나 기업']}={}){
     exp:{d32:pickN(O.d32,1,r),d33:pickN(O.d33,3,r),d34:pickN(O.d34,1,r),d35:pickN(O.d35,2,r),d36:pickN(O.d36,r()<.5?1:2,r)},
     sat:noSat.includes(i)?null:{q1:sc(),q2:sc(),q3a:sc(),q3b:sc(),q3c:sc(),q5fit:sc(),d32:pickN(O.d32,1,r),d33:pickN(O.d33,3,r),d34:pickN(O.d34,1,r),d35:pickN(O.d35,r()<.5?1:2,r),q7:pickN(['상담 시간·회기 수','결과 리포트 내용','특별히 없음'],1,r),q7txt:i%3?'자유의견원문 상담 도움':''}}));
 }
+const customerId='30000000-0000-4000-8000-000000000021';
 function seed(list,{postEnabled=true}={}){
   const h=harness(),t=h.state.tables;t.participants.length=0;h.state.postEnabled=postEnabled;
   list.forEach((p,i)=>{
@@ -128,6 +129,29 @@ test.describe('admin aggregate PPTX download',()=>{
     expect(await page.evaluate(()=>window.printCalls.length)).toBe(1);
     await expect(sec(page).locator('#admin-aggregate-status')).toHaveText('PPT 파일을 내려받았습니다.');
     expect(await page.evaluate(()=>document.getElementById('admin-aggregate-ppt'))).toBeNull();
+  });
+
+  test('the same renamed inactive customer and its figures appear on screen, PDF and PPTX',async({page})=>{
+    const h=seed(people(11,9)), t=h.state.tables, customer='이름이 바뀐 고객사';
+    t.client_companies.push({id:customerId,name:customer,status:'inactive',organization_id:ids.org});
+    for(const p of t.participants)if(p.company_name==='가 기업')p.company_id=customerId;
+    const data=(await get(h,'?companyId='+customerId)).data;
+    await open(page,h);await openReport(page);
+    await sec(page).locator('#agg-company').selectOption(customerId);
+    await expect(sec(page).locator('[data-agg-base]')).toContainText(customer+' 사전·사후 참여자(n='+data.population.n+')');
+    const summary=await sec(page).locator('[data-agg-base]').innerText();
+    await printButton(page).click();
+    const print=page.locator('#admin-aggregate-print');
+    await expect(print.locator('[data-aggp-meta="선택 고객사"]')).toHaveText(customer);
+    await expect(print.locator('[data-aggp="r1"] [data-agg-base]')).toHaveText(summary);
+    const pdf=await page.pdf({preferCSSPageSize:true});
+    expect(pdf.subarray(0,5).toString()).toBe('%PDF-');
+    await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
+    const {buffer}=await download(page),ppt=await readPptx(buffer);
+    expect(ppt.slides[0].texts).toContain(customer);
+    expect(norm(ppt.text.join(' '))).toContain(norm(summary));
+    expect(subsequence(ppt.text,['사전_평균',...data.analyses.r1.areas.map(a=>String(a.pre)),String(data.analyses.r1.total.pre)])).toBe(true);
+    expect(ppt.everything).not.toContain('가 기업');
   });
 
   test('2 empty results: every analysis still has its slide with the reason, no figures invented',async({page})=>{

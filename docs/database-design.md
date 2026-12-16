@@ -116,8 +116,8 @@ b01 읽기 전용 대조(사용자 전달): 함수 4종 본문 MD5, SECURITY INV
 
 | 위치 | 개인정보·연결 | 통계·운영 사용 | 처리안 |
 |---|---|---|---|
-| `participants` | `display_name`·`phone`(제출 시 `reg.name`·`reg.phone` 복사), `company_name`(`reg.careers[0].co`), `auth_user_id`. 연결: 조직·`company_id`·`project_id`·`counselor_user_id` | 조직·고객사·프로젝트는 9종 모집단·필터, 상담사 ID는 상담사별 집계, `company_name`은 기업명 기준 경로 | 연결 열 보존, 이름·연락처 제거(화면 '비식별 처리'). `company_name`은 공식 고객사 통일 뒤 제거 |
-| `assessments.answers`(사전) | `reg`의 이름·생년월일·연락처·이메일·경력·주소·학력·전공·자격·자유기술 등 | 9종은 `pre`, `expect.d32~d36`, A9 `reg.industry`만 읽음 | 통계 항목만 남기고 `reg`의 식별·자유기술 제거. 연령대·성별·소득·목표 등 범주 항목 보존 여부는 결정 사항 |
+| `participants` | `display_name`·`phone`(제출 시 `reg.name`·`reg.phone` 복사), `company_name`(`reg.careers[0].co`), `auth_user_id`. 연결: 조직·`company_id`·`project_id`·`counselor_user_id` | 조직·고객사·프로젝트는 9종 모집단·필터, 상담사 ID는 상담사별 집계 | 연결 열 보존, 이름·연락처 제거(화면 '비식별 처리'). `company_name` 값은 비식별화 시 NULL 처리 설계(열 유지) |
+| `assessments.answers`(사전) | `reg`의 이름·생년월일·연락처·이메일·경력·주소·학력·전공·자격·자유기술 등 | 9종은 `pre`, `expect.d32~d36`, A9 `reg.industry`만 읽음 | 통계 항목만 남기고 `reg.careers[*].co`를 포함한 식별·자유기술 제거. 접수본·이력에 복제된 경력 기업명에도 같은 원칙 적용. 연령대·성별·소득·목표 등 범주 항목 보존 여부는 결정 사항 |
 | `assessments.answers`(사후) | `sat.q7txt` 자유기술 | `post`, `sat` 점수·선택. `q7txt`는 r7·r9의 의견 수와 키워드 6종 일치에만 사용 | 삭제 전 같은 규칙(`opinionSummary`)으로 의견 유무·키워드 일치값을 저장하고 통계는 원문이 없으면 이 값을 읽는다(계산식 불변). 마스킹은 키워드 일치를 바꿀 수 있어 쓰지 않음 |
 | `assessments.result`, 초안 행 | 개인 보고서용 코멘트·키워드, 작성 중 응답 | 통계 미사용. 초안 행 상태는 진행 현황 집계에 사용 | `result` 제거. 초안 행은 상태만 남기고 식별 항목 제거 |
 | `assessment_history`, `public_intakes`, `public_intake_requests`·`post_link_requests` | 응답 스냅샷(`before_data`·`after_data`), 접수 `answers`·`token_hash`, 요청 지문 | 미사용 | 스냅샷의 식별 항목 제거(행위자·시각·작업 보존), 접수 응답 제거·토큰 무효화(미제출 초안의 공용 링크 기준은 결정 필요), 요청 지문 파기 |
@@ -130,7 +130,7 @@ b01 읽기 전용 대조(사용자 전달): 함수 4종 본문 MD5, SECURITY INV
 
 상담사(`counselor_details`·발급 요청 표·임시 비밀번호 이력)와 고객사 담당자의 개인정보는 이번 정책 대상이 아니며 보존기간은 미결정이다.
 
-**통계 보존 최소 데이터.** 참여자 ID·조직·공식 고객사·프로젝트(유형·기간은 `client_projects`), 단계별 상태·제출 시각, 사전 `pre`·`expect.d32~d36`·A9, 사후 `post`·`sat` 점수·선택·의견 파생값, 상담사 ID, 기업명 기준 경로가 남아 있는 동안 `company_name`.
+**통계 보존 최소 데이터.** 참여자 ID·조직·공식 고객사·프로젝트(유형·기간은 `client_projects`), 단계별 상태·제출 시각, 사전 `pre`·`expect.d32~d36`·A9, 사후 `post`·`sat` 점수·선택·의견 파생값, 상담사 ID. 고객사 ID 및 미분류 상태를 보존하며, 원문·복제 기업명 제거 전후에 고객사별 인원, 대상 ID 집합, 유효 모집단과 9종 수치를 대조한다.
 
 **보관기한 계산(설계, 세부는 결정 필요).** 기준일은 프로젝트 사업 종료일(2026-12-16 확정, 비활성화일 아님). 만료일은 현재 연결 프로젝트 `end_date`(KST)+1년이며 저장하지 않고 실행마다 계산한다. 미분류는 자동 대상에서 빼고 '기한 확인 필요'로 관리자에게 보인다. 재분류로 기한을 늘리는 경우·종료일 단축 시 즉시 처리 여부·윤년 규칙은 결정이 필요하다.
 
