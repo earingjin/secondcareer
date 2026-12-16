@@ -72,7 +72,7 @@ DB 복구: 모든 NULL 링크를 승인된 방식으로 처리한 뒤 한 트랜
 
 ## 검증 및 실행
 
-- 로컬 프로토콜 모의: `npx.cmd playwright test tests/live/public-intake.spec.mjs --global-timeout=60000`(RPC 모의, 실제 DB 검증 아님). 영향 회귀: registration-server, company-link-server, admin-progress-server 및 `npm.cmd run test:golden -- --global-timeout=120000`, `npm.cmd run build`.
+- 로컬 프로토콜 모의(실제 DB 검증 아님): `npx.cmd playwright test tests/live/public-intake.spec.mjs --global-timeout=60000`. 영향 회귀: registration-server, company-link-server, admin-progress-server, `npm.cmd run test:golden -- --global-timeout=120000`, `npm.cmd run build`.
 - 실제 DB 실행기: `node tests/tools/public-intake-db.mjs`. INTAKE_TEST_URL(localhost HTTP+포트만), INTAKE_TEST_SERVICE_KEY, INTAKE_TEST_ANON_KEY, INTAKE_TEST_ORG(참여자 없는 테스트 조직) 필요, 운영 URL은 거부한다. 격리 DB에 사전 검증·마이그레이션 적용 후 실행해 start/draft/resume, 동시 제출, 멱등 재확인, NULL 배정, 실패 롤백, 위조·만료·링크 경계, anon ACL을 검사한다. 운영 스키마·역할별 RLS 검증을 대체하지 않는다.
 - Supabase CLI·Deno·Docker·psql과 격리 DB가 없으면 SQL 실행·Deno 타입/런타임·DB 통합은 미실행이며 통과로 판정하지 않는다. localhost 전용 안전장치를 유지하고 원격 환경에 연결하지 않는다.
 
