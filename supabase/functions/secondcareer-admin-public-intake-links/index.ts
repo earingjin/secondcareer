@@ -1,5 +1,6 @@
 import {authenticateAdmin, readAll} from '../_shared/admin-access.ts';
 import {APIError, failure, headers, readBody, respond} from '../_shared/registration-http.ts';
+import {intakeLinkImpact, confirmedImpact} from '../_shared/business-impact.ts';
 
 const methods = 'GET, POST, PATCH, OPTIONS';
 const linkIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -84,7 +85,7 @@ async function managementList(admin: any, organizationId: string) {
   const rows = await readAll(() => admin.from('public_intake_links').select(columns).eq('organization_id', organizationId), 'id');
   const companyRows = await readAll(() => admin.from('client_companies').select('id,name,status')
     .eq('organization_id', organizationId), 'id');
-  const projectRows = await readAll(() => admin.from('client_projects').select('id,company_id,name,status')
+  const projectRows = await readAll(() => admin.from('client_projects').select('id,company_id,name,status,start_date,end_date')
     .eq('organization_id', organizationId), 'id');
   const companies = new Map<string, any>(companyRows.map(c => [c.id, c]));
   const projects = new Map<string, any>(projectRows.map(p => [p.id, p]));
@@ -106,9 +107,19 @@ async function managementList(admin: any, organizationId: string) {
   return {
     ...base, links,
     companies: activeCompanies.map(c => ({id:c.id, name:c.name})),
+    // 6-C6: the project period lets the screen offer the end date as the default validity and the start year in the name.
     projects: projectRows.filter(p => p.status === 'active' && activeIds.has(p.company_id) && typeof p.name === 'string' && p.name)
-      .map(p => ({id:p.id, companyId:p.company_id, name:p.name}))
+      .map(p => ({id:p.id, companyId:p.company_id, name:p.name, startDate:projectDate(p.start_date), endDate:projectDate(p.end_date)}))
   };
+}
+const projectDate = (value: unknown) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+
+async function impactView(admin: any, organizationId: string, linkId: string | null) {
+  if (typeof linkId !== 'string' || !linkIdPattern.test(linkId)) throw new APIError('INVALID_REQUEST', 400);
+  const current = await readLink(admin, {id: linkId.toLowerCase(), organization_id: organizationId});
+  if (!current) throw new APIError('NOT_FOUND', 404);
+  const link = checkedLink(current);
+  return {linkId:link.id, phase:link.phase, enabled:link.enabled, updatedAt:link.updatedAt, ...await intakeLinkImpact(admin, organizationId, current)};
 }
 
 function checkedName(value: unknown) {
@@ -201,7 +212,7 @@ async function update(admin: any, organizationId: string, body: Record<string, u
   const keys = Object.keys(body);
   const editable = ['name', 'enabled', 'expiresAt'];
   if (!keys.includes('linkId') || !keys.includes('expectedUpdatedAt') ||
-      keys.some(key => !['linkId', 'expectedUpdatedAt', ...editable].includes(key)) ||
+      keys.some(key => !['linkId', 'expectedUpdatedAt', 'confirmedImpact', ...editable].includes(key)) ||
       !keys.some(key => editable.includes(key))) throw new APIError('INVALID_REQUEST', 400);
   if (typeof body.linkId !== 'string' || !linkIdPattern.test(body.linkId) || !strictTime(body.expectedUpdatedAt)) {
     throw new APIError('INVALID_REQUEST', 400);
@@ -227,6 +238,15 @@ async function update(admin: any, organizationId: string, body: Record<string, u
     futureOrNull(expiry);
     await requireActiveTarget(admin, organizationId, link.companyId, link.projectId);
   }
+  // 6-C6: a deactivation may carry the impact the administrator confirmed; a changed impact writes nothing.
+  const confirmed = confirmedImpact(body);
+  if (confirmed !== null) {
+    if (change.enabled !== false) throw new APIError('INVALID_REQUEST', 400);
+    const fresh = await intakeLinkImpact(admin, organizationId, current);
+    if (fresh.impactKey !== confirmed) {
+      throw Object.assign(new APIError('IMPACT_CHANGED', 409), {detail:{linkId:link.id, phase:link.phase, enabled:link.enabled, updatedAt:link.updatedAt, ...fresh}});
+    }
+  }
   // Only the three editable columns are written. Scope columns are also immutable in the database.
   const {data, error} = await admin.from('public_intake_links').update(change)
     .eq('organization_id', organizationId).eq('id', linkId).eq('updated_at', expected).select(columns);
@@ -246,19 +266,20 @@ export async function handleAdminPublicIntakeLinks(req: Request) {
   let response: Response;
   try {
     if (!['GET', 'POST', 'PATCH'].includes(req.method)) throw new APIError('METHOD_NOT_ALLOWED', 405);
-    const {profile, admin, params} = await authenticateAdmin(req, req.method === 'GET' ? ['view'] : []);
+    const {profile, admin, params} = await authenticateAdmin(req, req.method === 'GET' ? ['view', 'linkId'] : []);
     const organizationId = profile.organization_id;
     if (req.method === 'GET') {
       const view = params.get('view');
-      if (view !== null && view !== 'management') throw new APIError('INVALID_REQUEST', 400);
-      response = respond(view === 'management' ? await managementList(admin, organizationId) : await legacyList(admin, organizationId));
+      if (view === 'impact' && params.size === 2) response = respond(await impactView(admin, organizationId, params.get('linkId')));
+      else if (params.has('linkId') || (view !== null && view !== 'management')) throw new APIError('INVALID_REQUEST', 400);
+      else response = respond(view === 'management' ? await managementList(admin, organizationId) : await legacyList(admin, organizationId));
     } else {
       const body = await readBody(req);
       const result = req.method === 'POST' ? await create(admin, organizationId, body) : await update(admin, organizationId, body);
       response = respond({link: result.link}, result.status);
     }
   } catch (error) {
-    response = failure(error);
+    response = (error as any)?.detail ? respond({error:(error as any).code, ...(error as any).detail}, (error as any).status) : failure(error);
   }
   response.headers.set('Access-Control-Allow-Methods', methods);
   if (response.status === 405) response.headers.set('Allow', methods);

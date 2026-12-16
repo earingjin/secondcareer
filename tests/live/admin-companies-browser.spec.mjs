@@ -271,7 +271,10 @@ test('admin registers first and subsequent masters with zero participants, edits
   await expect(sec(page).locator('[data-company-linkage]')).toContainText('이 고객사에 분류된 내담자 0명');
   await expect(sec(page).locator('[data-company-target]')).toHaveText(a.name);await expect(sec(page).locator('[data-company-form]')).toHaveAttribute('data-id',a.id);await field(page,'pm_name').fill('수정 PM');
   await sec(page).getByRole('button',{name:'고객사 정보 저장'}).click();await expect(current(page)).toHaveText('고객사 정보를 저장했습니다.');expect(a.pm_name).toBe('수정 PM');expect(b.pm_name).toBe('가상 PM');
-  page.once('dialog',dialog=>dialog.dismiss());await sec(page).getByRole('button',{name:'고객사 비활성화'}).click();expect(a.status).toBe('active');
+  // 6-C6: the confirmation now follows the server impact read; it names the counts and keeps the data.
+  let prompt='';page.once('dialog',dialog=>{prompt=dialog.message();dialog.dismiss()});await sec(page).getByRole('button',{name:'고객사 비활성화'}).click();
+  await expect(current(page)).toHaveText('고객사 비활성화를 취소했습니다. 변경한 내용은 없습니다.');expect(a.status).toBe('active');
+  expect(prompt).toContain('연결된 내담자 0명');expect(prompt).toContain('그대로 보존됩니다');
   page.once('dialog',dialog=>dialog.accept());await sec(page).getByRole('button',{name:'고객사 비활성화'}).click();await expect(sec(page).getByRole('button',{name:'고객사 재활성화'})).toBeVisible();expect(a.status).toBe('inactive');
   await sec(page).getByRole('button',{name:'고객사 재활성화'}).click();await expect(sec(page).getByRole('button',{name:'고객사 비활성화'})).toBeVisible();expect(a.status).toBe('active');
   await expect(sec(page).getByRole('button',{name:/삭제/})).toHaveCount(0);

@@ -18,6 +18,7 @@
 | 상담사 발급 예약·완료 RPC | `counselor-registration.sql` | 제안 파일은 맨 앞에서 중단되는 검토 전용. 2026-12-14 실제 서버 검증에서 발급이 동작했으므로 해당 표·RPC는 테스트 환경에 존재하는 것으로 보이나 이 문서에는 본문 근거가 없다(C-01 적용 전 preflight로 확인) |
 | C-01 상담사 개인정보 | `c01-counselor-details.sql`(+ 복구 `c01-counselor-details.rollback.sql`, 점검 `checks/c01-counselor-details-*.sql`) | **적용 완료(2026-12-15, 6-C2-2, 사용자·검수 쪽 실행)**. 마이그레이션 `20261215075105 c01_counselor_details`. 첫 시도 `20981bc`는 42601로 전체 롤백, `3544716`로 성공 |
 | C-02 상담사 기본정보 수정 RPC | `c02-counselor-profile-update.sql`(+ 복구 `c02-counselor-profile-update.rollback.sql`, 점검 `checks/c02-counselor-profile-update-verify.sql`) | **적용 완료(2026-12-15, 사용자·검수 쪽 실행)**. 마이그레이션 `20261215085409`, 적용·롤백 검증 완료(사용자 전달; 개발 에이전트는 DB를 변경하지 않았다). 함수가 없으면 기본정보 수정은 닫힌다(`COUNSELOR_NOT_CONFIGURED`). 실제 Auth 통합 검증은 미완료 |
+| C-06 고객사 담당자 계정 삭제 | `c06-company-manager-deletion.sql`(+ 복구 `c06-company-manager-deletion.rollback.sql`, 점검 `checks/c06-company-manager-deletion-verify.sql`) | **작성·미적용(2026-12-16, 6-C6)**. 적용 전에는 Edge가 RPC 부재를 확인해 삭제 기능을 닫는다(503 `MANAGER_DELETE_UNAVAILABLE`) |
 | C-03 상담사 임시 비밀번호 조회 | `c03-counselor-temp-password.sql`(+ 복구 `c03-counselor-temp-password.rollback.sql`, 점검 `checks/c03-counselor-temp-password-verify.sql`) | **DB 적용·검증 완료(`20261215094208`, 사용자 전달)**. Secret Base64 설정 오류 해결 및 계정 관리 Edge v23·상담사 관리 Edge v21 배포가 전달됐다. 검증 SQL의 `SELECT 1` 기대값 수정과 실제 사용자 통합 검증은 남아 있다. |
 
 b01 읽기 전용 대조(사용자 전달): 함수 4종 본문 MD5, SECURITY INVOKER·빈 search_path·service_role만 실행, 제한 정책 2종, 신규 테이블 4종 RLS, 활성화 차단 제약 유지, 활성 사후 링크 0건이 일치했다. `post_link_events`에 남았던 service_role 과다 권한은 b01에 회수를 반영했고 4종 최소 권한 재검증을 통과했다. 매칭·제한·잠금 동작의 검증 범위는 `post-identity-link.md`를 따른다.
@@ -104,6 +105,17 @@ b01 읽기 전용 대조(사용자 전달): 함수 4종 본문 MD5, SECURITY INV
 - **검증 SQL 후속** — `checks/c03-counselor-temp-password-verify.sql`의 `service_role` 대상 `SELECT 1 FROM public.counselor_temp_passwords`는 허용이 기대된다. 허용된 메타데이터 열 조회, 테이블 수준 SELECT 권한 부재, `cipher`·`nonce`·`key_version`의 개별 직접 조회 거부, 일반 역할 차단과 쓰기 차단은 각각 확인한다. 저장소 검증문의 기대값을 수정하고 격리 환경에서 롤백 검증을 재실행할 계획이다. [PostgreSQL 권한 검사 코드](https://doxygen.postgresql.org/execMain_8c_source.html#l00704)
 - **확인 범위** — DB 적용·검증과 두 Edge 배포 및 Secret 오류 해결은 사용자 전달 근거다. 6-D/E 실제 Auth 사용자 통합, 프런트 배포본 연동, Deno 타입 검사 및 STEP 7 동시성·운영 검증은 남아 있다.
 
+## C-06 고객사 담당자 계정 삭제 (6-C6, 작성·미적용)
+
+삭제는 접근권한 회수이며 행을 지우지 않는다. 근거 정책은 `requirements.md` 10.4·REQ-A-003, 설계는 `step6-workflow.md` 3.1이다.
+- **상태:** `company_manager_accounts_status_check`를 `active·suspended·deleted`로 바꾼다. preflight는 표 존재, C-06 객체 부재, 현재 CHECK가 정확히 `active·suspended`인지, 실행 역할(superuser 또는 bypassrls)을 확인하고 하나라도 다르면 DDL 전에 중단한다.
+- **이력:** `company_manager_access_events`(요청 ID PK, 조직, 담당자, 행위 관리자, 이전 상태 `active/suspended`, 이후 `deleted`, 시각). 계정 FK, RLS 활성, service_role 조회만. 비밀번호·연락처는 없다.
+- **DB 가드:** `deleted`에서 다른 상태로 바꾸는 갱신과 삭제 계정에 대한 `company_manager_access` 삽입을 트리거가 22023 `MANAGER_DELETED`로 거부한다(삽입은 계정 행 `FOR SHARE`로 삭제와 직렬화).
+- **RPC:** `secondcareer_delete_company_manager_v1(actor, org, manager, expected_status, request)` security definer·빈 search_path·service_role만 실행. 인수 검사 → 같은 조직 관리자 `FOR SHARE` → 대상 계정 `FOR UPDATE` → 같은 요청 ID면 기존 결과 반환 → 이미 삭제면 22023 → 기대 상태 불일치면 40001 → 상태 갱신과 이력 삽입(한 트랜잭션).
+- **보존:** Auth 사용자·프로필·로그인 매핑·고객사 접근 행·발급 요청과 고객사·내담자·진단은 그대로 둔다. 기존 토큰은 담당자 API가 매 요청 계정 상태를 다시 읽어 막는다(세션 회수 열·Auth ban 없음, 추가 여부는 결정 필요).
+- **적용 순서:** ① 14-C `company-manager-accounts.sql`이 적용된 환경인지 확인 → ② `c06-company-manager-deletion.sql` → ③ `checks/c06-company-manager-deletion-verify.sql`(읽기 전용) → ④ 수정 Edge 8종 배포(`secondcareer-admin-company-managers`·`secondcareer-login`, `_shared/company-manager-access.ts`를 쓰는 `secondcareer-account`·`secondcareer-company-manager`·`secondcareer-company-manager-progress`, 영향 확인 `_shared/business-impact.ts`를 쓰는 `secondcareer-admin-companies`·`-projects`·`-public-intake-links`). SQL 없이 Edge만 배포해도 삭제는 닫히고 나머지 기능은 동작한다.
+- **복구:** `c06-company-manager-deletion.rollback.sql`은 `deleted` 계정이나 이력 행이 하나라도 있으면 중단한다(되돌리면 삭제 계정의 차단이 풀리기 때문). 삭제를 한 번이라도 실행한 뒤에는 롤백 대신 정방향 수정으로 처리한다.
+
 ## D-01 개인정보 비식별화 처리 (2026-12-16 확정 정책, STEP 7 구현 설계·미적용)
 
 정책은 `requirements.md` 10.4, 결정과 의뢰부서 확인 사항은 `decisions.md` 1.9-2다. 이 절은 실제 코드·SQL에서 확인한 저장 위치와 처리 설계이며 SQL·코드는 작성하지 않았다. 기존 9종 계산식·모집단·권한은 바꾸지 않는다. 근거: 접수 RPC(`a03`)의 `participants` INSERT, `secondcareer-assessment`의 입력 필드 목록, `_shared/admin-aggregate.ts`·`admin-analysis-targets.ts`의 응답 투영, b01·c01·c03 SQL.
@@ -130,14 +142,14 @@ b01 읽기 전용 대조(사용자 전달): 함수 4종 본문 MD5, SECURITY INV
 
 **통계 보존 최소 데이터.** 참여자 ID·조직·공식 고객사·프로젝트(유형·사업 기간은 `client_projects`), 단계별 상태·제출 시각, 사전 `pre`·`expect.d32~d36`·A9, 사후 `post`·`sat` 점수·선택·의견 파생값. 기업명 기준 경로가 남아 있는 동안은 `company_name`, 담당자 상담사별 집계에는 상담사 ID가 필요하다.
 
-**보관기한 계산(설계, 세부는 결정 필요).** 만료일은 현재 연결 프로젝트 `end_date`(KST 일자)에 1년을 더한 날이다. 저장하지 않고 실행마다 계산해 기간 연장을 자동 반영한다. 미분류는 자동 대상에서 빼고 '기한 확인 필요'로 관리자에게 보인다. 재배정은 현재 프로젝트 기준으로 계산하며 재분류로 기한을 늘리는 경우의 처리는 결정 사항이다. 종료 기준일(사업 종료일 또는 비활성화일), 종료일 단축 시 즉시 처리 여부, 윤년 규칙도 결정이 필요하다.
+**보관기한 계산(설계, 세부는 결정 필요).** 기준일은 프로젝트에 등록된 사업 종료일이다(2026-12-16 확정, 비활성화일이 아님). 만료일은 현재 연결 프로젝트 `end_date`(KST 일자)에 1년을 더한 날이다. 저장하지 않고 실행마다 계산해 기간 연장을 자동 반영한다. 미분류는 자동 대상에서 빼고 '기한 확인 필요'로 관리자에게 보인다. 재배정은 현재 프로젝트 기준으로 계산하며 재분류로 기한을 늘리는 경우의 처리는 결정 사항이다. 종료일 단축 시 즉시 처리 여부와 윤년 규칙은 결정이 필요하다.
 
 **공통 처리 로직.** 자동·수동이 같은 서버 전용 RPC(service_role만 실행, 빈 search_path)를 쓴다.
 - 입력: 행위자(자동은 시스템 표식), 조직, 참여자, 방식(자동·수동), 사유 코드, 요청 ID.
 - 내담자 한 명을 한 트랜잭션으로 처리한다: 참여자 행 잠금(분류·배정·사후 RPC와 같은 순서) → 조직·대상·권한 재확인 → 자동은 기한 재계산, 수동은 관리자 권한과 요청 근거 확인 → 파생값 저장 → 위 표의 항목 제거 → 처리 표식(처리 시각·방식) → 처리 이력 행(대상 ID·방식·요청 ID·시각·항목별 건수·결과, 원문 없음).
 - 멱등·재시도: 같은 요청 ID는 같은 결과를 돌려주고 이미 처리된 대상은 바꾸지 않고 '처리됨'을 돌려준다. 배치는 내담자별 독립 트랜잭션이라 한 건 실패가 다른 건을 막지 않는다. 실패는 코드·시각을 남기고 다음 실행에서 다시 시도하며 반복 실패는 관리자 확인 목록에 올린다.
-- Auth는 DB 밖이라 DB 처리 후 '계정 정리 대기'로 표시하고 Edge가 Auth를 정리한 뒤 완료를 기록한다. Auth 정리가 실패해도 DB 쪽 처리는 유지되고 로그인은 처리 표식으로 막는다.
-- 수동 처리 전 미리보기는 대상 수·연결 행 수·통계 영향(9종 수치 불변, 이름 검색·개인 업무 불가)·복구 불가를 서버가 계산해 보여 주고 실행 시 다시 확인한다.
+- Auth는 DB 밖이라 DB 처리 후 '계정 정리 대기'로 표시하고 Edge가 Auth를 정리한 뒤 완료를 기록한다. Auth 정리가 실패해도 DB 쪽 처리는 유지되고 로그인과 API 접근은 처리 표식으로 막으며 처리는 완료로 보고하지 않는다. 재처리 대상은 DB 처리가 끝났고 '계정 정리 대기'인 대상뿐이며 같은 요청 ID로 Auth 정리만 다시 하고(멱등, DB 처리를 되돌리지 않음) 반복 실패는 관리자 확인 목록에 올린다.
+- 확인 절차: 수동 처리는 실행 전 미리보기(대상 수·연결 행 수·통계 영향(9종 수치 불변, 이름 검색·개인 업무 불가)·복구 불가)를 서버가 계산해 보여 주고 관리자 확인 뒤 실행 시 다시 확인한다. 자동 처리는 건별 확인 없이 실행하되 실행 시점에 대상과 기한을 다시 계산해 기한이 지난 대상만 처리하고 대상별 결과·실패를 이력에 남긴다(예정 대상 사전 안내·실패 알림은 결정 사항).
 - 처리 후 개인 단위 경로(개인 보고서, 사후 매칭·비교, 내담자 목록·상세의 개인정보, 응답 수정·재계산)는 처리 표식을 검사해 거부한다. 사후 매칭은 식별정보가 없어 일치하지 않지만 명시적으로도 제외한다.
 - 자동 실행은 예약 작업(pg_cron 또는 예약 Edge 호출, 선택·비용은 결정)으로 매일 한국시간 기준으로 실행한다.
 

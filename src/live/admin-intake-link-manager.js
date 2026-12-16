@@ -1,5 +1,6 @@
 import {esc} from './fields.js';
 import {publicIntakeStatus,publicIntakeUrl,statusLabels,validManagedLink} from './admin-public-intake-links.js';
+import {confirmImpact} from './impact-confirm.js';
 
 // Management UI for scoped assessment links (create, rename, expiry, enable/disable, copy/open).
 // Form, editor and pending-request state live in this closure, so a timer tick or a repaint
@@ -9,7 +10,25 @@ const seoul=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'me
 const when=value=>esc(seoul.format(new Date(value)));
 const control=/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 // Errors that prove the server did not store anything. Anything else may have been applied.
-const DEFINITIVE=['INVALID_REQUEST','INVALID_TARGET','INVALID_EXPIRY','LINK_CONFLICT','POST_LINK_DISABLED','NOT_FOUND','FORBIDDEN','AUTH_UNCONFIRMED','METHOD_NOT_ALLOWED'];
+const DEFINITIVE=['INVALID_REQUEST','INVALID_TARGET','INVALID_EXPIRY','LINK_CONFLICT','POST_LINK_DISABLED','NOT_FOUND','FORBIDDEN','AUTH_UNCONFIRMED','METHOD_NOT_ALLOWED','IMPACT_CHANGED'];
+const PAGE_SIZE=20;
+// 6-C6 list filter. A link's own state, independent of the organization-wide intake switch and base URL.
+export const LINK_FILTERS=[['inUse','사용 중'],['disabled','비활성'],['expired','만료'],['pending','활성화 대기'],['all','전체']];
+export function linkCategory(link,now){
+  if(link.phase==='post')return 'pending';
+  if(!link.enabled)return 'disabled';
+  if(link.expiresAt!==null&&Date.parse(link.expiresAt)<=now)return 'expired';
+  if(link.companyActive===false||link.projectActive===false)return 'disabled';
+  return 'inUse';
+}
+const kstYear=()=>new Date(Date.now()+KST_OFFSET).getUTCFullYear();
+// Default name: year · company · project · assessment type (editable). The year is the project's start year.
+export function defaultLinkName({phase,scope,company,project}){
+  const year=project?.startDate?.slice(0,4)||String(kstYear());
+  const parts=[year,scope==='public'?'공용':company?.name,scope==='project'?project?.name:'',phase==='post'?'사후진단':'사전진단'];
+  return parts.filter(Boolean).join(' ').slice(0,200);
+}
+const todayKst=()=>new Date(Date.now()+KST_OFFSET).toISOString().slice(0,10);
 
 // A chosen end date means "through that day": expiry is the next day 00:00 KST (exclusive).
 export function endDateToExpiry(value){
@@ -23,7 +42,10 @@ export function expiryToEndDate(iso){
   return Number.isFinite(t)&&t%86400000===0?new Date(t-86400000).toISOString().slice(0,10):null;
 }
 
-const blankForm=()=>({name:'',phase:'pre',scope:'public',companyId:'',projectId:'',endMode:'none',endDate:''});
+// 6-C6: project links are the default; public and company links stay available. nameTouched/endTouched keep a value
+// the administrator typed from being replaced by a later default.
+const blankForm=()=>({name:'',phase:'pre',scope:'project',companyId:'',projectId:'',endMode:'none',endDate:'',nameTouched:false,endTouched:false});
+const blankFilter=()=>({status:'inUse',company:'all',search:'',page:1});
 const option=(value,label,selected)=>`<option value="${esc(value)}" ${value===selected?'selected':''}>${esc(label)}</option>`;
 const targetLabel=link=>{
   if(!link.companyId)return '공용 (조직 전체)';
@@ -57,7 +79,7 @@ export const sameCreation=(link,body)=>link.name===body.name&&link.phase===body.
   link.projectId===body.projectId&&sameInstant(link.expiresAt,body.expiresAt);
 
 export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale}){
-  let host=null,generation=0,busy=false,note='',form=blankForm(),pending=null,editor=null,copyAttempt=null,timer=null;
+  let host=null,generation=0,busy=false,note='',form=blankForm(),pending=null,editor=null,copyAttempt=null,timer=null,filter=blankFilter(),justCreated=null;
   let seen={data:undefined,loading:undefined,error:undefined};
   const wired=new WeakSet();
   const state=()=>ctx();
@@ -80,22 +102,41 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
   }
   const setNote=text=>{note=text;const el=host?.querySelector('[data-intake-feedback]');if(el)el.textContent=statusText()};
 
+  // 6-C6 defaults: name from year/company/project/type, validity from the project's end date (KST, through that day).
+  // A value the administrator changed is kept. The server re-checks the target and the expiry on save.
+  function applyDefaults(){
+    const data=state().data;if(!data)return;
+    const company=data.companies.find(c=>c.id===form.companyId),project=data.projects.find(p=>p.id===form.projectId&&p.companyId===form.companyId);
+    if(!form.nameTouched)form.name=defaultLinkName({phase:form.phase,scope:form.scope,company,project});
+    if(!form.endTouched){
+      const end=form.scope==='project'&&project?.endDate;
+      if(end&&end>=todayKst()){form.endMode='date';form.endDate=end}else{form.endMode='none';form.endDate=''}
+    }
+  }
+  function endHint(){
+    const project=form.scope==='project'&&state().data?.projects.find(p=>p.id===form.projectId);
+    if(!project?.endDate)return '';
+    if(project.endDate<todayKst())return `<p class="hintline" data-intake-end-default>프로젝트 종료일(${esc(project.endDate)})이 지나 기본 유효기간을 채우지 않았습니다.</p>`;
+    return form.endTouched?'':`<p class="hintline" data-intake-end-default>프로젝트 종료일(${esc(project.endDate)})을 기본 유효기간으로 채웠습니다. 수정할 수 있습니다.</p>`;
+  }
   function renderForm(){
     const el=region('form');if(!el)return;
     const {data,loading}=state();
     if(!data||loading){el.innerHTML='';return}
     const post=form.phase==='post',off=locked()?'disabled':'';
     const companies=data.companies,projects=data.projects.filter(p=>p.companyId===form.companyId);
-    const scopes=[['public','공용 (조직 전체)'],...(post?[]:[['company','고객사별']]),['project','프로젝트별']];
+    const scopes=[['project','프로젝트별 (기본)'],...(post?[]:[['company','고객사별']]),['public','공용 (조직 전체)']];
     el.innerHTML=`<form data-intake-create novalidate>
       <h4>새 링크 만들기</h4>
+      <p class="hintline">같은 고객사의 새 사업은 새 프로젝트를 등록한 뒤 새 링크를 만들어 주세요. 기존 링크의 연결 대상은 바뀌지 않습니다.</p>
       <div class="row3">
-        <div class="field"><label for="intake-new-name">링크 이름</label>
-          <input class="in" id="intake-new-name" name="name" maxlength="200" required value="${esc(form.name)}" ${off}></div>
         <div class="field"><label for="intake-new-phase">진단 유형</label>
           <select class="in" id="intake-new-phase" name="phase" ${off}>${option('pre','사전진단',form.phase)}${option('post','사후진단 (무로그인 · 활성화 대기)',form.phase)}</select></div>
         <div class="field"><label for="intake-new-scope">연결 대상</label>
           <select class="in" id="intake-new-scope" name="scope" ${off}>${scopes.map(([v,l])=>option(v,l,form.scope)).join('')}</select></div>
+        <div class="field"><label for="intake-new-name">링크 이름</label>
+          <input class="in" id="intake-new-name" name="name" maxlength="200" required value="${esc(form.name)}" ${off}>
+          ${form.nameTouched?'':'<p class="hintline" data-intake-name-default>연도·고객사·프로젝트·진단 유형으로 기본 이름을 채웁니다. 수정할 수 있습니다.</p>'}</div>
       </div>
       <div class="row3">
         ${form.scope==='public'?'':`<div class="field"><label for="intake-new-company">고객사</label>
@@ -105,7 +146,7 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
         <div class="field"><label for="intake-new-end">유효기간</label>
           <select class="in" id="intake-new-end" name="endMode" ${off}>${option('none','무기한',form.endMode)}${option('date','종료일 지정 (한국시간)',form.endMode)}</select>
           ${form.endMode==='date'?`<input class="in" type="date" name="endDate" aria-label="종료일" value="${esc(form.endDate)}" ${off}>
-          <p class="hintline">선택한 날짜가 끝나는 다음 날 00:00(한국시간)에 만료됩니다.</p>`:''}</div>
+          <p class="hintline">선택한 날짜가 끝나는 다음 날 00:00(한국시간)에 만료됩니다.</p>`:''}${endHint()}</div>
       </div>
       <p class="hintline">${post?'사후진단 링크는 URL 생성·복사·열기와 이름·유효기간 관리만 가능합니다. 활성화는 별도 승인과 검증 뒤에 열리며, 그 전에는 접수되지 않습니다.':'생성된 링크는 비활성 상태입니다. 목록에서 확인한 뒤 활성화해 주세요.'}</p>
       ${pending?'<p class="hintline">이전 생성 요청의 결과가 확인되지 않았습니다. 같은 요청으로 결과를 다시 확인해 주세요. 목록에 나타나면 자동으로 해제됩니다.</p>':''}
@@ -135,23 +176,28 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
     </form>`;
   }
 
-  function renderList(){
-    const el=region('list');if(!el)return;
+  // Company filter options come from the links themselves, so links of an inactive company stay findable.
+  function companyOptions(data){
+    const seen=new Map();
+    for(const link of data.links)if(link.companyId&&!seen.has(link.companyId))seen.set(link.companyId,(link.companyName||'이름 없음')+(link.companyActive===false?' (비활성)':''));
+    for(const c of data.companies)if(!seen.has(c.id))seen.set(c.id,c.name);
+    return [['all','전체 고객사'],['public','공용 (조직 전체)'],...[...seen].sort((a,b)=>a[1].localeCompare(b[1],'ko'))];
+  }
+  function renderFilters(){
+    const el=region('filters');if(!el)return;
     const {data,loading}=state();
     if(!data||loading){el.innerHTML='';return}
-    const now=nowOf(data),active=data.links.filter(link=>publicIntakeStatus(data,link,now)==='active');
-    const notices=[
-      !data.links.length?'등록된 링크가 없습니다.':'',
-      !data.intakeEnabled?'사전진단 접수가 중지되어 있습니다.':'',
-      !data.baseUrl?'배포용 기준 주소를 확인해 주세요.':''
-    ].filter(Boolean);
-    el.innerHTML=notices.map(text=>`<p class="hintline">${esc(text)}</p>`).join('')+
-      `<p class="hintline">조회 시각 (한국시간) ${when(data.serverTime)}</p>`+
-      (active.length?'<p class="hintline" id="intake-open-notice">설문을 새 탭에서 열면 실제 임시 접수 기록이 생성될 수 있습니다.</p>':'')+
-      (data.links.some(link=>link.phase==='post')?'<p class="hintline" id="intake-post-notice">사후진단 링크는 아직 활성화되지 않아 열어도 접수되지 않습니다. 열면 링크 확인 화면(본인 확인 입력)만 표시됩니다. 활성화는 별도 승인과 검증 뒤에 가능합니다.</p>':'')+
-      data.links.map(link=>{
+    const options=companyOptions(data);
+    if(!options.some(([v])=>v===filter.company))filter.company='all';
+    el.innerHTML=`<div class="filters" data-intake-filters role="search">
+      <label for="intake-filter-company">고객사 <select class="in" id="intake-filter-company" name="filterCompany">${options.map(([v,l])=>option(v,l,filter.company)).join('')}</select></label>
+      <label for="intake-filter-search">검색 <input class="in" id="intake-filter-search" name="filterSearch" type="search" maxlength="200" placeholder="프로젝트·고객사·링크명" value="${esc(filter.search)}"></label></div>`;
+  }
+  const matches=(link,needle)=>!needle||[link.name,link.companyName,link.projectName].some(v=>typeof v==='string'&&v.toLocaleLowerCase('ko').includes(needle));
+  function article(data,link,now,fresh=false){
         const status=publicIntakeStatus(data,link,now),url=publicIntakeUrl(data,link,now),post=link.phase==='post';
-        return `<article class="admin-intake-link" data-intake-link="${esc(link.id)}">
+        return `<article class="admin-intake-link" data-intake-link="${esc(link.id)}"${fresh?' data-intake-new':''}>
+          ${fresh?'<p class="hintline"><b>방금 만든 링크</b> · 목록 필터와 관계없이 여기에 표시합니다.</p>':''}
           <div class="admin-intake-meta"><b class="admin-status-chip ${status==='active'?'':'needs-action'}">${statusLabels[status]}</b>
             <strong>${esc(link.name)}</strong><span>${post?'사후진단':'사전진단'}</span></div>
           <p class="hintline">연결 대상: ${targetLabel(link)} · 유효기간: ${link.expiresAt===null?'무기한':`<time datetime="${esc(link.expiresAt)}">${when(link.expiresAt)}</time> (한국시간)`}</p>
@@ -163,7 +209,37 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
           <div class="acts"><button type="button" class="btn ghost sm" data-intake-edit ${busy?'disabled':''}>이름·유효기간 수정</button>
           ${post?'<span class="hintline" data-post-activation-note>활성화: 별도 승인·검증 후 가능</span>':`<button type="button" class="btn ghost sm" data-intake-toggle="${link.enabled?'disable':'enable'}" ${busy?'disabled':''}>${link.enabled?'비활성화':'활성화'}</button>`}</div>
         </article>`;
-      }).join('');
+  }
+  function renderList(){
+    const el=region('list');if(!el)return;
+    const {data,loading}=state();
+    if(!data||loading){el.innerHTML='';return}
+    const now=nowOf(data),active=data.links.filter(link=>publicIntakeStatus(data,link,now)==='active');
+    const notices=[
+      !data.links.length?'등록된 링크가 없습니다.':'',
+      !data.intakeEnabled?'사전진단 접수가 중지되어 있습니다.':'',
+      !data.baseUrl?'배포용 기준 주소를 확인해 주세요.':''
+    ].filter(Boolean);
+    // Company and search narrow the set; the status buttons show the counts of that set; newest first, 20 per page.
+    const needle=filter.search.trim().toLocaleLowerCase('ko');
+    const scoped=data.links.filter(link=>(filter.company==='all'||(filter.company==='public'?link.companyId===null:link.companyId===filter.company))&&matches(link,needle));
+    const counts=Object.fromEntries(LINK_FILTERS.map(([key])=>[key,key==='all'?scoped.length:scoped.filter(link=>linkCategory(link,now)===key).length]));
+    const fresh=justCreated&&data.links.find(link=>link.id===justCreated);
+    const shown=scoped.filter(link=>(filter.status==='all'||linkCategory(link,now)===filter.status)&&link!==fresh)
+      .sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)||(a.id<b.id?-1:1));
+    const pages=Math.max(1,Math.ceil(shown.length/PAGE_SIZE));filter.page=Math.min(Math.max(1,filter.page),pages);
+    const page=shown.slice((filter.page-1)*PAGE_SIZE,filter.page*PAGE_SIZE);
+    const statusBar=`<div class="acts" data-intake-status-filter role="group" aria-label="링크 상태">${LINK_FILTERS.map(([key,label])=>
+      `<button type="button" class="btn ${filter.status===key?'':'ghost'} sm" data-intake-filter-status="${key}" aria-pressed="${filter.status===key}">${label} ${counts[key]}</button>`).join('')}</div>`;
+    const pager=shown.length>PAGE_SIZE?`<div class="acts" data-intake-pager><button type="button" class="btn ghost sm" data-intake-page="prev" ${filter.page<=1?'disabled':''}>이전</button>
+      <span class="hintline" data-intake-page-label>${filter.page} / ${pages} 페이지 (${shown.length}개)</span>
+      <button type="button" class="btn ghost sm" data-intake-page="next" ${filter.page>=pages?'disabled':''}>다음</button></div>`:'';
+    const empty=data.links.length&&!page.length?`<p class="hintline" data-intake-empty>조건에 맞는 링크가 없습니다.${filter.status==='inUse'?' 사용 중인 링크가 없으면 비활성·전체를 눌러 확인해 주세요.':''}</p>`:'';
+    el.innerHTML=notices.map(text=>`<p class="hintline">${esc(text)}</p>`).join('')+
+      `<p class="hintline">조회 시각 (한국시간) ${when(data.serverTime)}</p>`+
+      (active.length?'<p class="hintline" id="intake-open-notice">설문을 새 탭에서 열면 실제 임시 접수 기록이 생성될 수 있습니다.</p>':'')+
+      (data.links.some(link=>link.phase==='post')?'<p class="hintline" id="intake-post-notice">사후진단 링크는 아직 활성화되지 않아 열어도 접수되지 않습니다. 열면 링크 확인 화면(본인 확인 입력)만 표시됩니다. 활성화는 별도 승인과 검증 뒤에 가능합니다.</p>':'')+
+      (fresh?article(data,fresh,now,true):'')+(data.links.length?statusBar:'')+page.map(link=>article(data,link,now)).join('')+empty+pager;
   }
 
   const nowOf=data=>{
@@ -194,6 +270,8 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
         const attr=['data-intake-copy','data-intake-open','data-intake-url','data-intake-edit','data-intake-toggle'].find(a=>inside.hasAttribute(a));
         if(id&&attr)selector=`[data-intake-link="${id}"] [${attr}]`;
         else if(inside.hasAttribute('data-intake-refresh'))selector='[data-intake-refresh]';
+        else if(inside.dataset.intakeFilterStatus)selector=`[data-intake-filter-status="${inside.dataset.intakeFilterStatus}"]`;
+        else if(inside.dataset.intakePage)selector=`[data-intake-page="${inside.dataset.intakePage}"]`;
       }
       if(typeof inside.selectionStart==='number')range=[inside.selectionStart,inside.selectionEnd];
     }
@@ -216,7 +294,8 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
       if(!link){editor=null}
       else if(link.updatedAt!==editor.expectedUpdatedAt){editor=null;note='다른 변경이 반영되어 수정 창을 닫았습니다. 최신 내용을 확인해 주세요.'}
     }
-    withFocus(()=>{renderHead();renderForm();renderEditor();renderList()});
+    if(data&&!form.nameTouched&&!form.name)applyDefaults();
+    withFocus(()=>{renderHead();renderForm();renderEditor();renderFilters();renderList()});
   }
 
   function paint(slot){
@@ -224,7 +303,7 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
     const rebuilt=!slot.querySelector('[data-manager-root]');
     if(rebuilt||host!==slot){
       host=slot;
-      slot.innerHTML='<div data-manager-root><div data-manager-head></div><div data-manager-form></div><div data-manager-editor></div><div data-manager-list></div></div>';
+      slot.innerHTML='<div data-manager-root><div data-manager-head></div><div data-manager-form></div><div data-manager-editor></div><div data-manager-filters></div><div data-manager-list></div></div>';
       if(!wired.has(slot)){wired.add(slot);slot.addEventListener('click',click);slot.addEventListener('input',input);slot.addEventListener('change',change);slot.addEventListener('submit',submit)}
       const s=state();seen={data:s.data,loading:s.loading,error:s.error};
       renderAll();schedule();return;
@@ -271,8 +350,9 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
       if(!sameCreation(result.link,body)){
         pending=null;note='생성 결과가 요청과 일치하지 않아 성공으로 처리하지 않았습니다. 목록에서 확인해 주세요.';
       }else{
-        pending=null;form={...form,name:''};
-        note='링크를 생성했습니다. 비활성 상태이므로 목록에서 확인한 뒤 활성화해 주세요.';
+        // The new link is shown at the top of the list right away, whatever the filter (6-C6).
+        pending=null;justCreated=body.linkId;form={...form,name:'',nameTouched:false};
+        note='링크를 생성했습니다. 목록 맨 위의 "방금 만든 링크"에서 확인한 뒤 활성화해 주세요.';
       }
     }catch(error){
       if(run!==generation)return;
@@ -282,6 +362,7 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
     if(run!==generation)return;
     busy=false;
     await refresh(run);
+    if(run===generation&&justCreated)host?.querySelector('[data-intake-new]')?.scrollIntoView({block:'nearest'});
   }
 
   async function refresh(run){
@@ -293,12 +374,17 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
     }
   }
 
-  async function patchLink(link,changes,done){
+  async function patchLink(link,changes,done,{impact=false}={}){
     if(busy||!canUse())return;
-    const run=generation;busy=true;note='변경 내용을 저장하고 있습니다.';renderAll();
+    const run=generation;busy=true;note=impact?'비활성화 영향 범위를 확인하고 있습니다.':'변경 내용을 저장하고 있습니다.';renderAll();
     try{
-      const result=await api.updateIntakeLink({linkId:link.id,expectedUpdatedAt:link.updatedAt,...changes});
+      const body={linkId:link.id,expectedUpdatedAt:link.updatedAt,...changes};
+      // 6-C6: a deactivation shows the server's impact first and sends the confirmed impact key.
+      const result=impact
+        ?await confirmImpact({kind:'link',name:link.name,load:()=>api.intakeLinkImpact(link.id),execute:key=>api.updateIntakeLink({...body,confirmedImpact:key}),question:'이 링크를 비활성화하시겠습니까?'})
+        :await api.updateIntakeLink(body);
       if(run!==generation)return;
+      if(result===null){busy=false;note='비활성화를 취소했습니다. 변경한 내용은 없습니다.';renderAll();return}
       const saved=result?.link;
       if(!validManagedLink(saved)||saved.id.toLowerCase()!==link.id||saved.updatedAt===link.updatedAt||saved.phase!==link.phase||
          saved.companyId!==link.companyId||saved.projectId!==link.projectId)throw Error('저장 결과를 확인하지 못했습니다. 목록을 다시 조회해 확인해 주세요.');
@@ -377,26 +463,34 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
       const link=find(toggle.closest('[data-intake-link]')?.dataset.intakeLink);
       if(!link||link.phase==='post')return;
       const enable=toggle.dataset.intakeToggle==='enable';
-      void patchLink(link,{enabled:enable},enable?'링크를 활성화했습니다.':'링크를 비활성화했습니다.');
+      void patchLink(link,{enabled:enable},enable?'링크를 활성화했습니다.':'링크를 비활성화했습니다.',{impact:!enable});
+      return;
     }
+    const status=target.closest('[data-intake-filter-status]');
+    if(status){filter={...filter,status:status.dataset.intakeFilterStatus,page:1};withFocus(renderList);return}
+    const page=target.closest('[data-intake-page]');
+    if(page&&!page.disabled){filter={...filter,page:filter.page+(page.dataset.intakePage==='next'?1:-1)};withFocus(renderList);return}
   }
   function input(event){
     const {name,value}=event.target;
     if(name==='editName'&&editor&&!busy)editor.name=value;
     else if(name==='editDate'&&editor&&!busy)editor.endDate=value;
+    else if(name==='filterSearch'){filter={...filter,search:value,page:1};renderList()}
     else if(locked())return;
-    else if(name==='name')form.name=value;
-    else if(name==='endDate')form.endDate=value;
+    else if(name==='name'){form.name=value;form.nameTouched=true}
+    else if(name==='endDate'){form.endDate=value;form.endTouched=true}
   }
   function change(event){
     const {name,value}=event.target;
     if(name==='editEnd'){if(editor&&!busy){editor.endMode=value;renderEditor()}return}
+    if(name==='filterCompany'){filter={...filter,company:value,page:1};renderList();return}
     if(locked())return;
-    if(name==='phase'){form.phase=value;if(value==='post'&&form.scope==='company')form.scope='public';renderForm()}
-    else if(name==='scope'){form.scope=value;form.projectId='';if(value==='public')form.companyId='';renderForm()}
-    else if(name==='companyId'){form.companyId=value;form.projectId='';renderForm()}
-    else if(name==='projectId')form.projectId=value;
-    else if(name==='endMode'){form.endMode=value;renderForm()}
+    const again=()=>{applyDefaults();withFocus(renderForm)};
+    if(name==='phase'){form.phase=value;if(value==='post'&&form.scope==='company')form.scope='project';again()}
+    else if(name==='scope'){form.scope=value;form.projectId='';if(value==='public')form.companyId='';again()}
+    else if(name==='companyId'){form.companyId=value;form.projectId='';again()}
+    else if(name==='projectId'){form.projectId=value;again()}
+    else if(name==='endMode'){form.endMode=value;form.endTouched=true;renderForm()}
   }
   function submit(event){
     event.preventDefault();
@@ -406,7 +500,7 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
 
   function reset(){
     generation++;clearTimeout(timer);timer=null;
-    busy=false;note='';form=blankForm();pending=null;editor=null;copyAttempt=null;host=null;
+    busy=false;note='';form=blankForm();pending=null;editor=null;copyAttempt=null;host=null;filter=blankFilter();justCreated=null;
     seen={data:undefined,loading:undefined,error:undefined};
   }
   return {paint,reset,paintList:()=>{renderList();schedule()}};

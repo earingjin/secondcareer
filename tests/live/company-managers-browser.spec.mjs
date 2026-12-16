@@ -86,3 +86,43 @@ test('issuance DB failures and duplicate requests never show success or repeat a
   await page.getByRole('button',{name:'담당자 계정 발급',exact:true}).click();await expect(page.getByLabel('발급 임시 비밀번호')).toHaveCount(0);await expect(page.locator('[data-company-manager-host] [role="status"]')).not.toHaveText('처리 중입니다.');
   await page.getByRole('button',{name:'담당자 계정 발급',exact:true}).click();await expect(page.locator('[data-company-manager-host] [role="status"]')).toContainText('이미 발급 요청');expect(h.state.created).toHaveLength(1);
 });
+
+test('6-C6 account deletion: hidden until the DB change exists, shows the impact, cancel changes nothing, deleted rows are locked',async({page})=>{
+  const {h,c,b}=await setup(page);
+  const r=await h.call(h.managers.handleAdminCompanyManagers,ids.admin,{name:'삭제 대상',email:'delete-me@example.invalid',phone:'01000000000',requestId:randomUUID()},'POST','https://fixture.invalid/?companyId='+c.id);
+  const account=h.state.tables.company_manager_accounts.find(a=>a.user_id===r.data.managerId)||h.state.tables.company_manager_accounts[0];
+  await login(page);await page.getByRole('link',{name:'고객사 관리',exact:true}).click();await page.getByRole('button',{name:'고객사 목록 조회',exact:true}).click();await detail(page,c.id);
+  const host=page.locator('[data-company-manager-host]');
+  await host.getByRole('button',{name:'담당자 목록 조회'}).click();
+  await expect(host.locator('tbody')).toContainText('delete-me@example.invalid');
+  // DB change not applied: no delete button, a notice instead.
+  await expect(host.locator('[data-manager-delete-unavailable]')).toBeVisible();
+  await expect(host.getByRole('button',{name:'계정 삭제'})).toHaveCount(0);
+  h.state.managerDeleteApplied=true;
+  await host.getByRole('button',{name:'담당자 목록 조회'}).click();
+  await expect(host.locator('[data-manager-delete-unavailable]')).toHaveCount(0);
+  const asked=[];let answer=false;page.on('dialog',d=>{asked.push(d.message());answer?d.accept():d.dismiss()});
+  await host.getByRole('button',{name:'계정 삭제'}).click();
+  await expect(host.locator('[role="status"]')).toContainText('계정 삭제를 취소했습니다');
+  expect(asked[0]).toContain('영구적으로 회수');expect(asked[0]).toContain('보존');expect(asked[0]).toContain('계정 정지');
+  expect(account.status).toBe('active');expect(h.state.managerDeleteCalls||[]).toHaveLength(0);
+  answer=true;
+  await host.getByRole('button',{name:'계정 삭제'}).click();
+  await expect(host.locator('[role="status"]')).toContainText('담당자 계정을 삭제했습니다');
+  expect(account.status).toBe('deleted');
+  const row=host.locator('tbody tr',{hasText:'delete-me@example.invalid'});
+  await expect(row).toContainText('삭제(접근권한 회수)');
+  await expect(row.locator('[data-manager-deleted]')).toHaveText('변경 불가(이력 보존)');
+  await expect(row.getByRole('button')).toHaveCount(0);
+  // Other companies' manager lists keep working.
+  expect((await h.call(h.managers.handleAdminCompanyManagers,ids.admin,null,'GET','https://fixture.invalid/?companyId='+b.id)).status).toBe(200);
+  for(const width of [1280,1440,1920]){
+    await page.setViewportSize({width,height:900});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await expect(row).toBeVisible();
+  }
+  // The deleted account cannot sign in.
+  await page.getByRole('button',{name:'로그아웃',exact:true}).click();
+  await page.goto(server.url+'?entry=company-manager');await login(page,r.data.loginId,r.data.temporaryPassword);
+  await expect(page.locator('#lg-id')).toBeVisible();await expect(page.getByText(c.name,{exact:true})).toHaveCount(0);
+});

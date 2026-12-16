@@ -1,5 +1,6 @@
 import {APIError, failure, headers, readBody} from '../_shared/registration-http.ts';
 import {authenticateAdmin} from '../_shared/admin-access.ts';
+import {companyImpact, confirmedImpact} from '../_shared/business-impact.ts';
 
 // REQ-A-001: separate client-company master. No participant/account/assessment writes.
 const cors = {...headers, 'Access-Control-Allow-Methods':'GET, POST, PATCH, OPTIONS'};
@@ -27,11 +28,14 @@ export async function handleAdminCompanies(req: Request) {
   if (req.method === 'OPTIONS') return new Response(null, {status:204, headers:cors});
   if (!['GET','POST','PATCH'].includes(req.method)) return reply({error:'METHOD_NOT_ALLOWED'}, 405);
   try {
-    const {user, profile, admin, params} = await authenticateAdmin(req, ['id','search','status','page','pageSize','section']);
+    const {user, profile, admin, params} = await authenticateAdmin(req, ['id','search','status','page','pageSize','section','view']);
     const org = profile.organization_id, id = params.get('id');
     if (params.get('section') === 'counselors') return reply({error:'COMPANY_COUNSELOR_ASSIGNMENT_RETIRED'},410);
     if (params.has('section')) throw new APIError('INVALID_REQUEST');
-    if (params.has('id') && (!UUID.test(id || '') || params.size !== 1)) throw new APIError('INVALID_REQUEST');
+    // 6-C6: ?id=&view=impact (GET only) returns the counts shown before a deactivation.
+    const impactView = params.has('view');
+    if (impactView && (params.get('view') !== 'impact' || req.method !== 'GET' || !params.has('id'))) throw new APIError('INVALID_REQUEST');
+    if (params.has('id') && (!UUID.test(id || '') || params.size !== (impactView ? 2 : 1))) throw new APIError('INVALID_REQUEST');
     if (req.method === 'GET' && !id) {
       const search = (params.get('search') || '').trim().replace(/\s+/gu, ' '), status = params.get('status') || 'all';
       const pageText = params.get('page') ?? '1', sizeText = params.get('pageSize') ?? '20';
@@ -78,6 +82,10 @@ export async function handleAdminCompanies(req: Request) {
     if (!id) throw new APIError('INVALID_REQUEST');
     const {data:previous, error:readError} = await admin.from('client_companies').select(DETAIL).eq('organization_id', org).eq('id', id).maybeSingle();
     dbError(readError); if (!previous) throw new APIError('FORBIDDEN', 403);
+    if (req.method === 'GET' && impactView) {
+      if (!['active','inactive'].includes(previous.status)) throw new APIError('COMPANY_QUERY_FAILED', 503);
+      return reply({companyId:previous.id, status:previous.status, updatedAt:previous.updated_at, ...await companyImpact(admin, org, previous)});
+    }
     if (req.method === 'GET') {
       const linked = await admin.from('participants').select('id',{count:'exact',head:true}).eq('organization_id',org).eq('company_id',id);
       const unlinked = await admin.from('participants').select('id',{count:'exact',head:true}).eq('organization_id',org).is('company_id',null);
@@ -85,9 +93,18 @@ export async function handleAdminCompanies(req: Request) {
       if (![linked.count,unlinked.count].every(n=>Number.isSafeInteger(n)&&n>=0)) throw new APIError('COMPANY_QUERY_FAILED',503);
       return reply({company:previous,linkage:{linkedParticipants:linked.count,unlinkedParticipants:unlinked.count}});
     }
-    const body = await readBody(req), keys = Object.keys(body).filter(k => k !== 'expectedUpdatedAt');
+    const body = await readBody(req), keys = Object.keys(body).filter(k => k !== 'expectedUpdatedAt' && k !== 'confirmedImpact');
     if (!keys.length || keys.some(k => ![...FIELDS,'status'].includes(k as any)) || typeof body.expectedUpdatedAt !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(body.expectedUpdatedAt) || !Number.isFinite(Date.parse(body.expectedUpdatedAt))) throw new APIError('INVALID_REQUEST');
     if (body.status !== undefined && !['active','inactive'].includes(body.status)) throw new APIError('INVALID_REQUEST');
+    // 6-C6: a deactivation may carry the impact the administrator confirmed. The counts are taken again here; when an
+    // important one changed, nothing is written and the fresh counts are returned for a new confirmation.
+    const confirmed = confirmedImpact(body);
+    if (confirmed !== null) {
+      if (body.status !== 'inactive') throw new APIError('INVALID_REQUEST');
+      // A row changed since the confirmation is refused below by the updated_at condition (COMPANY_CONFLICT).
+      const fresh = await companyImpact(admin, org, previous);
+      if (fresh.impactKey !== confirmed) return reply({error:'IMPACT_CHANGED', companyId:previous.id, status:previous.status, updatedAt:previous.updated_at, ...fresh}, 409);
+    }
     const canonical = clean({...previous, ...body}), patch = Object.fromEntries(keys.map(k => [k, k === 'status' ? body.status : (canonical as any)[k]]));
     const {data, error} = await admin.from('client_companies').update(patch).eq('organization_id', org).eq('id', id).eq('updated_at', body.expectedUpdatedAt).select(DETAIL).maybeSingle();
     dbError(error); if (!data) throw new APIError('COMPANY_CONFLICT', 409);

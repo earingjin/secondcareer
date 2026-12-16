@@ -69,8 +69,8 @@ export function createAPI(onExpired,env=runtimeEnv()){
       }
       if(intakeLinks&&method!=='GET'){
         // Stored or not is decided by the code. Server-side failures can be a lost response, so say so.
-        const messages={LINK_OUTCOME_UNKNOWN:'처리 결과를 확인하지 못했습니다. 같은 요청으로 다시 확인하거나 목록을 다시 조회해 주세요.'};
-        throw Object.assign(Error(messages[data?.error]||(response.status>=500?messages.LINK_OUTCOME_UNKNOWN:'링크 요청을 처리하지 못했습니다.')),{code:response.status>=500&&data?.error!=='LINK_OUTCOME_UNKNOWN'?'LINK_OUTCOME_UNKNOWN':data?.error,status:response.status});
+        const messages={LINK_OUTCOME_UNKNOWN:'처리 결과를 확인하지 못했습니다. 같은 요청으로 다시 확인하거나 목록을 다시 조회해 주세요.',IMPACT_CHANGED:'영향 범위가 바뀌어 변경하지 않았습니다. 최신 내용을 확인해 주세요.'};
+        throw Object.assign(Error(messages[data?.error]||(response.status>=500?messages.LINK_OUTCOME_UNKNOWN:'링크 요청을 처리하지 못했습니다.')),{code:response.status>=500&&data?.error!=='LINK_OUTCOME_UNKNOWN'?'LINK_OUTCOME_UNKNOWN':data?.error,status:response.status,data});
       }
       if(reportRead){
         const messages={400:'보고서 종류 또는 조회 요청을 확인해 주세요.',401:'세션이 만료되었습니다. 다시 로그인해 주세요.',403:'보고서를 조회할 권한이 없거나 최종 제출이 완료되지 않았습니다.',404:'보고서를 찾을 수 없습니다.'};
@@ -94,12 +94,12 @@ export function createAPI(onExpired,env=runtimeEnv()){
         throw Error(response.status===403?'운영 관리 목록을 조회할 권한이 없습니다.':'운영 관리 목록을 불러오지 못했습니다. 잠시 후 새로 조회해 주세요.');
       }
       if(path.startsWith('/functions/v1/secondcareer-admin-companies')&&response.status!==401){
-        const errors={INVALID_REQUEST:'필수값·날짜·이메일·연락처와 조회 조건을 확인해 주세요.',COMPANY_NAME_UNAVAILABLE:'같은 이름의 고객사가 이미 등록되어 있습니다. 비활성 고객사도 확인해 주세요.',COMPANY_CONFLICT:'다른 변경이 먼저 저장되었습니다. 상세를 다시 조회한 뒤 수정해 주세요.',FORBIDDEN:'이 고객사에 접근할 권한이 없습니다.'};
-        throw Object.assign(Error(errors[data?.error]||'고객사 요청을 처리하지 못했습니다. 저장 여부를 조회한 뒤 다시 시도해 주세요.'),{code:data?.error});
+        const errors={INVALID_REQUEST:'필수값·날짜·이메일·연락처와 조회 조건을 확인해 주세요.',COMPANY_NAME_UNAVAILABLE:'같은 이름의 고객사가 이미 등록되어 있습니다. 비활성 고객사도 확인해 주세요.',COMPANY_CONFLICT:'다른 변경이 먼저 저장되었습니다. 상세를 다시 조회한 뒤 수정해 주세요.',FORBIDDEN:'이 고객사에 접근할 권한이 없습니다.',IMPACT_CHANGED:'영향 범위가 바뀌어 변경하지 않았습니다. 최신 내용을 확인해 주세요.'};
+        throw Object.assign(Error(errors[data?.error]||'고객사 요청을 처리하지 못했습니다. 저장 여부를 조회한 뒤 다시 시도해 주세요.'),{code:data?.error,data});
       }
       if(path.startsWith('/functions/v1/secondcareer-admin-projects')&&response.status!==401){
-        const errors={INVALID_REQUEST:'프로젝트 필수값·날짜·이메일·연락처와 조회 조건을 확인해 주세요.',PROJECT_CONFLICT:'다른 변경이 먼저 저장되었습니다. 프로젝트 상세를 다시 조회해 주세요.',PROJECT_COMPANY_INACTIVE:'비활성 고객사의 프로젝트는 새로 등록하거나 재활성화할 수 없습니다.',FORBIDDEN:'이 프로젝트에 접근할 권한이 없습니다.'};
-        throw Error(errors[data?.error]||'프로젝트 요청을 처리하지 못했습니다. 목록을 다시 조회해 주세요.');
+        const errors={INVALID_REQUEST:'프로젝트 필수값·날짜·이메일·연락처와 조회 조건을 확인해 주세요.',PROJECT_CONFLICT:'다른 변경이 먼저 저장되었습니다. 프로젝트 상세를 다시 조회해 주세요.',PROJECT_COMPANY_INACTIVE:'비활성 고객사의 프로젝트는 새로 등록하거나 재활성화할 수 없습니다.',FORBIDDEN:'이 프로젝트에 접근할 권한이 없습니다.',IMPACT_CHANGED:'영향 범위가 바뀌어 변경하지 않았습니다. 최신 내용을 확인해 주세요.'};
+        throw Object.assign(Error(errors[data?.error]||'프로젝트 요청을 처리하지 못했습니다. 목록을 다시 조회해 주세요.'),{code:data?.error,data});
       }
       if(path.startsWith('/functions/v1/secondcareer-company-manager-progress?')&&response.status!==401){
         const errors={PASSWORD_CHANGE_REQUIRED:'먼저 임시 비밀번호를 변경해 주세요.',FORBIDDEN:'이 고객사 현황을 조회할 권한이 없습니다.',MANAGER_NOT_CONFIGURED:'고객사 현황 기능을 사용할 수 없습니다.',INVALID_REQUEST:'고객사 선택을 확인해 주세요.'};
@@ -111,8 +111,9 @@ export function createAPI(onExpired,env=runtimeEnv()){
         throw Object.assign(Error(lifecycle[data?.error]||errors[data?.error]||'상담사 처리 결과를 확인하지 못했습니다. 다시 발급하지 말고 서버 기록을 확인하세요.'),{code:data?.error});
       }
       if(path.startsWith('/functions/v1/secondcareer-admin-company-managers')&&response.status!==401){
-        const errors={MANAGER_ALREADY_REQUESTED:'이미 발급 요청된 이메일입니다. 재발급하지 말고 처리 결과를 확인해 주세요.',MANAGER_NOT_CONFIGURED:'담당자 계정 연동 검증 전에는 사용할 수 없습니다.',INVALID_REQUEST:'담당자 이름·이메일·연락처를 확인해 주세요.',FORBIDDEN:'고객사 담당자를 관리할 권한이 없습니다.'};
-        throw Error(errors[data?.error]||'담당자 처리 결과 미확인: 다시 발급하지 말고 관리자에게 확인해 주세요.');
+        const errors={MANAGER_ALREADY_REQUESTED:'이미 발급 요청된 이메일입니다. 재발급하지 말고 처리 결과를 확인해 주세요.',MANAGER_NOT_CONFIGURED:'담당자 계정 연동 검증 전에는 사용할 수 없습니다.',INVALID_REQUEST:'담당자 이름·이메일·연락처를 확인해 주세요.',FORBIDDEN:'고객사 담당자를 관리할 권한이 없습니다.',
+          MANAGER_DELETE_UNAVAILABLE:'담당자 계정 삭제는 DB 적용·검증 후 사용할 수 있습니다. 계정은 변경하지 않았습니다.',MANAGER_DELETED:'삭제된 담당자 계정은 재활성화하거나 권한을 변경할 수 없습니다.',MANAGER_STATUS_CONFLICT:'다른 변경이 먼저 반영되었습니다. 담당자 목록을 다시 조회해 주세요.',MANAGER_STATUS_DENIED:'이미 삭제된 계정입니다. 목록을 다시 조회해 주세요.',IMPACT_CHANGED:'영향 범위가 바뀌어 삭제하지 않았습니다. 최신 내용을 확인해 주세요.',MANAGER_OUTCOME_UNKNOWN:'처리 결과를 확인하지 못했습니다. 같은 요청으로 다시 확인해 주세요.'};
+        throw Object.assign(Error(errors[data?.error]||'담당자 처리 결과 미확인: 다시 발급하지 말고 관리자에게 확인해 주세요.'),{code:data?.error,data});
       }
       if(body?.action==='post-approve'&&response.status!==401){
         const approveMessages={PRE_REQUIRED:'사전진단을 최종 제출한 내담자만 사후진단을 허용할 수 있습니다.',LOCKED:'이미 사후진단을 제출한 내담자입니다.',FORBIDDEN:'담당 내담자만 사후진단을 허용할 수 있습니다.',POST_NOT_CONFIGURED:'사후진단 기능을 사용할 수 없습니다. 관리자에게 문의해 주세요.'};
@@ -180,6 +181,11 @@ export function createAPI(onExpired,env=runtimeEnv()){
     adminPublicIntakeLinks:({management=false}={})=>request(publicIntakeLinksPath+(management?'?view=management':'')),
     createIntakeLink:body=>request(publicIntakeLinksPath,{body,method:'POST'}),
     updateIntakeLink:body=>request(publicIntakeLinksPath,{body,method:'PATCH'}),
+    // 6-C6: counts shown before a business end or an account deletion (server-checked scope, counts only).
+    intakeLinkImpact:id=>request(publicIntakeLinksPath+'?view=impact&linkId='+encodeURIComponent(id)),
+    companyImpact:id=>request('/functions/v1/secondcareer-admin-companies?id='+encodeURIComponent(id)+'&view=impact'),
+    projectImpact:id=>request('/functions/v1/secondcareer-admin-projects?id='+encodeURIComponent(id)+'&view=impact'),
+    companyManagerImpact:(companyId,managerId)=>request('/functions/v1/secondcareer-admin-company-managers?companyId='+encodeURIComponent(companyId)+'&view=impact&managerId='+encodeURIComponent(managerId)),
     // REQ-A-004: counts only; the server derives the scope from the signed-in profile.
     adminProgress:(companyId=null)=>request('/functions/v1/secondcareer-admin-progress'+(companyId?'?companyId='+encodeURIComponent(companyId):'')),
     // REQ-A-001/002 read only: organization, companies, counselors and participants in the server-checked scope.

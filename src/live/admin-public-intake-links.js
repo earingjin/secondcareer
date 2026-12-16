@@ -93,7 +93,8 @@ export function validManagedLinks(data){
   if(!data||!timestamp(data.serverTime)||typeof data.intakeEnabled!=='boolean'||!(data.baseUrl===null||validBaseUrl(data.baseUrl))||
      !Array.isArray(data.links)||!Array.isArray(data.companies)||!Array.isArray(data.projects))return false;
   const companies=data.companies.every(c=>c&&linkIdLoose.test(c.id)&&typeof c.name==='string'&&c.name);
-  const projects=data.projects.every(p=>p&&linkIdLoose.test(p.id)&&linkIdLoose.test(p.companyId)&&typeof p.name==='string'&&p.name);
+  const day=v=>v===undefined||v===null||(typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v));
+  const projects=data.projects.every(p=>p&&linkIdLoose.test(p.id)&&linkIdLoose.test(p.companyId)&&typeof p.name==='string'&&p.name&&day(p.startDate)&&day(p.endDate));
   const links=data.links.every(l=>l&&linkIdPattern.test(l.id)&&typeof l.name==='string'&&l.name&&['pre','post'].includes(l.phase)&&
     idOrNull(l.companyId)&&idOrNull(l.projectId)&&(l.projectId===null||l.companyId!==null)&&typeof l.enabled==='boolean'&&
     (l.phase==='pre'||!l.enabled)&&(l.expiresAt===null||timestamp(l.expiresAt))&&timestamp(l.createdAt)&&exactTime(l.updatedAt)&&

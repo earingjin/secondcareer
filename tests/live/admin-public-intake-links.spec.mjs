@@ -265,6 +265,8 @@ test.describe('admin link screens',()=>{
     await expect(dashboard(page)).toContainText('접수 가능한 링크가 2개');
     await expect(dashboard(page).locator('[data-intake-copy]')).toHaveCount(0);
     await manage(page);
+    // 6-C6: the list opens on "in use" links; this test follows disabled and expiring links, so it shows all.
+    await settings(page).locator('[data-intake-filter-status="all"]').click();
     await expect(settings(page).locator('[data-intake-open]')).toHaveCount(2);
     const disabledRow=settings(page).locator(`[data-intake-link="${disabled.id}"]`);
     await expect(disabledRow).toContainText('비활성');

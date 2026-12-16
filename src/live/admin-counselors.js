@@ -288,7 +288,7 @@ export function createAdminCounselors({api,canUse,onIssued}){
         if(!current(run))return;
         if(count?.counselorId!==id||!Number.isSafeInteger(count.assignedCount)||count.assignedCount<0)throw Error('배정 인원을 확인하지 못했습니다. 다시 조회해 주세요.');
         const notice=count.assignedCount
-          ? `해당 상담사에게 배정된 내담자가 ${count.assignedCount}명 있습니다.\n\n상담사 계정을 삭제하면 접근권한이 영구적으로 회수되며 기존 내담자 배정 및 상담·진단 이력은 유지됩니다. 삭제한 계정은 복구할 수 없으며 로그인 아이디도 재사용할 수 없습니다.\n\n업무 공백이 발생하지 않도록 내담자를 다른 상담사에게 재배정해 주세요.`
+          ? `해당 상담사에게 배정된 내담자가 ${count.assignedCount}명 있습니다.\n\n상담사 계정을 삭제하면 접근권한이 영구적으로 회수되며 기존 내담자 배정 및 상담·진단 이력은 유지됩니다. 삭제한 계정은 복구할 수 없으며 로그인 아이디도 재사용할 수 없습니다.\n\n업무 공백이 발생하지 않도록 내담자를 다른 상담사에게 재배정해 주세요. 자동으로 이관되지 않습니다.\n재배정 방법: 내담자 관리 목록의 '담당 상담사' 필터에서 이 상담사를 선택 → 내담자 상세에서 새 상담사를 고른 뒤 '상담사 저장'을 누릅니다.`
           : '현재 배정된 내담자가 없습니다.\n\n상담사 계정을 삭제하면 접근권한이 영구적으로 회수됩니다. 기존 이력은 유지되며 삭제한 계정은 복구할 수 없고 로그인 아이디도 재사용할 수 없습니다.';
         if(!window.confirm(notice+'\n\n상담사 계정을 삭제하시겠습니까?'))return;
       }

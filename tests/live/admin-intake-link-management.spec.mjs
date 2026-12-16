@@ -54,7 +54,8 @@ test('management read: scoped names, inactive targets, active candidates only, e
   expect(by(inactive.id)).toMatchObject({companyName:'비활성 고객사',companyActive:false,projectName:'비활성 고객사 프로젝트',projectActive:true});
   expect(by(post.id)).toMatchObject({phase:'post',enabled:false});
   expect(r.data.companies).toEqual([{id:C1,name:'활성 고객사'}]);
-  expect(r.data.projects).toEqual([{id:P1,companyId:C1,name:'활성 프로젝트'}]);
+  // 6-C6: the project period is added for the default validity/name (null when the row has no date).
+  expect(r.data.projects).toEqual([{id:P1,companyId:C1,name:'활성 프로젝트',startDate:null,endDate:null}]);
   expect(JSON.stringify(r.data)).not.toMatch(/다른 조직|타 조직|organization_id|token/);
   expect(by(comp.id).companyActive).toBe(true);
   expect(h.state.reads.filter(x=>x.table==='public_intake_links'&&x.columns?.includes('phase')).every(x=>x.filters.some(([k,v])=>k==='organization_id'&&v===ids.org))).toBe(true);
@@ -317,6 +318,9 @@ test.describe('link management screen',()=>{
     return calls;
   }
   const mutations=calls=>calls.filter(c=>c.path===apiPath&&c.method!=='GET');
+  // 6-C6: the list opens on "in use" links; tests that manage disabled or expired links switch to "all".
+  const showAll=page=>settings(page).locator('[data-intake-filter-status="all"]').click();
+  const acceptConfirms=page=>{const asked=[];page.on('dialog',d=>{asked.push(d.message());d.accept()});return asked};
 
   test('creates scoped links with KST end dates; company change clears the project; new links start disabled',async({page,context})=>{
     const h=fixture(),calls=await open(page,h);
@@ -347,13 +351,13 @@ test.describe('link management screen',()=>{
     expect(sent.method).toBe('POST');
     expect(sent.body).toEqual({linkId:expect.stringMatching(/^[0-9a-f-]{36}$/),name:'프로젝트 공지',phase:'pre',companyId:C1,projectId:P1,expiresAt:'2099-03-15T15:00:00.000Z'});
     expect(row(h,sent.body.linkId)).toMatchObject({enabled:false,expires_at:'2099-03-15T15:00:00.000Z'});
-    // The list is reloaded once (no extra dashboard-only read) and the form is ready for another link.
-    await expect(form.getByLabel('링크 이름')).toHaveValue('');
+    // The list is reloaded once (no extra dashboard-only read) and the form is ready for another link with the default name.
+    await expect(form.getByLabel('링크 이름')).toHaveValue(/^\d{4} 활성 고객사 활성 프로젝트 사전진단$/);
     expect(calls.filter(c=>c.path===apiPath&&c.method==='GET')).toHaveLength(2);
     // Post links: no company-wide scope. STEP 4: URL, copy and open are offered (the link stays disabled); activation is not.
     await form.getByLabel('링크 이름').fill('사후 공용');
     await form.getByLabel('진단 유형').selectOption('post');
-    await expect(form.getByLabel('연결 대상').locator('option')).toHaveText(['공용 (조직 전체)','프로젝트별']);
+    await expect(form.getByLabel('연결 대상').locator('option')).toHaveText(['프로젝트별 (기본)','공용 (조직 전체)']);
     await form.getByLabel('연결 대상').selectOption('public');
     await form.getByRole('button',{name:'링크 생성'}).click();
     const post=settings(page).locator('[data-intake-link]',{hasText:'사후 공용'});
@@ -378,7 +382,7 @@ test.describe('link management screen',()=>{
   test('activation enables copy and open with the unchanged entry URL; deactivation removes them; dashboard keeps public links only',async({page,context})=>{
     const h=fixture();
     const pub=seed(h,{name:'공용 링크'}),scoped=seed(h,{name:'고객사 링크',company_id:C1});
-    const calls=await open(page,h);
+    const calls=await open(page,h);await showAll(page);const asked=acceptConfirms(page);
     const dash=dashboard(page);
     await expect(dash).toContainText('접수 가능한 링크가 없습니다');
     const row1=settings(page).locator(`[data-intake-link="${pub.id}"]`);
@@ -402,6 +406,7 @@ test.describe('link management screen',()=>{
     await row1.getByRole('button',{name:'비활성화',exact:true}).click();
     await expect(row1.locator('[data-intake-url],[data-intake-copy],[data-intake-open]')).toHaveCount(0);
     await expect(row1).toContainText('비활성');
+    expect(asked).toHaveLength(1);expect(asked[0]).toContain('마지막');
     await expect(dash.locator('[data-intake-link]')).toHaveCount(0);
   });
 
@@ -409,7 +414,7 @@ test.describe('link management screen',()=>{
     const h=fixture();
     seed(h,{name:'만료',enabled:true,expires_at:'2020-01-01T00:00:00Z'});
     seed(h,{name:'대상 비활성',enabled:true,company_id:C2});
-    const calls=await open(page,h);void calls;
+    const calls=await open(page,h);void calls;await showAll(page);
     await expect(settings(page).locator('[data-intake-link]',{hasText:'만료'})).toContainText('만료');
     const target=settings(page).locator('[data-intake-link]',{hasText:'대상 비활성'});
     await expect(target).toContainText('연결 대상 비활성');await expect(target).toContainText('비활성 고객사 (비활성)');
@@ -430,7 +435,7 @@ test.describe('link management screen',()=>{
     const h=fixture();
     const soon=seed(h,{name:'곧 만료',enabled:true,expires_at:new Date(Date.now()+30_000).toISOString()});
     const odd=seed(h,{name:'임의 시각',expires_at:'2099-05-06T07:08:09.500Z'});
-    const calls=await open(page,h);
+    const calls=await open(page,h);await showAll(page);
     const row1=settings(page).locator(`[data-intake-link="${odd.id}"]`);
     await row1.getByRole('button',{name:'이름·유효기간 수정'}).click();
     const editor=settings(page).locator('[data-intake-edit-form]');
@@ -486,6 +491,7 @@ test.describe('link management screen',()=>{
     }};
     const calls=await open(page,h,options);
     const form=settings(page).locator('[data-intake-create]');
+    await form.getByLabel('연결 대상').selectOption('public');
     await form.getByLabel('링크 이름').fill('불명확');
     const submit=form.getByRole('button',{name:'링크 생성'});
     await submit.click();
@@ -511,7 +517,7 @@ test.describe('link management screen',()=>{
   test('a confirmed save stays a success when the reread fails: old state is applied, copy and open are blocked, recheck restores',async({page})=>{
     const h=fixture(),link=seed(h,{name:'재조회 실패'});
     const options={failGet:false,override:async request=>options.failGet&&request.method()==='GET'?{status:503,data:{error:'QUERY_FAILED'}}:null};
-    const calls=await open(page,h,options);
+    const calls=await open(page,h,options);await showAll(page);
     const article=settings(page).locator(`[data-intake-link="${link.id}"]`);
     options.failGet=true;
     await article.getByRole('button',{name:'활성화',exact:true}).click();
@@ -534,15 +540,15 @@ test.describe('link management screen',()=>{
 
   test('an unclear deactivation blocks copy and open on both screens until a recheck reads the server',async({page})=>{
     const h=fixture(),link=seed(h,{name:'불명확 비활성',enabled:true});
-    const options={unclear:true,afterPatch:false,override:async request=>{
-      if(!options.unclear)return null;
+    const options={unclear:true,afterPatch:false,override:async(request,url)=>{
+      if(!options.unclear||url.searchParams.get('view')==='impact')return null;
       return request.method()==='PATCH'||(request.method()==='GET'&&options.afterPatch)?{status:503,data:{error:'LINK_OUTCOME_UNKNOWN'}}:null;
     }};
     const calls=await open(page,h,options);
     const article=settings(page).locator(`[data-intake-link="${link.id}"]`);
     await expect(article.locator('[data-intake-copy]')).toBeVisible();
     await expect(dashboard(page).locator('[data-intake-copy]')).toHaveCount(1);
-    options.afterPatch=true;
+    options.afterPatch=true;acceptConfirms(page);
     await article.getByRole('button',{name:'비활성화',exact:true}).click();
     await expect(article).toContainText('상태 확인 필요');
     await expect(article.locator('[data-intake-url],[data-intake-copy],[data-intake-open]')).toHaveCount(0);
@@ -572,6 +578,7 @@ test.describe('link management screen',()=>{
     }};
     await open(page,h,options);
     const form=settings(page).locator('[data-intake-create]');
+    await form.getByLabel('연결 대상').selectOption('public');
     await form.getByLabel('링크 이름').fill('요청한 이름');
     await form.getByRole('button',{name:'링크 생성'}).click();
     await expect(settings(page).getByRole('status')).toContainText('생성 성공으로 처리하지 않았습니다');
@@ -635,5 +642,108 @@ test.describe('link management screen',()=>{
     await page.getByRole('button',{name:'로그인',exact:true}).click();
     await expect(page.getByRole('heading',{name:'상담사 페이지'})).toBeVisible();
     expect(calls.filter(c=>c.path===apiPath).length).toBe(before);
+  });
+
+  test('6-C6 defaults: project scope, name from year/company/project/type and end date from the project, both editable',async({page})=>{
+    const h=fixture(),t=h.state.tables;
+    Object.assign(t.client_projects.find(p=>p.id===P1),{start_date:'2027-03-01',end_date:'2099-12-31'});
+    const P3=randomUUID();t.client_projects.push({id:P3,organization_id:ids.org,company_id:C1,name:'2028 재계약 프로젝트',status:'active',start_date:'2028-01-02',end_date:'2099-06-30'});
+    const calls=await open(page,h);
+    const form=settings(page).locator('[data-intake-create]');
+    await expect(form.getByLabel('연결 대상')).toHaveValue('project');
+    await expect(form.locator('[data-intake-name-default]')).toBeVisible();
+    await form.getByLabel('고객사').selectOption(C1);
+    await form.getByLabel('프로젝트').selectOption(P1);
+    await expect(form.getByLabel('링크 이름')).toHaveValue('2027 활성 고객사 활성 프로젝트 사전진단');
+    await expect(form.getByLabel('유효기간')).toHaveValue('date');
+    await expect(form.getByLabel('종료일')).toHaveValue('2099-12-31');
+    await expect(form.locator('[data-intake-end-default]')).toContainText('2099-12-31');
+    // Another year's project: both defaults follow the selected project.
+    await form.getByLabel('프로젝트').selectOption(P3);
+    await expect(form.getByLabel('링크 이름')).toHaveValue('2028 활성 고객사 2028 재계약 프로젝트 사전진단');
+    await expect(form.getByLabel('종료일')).toHaveValue('2099-06-30');
+    // Values the administrator changed are kept when the project changes again.
+    await form.getByLabel('링크 이름').fill('직접 정한 이름');
+    await form.getByLabel('종료일').fill('2099-05-31');
+    await form.getByLabel('프로젝트').selectOption(P1);
+    await expect(form.getByLabel('링크 이름')).toHaveValue('직접 정한 이름');
+    await expect(form.getByLabel('종료일')).toHaveValue('2099-05-31');
+    await form.getByRole('button',{name:'링크 생성'}).click();
+    // The new (disabled) link is pinned above the list although the default filter shows links in use only.
+    const fresh=settings(page).locator('[data-intake-new]');
+    await expect(fresh).toContainText('직접 정한 이름');
+    await expect(fresh).toContainText('방금 만든 링크');
+    await expect(settings(page).locator('[data-intake-filter-status="inUse"]')).toHaveAttribute('aria-pressed','true');
+    const [sent]=mutations(calls);
+    expect(sent.body).toMatchObject({name:'직접 정한 이름',phase:'pre',companyId:C1,projectId:P1,expiresAt:endDateToExpiry('2099-05-31')});
+    // Public and company links stay available. The end date the administrator typed is kept for the next link.
+    await form.getByLabel('연결 대상').selectOption('public');
+    await expect(form.getByLabel('링크 이름')).toHaveValue(/^\d{4} 공용 사전진단$/);
+    await expect(form.getByLabel('종료일')).toHaveValue('2099-05-31');
+    await form.getByLabel('연결 대상').selectOption('company');
+    await form.getByLabel('고객사').selectOption(C1);
+    await expect(form.getByLabel('링크 이름')).toHaveValue(/^\d{4} 활성 고객사 사전진단$/);
+    // A project that already ended does not fill a past date.
+    Object.assign(t.client_projects.find(p=>p.id===P1),{end_date:'2020-01-31'});
+    await settings(page).getByRole('button',{name:'다시 조회'}).click();
+    await form.getByLabel('연결 대상').selectOption('project');
+    await form.getByLabel('고객사').selectOption(C1);
+    await form.getByLabel('프로젝트').selectOption(P1);
+    await expect(form.locator('[data-intake-end-default]')).toContainText('지나');
+  });
+
+  test('6-C6 list: in-use default, status counts, company filter, search, 20 per page and widths 1280/1440/1920',async({page})=>{
+    const h=fixture();
+    const at=i=>`2026-02-${String(1+Math.floor(i/24)).padStart(2,'0')}T${String(i%24).padStart(2,'0')}:00:00Z`;
+    for(let i=0;i<23;i++)seed(h,{name:`공용 사용 ${String(i).padStart(2,'0')}`,enabled:true,created_at:at(i)});
+    seed(h,{name:'꺼진 공용',created_at:at(30)});
+    seed(h,{name:'지난 링크',enabled:true,expires_at:'2020-01-01T00:00:00Z',created_at:at(31)});
+    const a=seed(h,{name:'A사 링크',enabled:true,company_id:C1,project_id:P1,created_at:at(32)});
+    seed(h,{name:'B사 링크',enabled:true,company_id:C2,created_at:at(33)});
+    seed(h,{name:'사후 대기',phase:'post',created_at:at(34)});
+    await open(page,h);
+    const list=settings(page).locator('[data-manager-list]');
+    const count=key=>list.locator(`[data-intake-filter-status="${key}"]`);
+    await expect(count('inUse')).toHaveText('사용 중 24');
+    await expect(count('disabled')).toHaveText('비활성 2');
+    await expect(count('expired')).toHaveText('만료 1');
+    await expect(count('pending')).toHaveText('활성화 대기 1');
+    await expect(count('all')).toHaveText('전체 28');
+    // Newest first, 20 per page.
+    await expect(list.locator('[data-intake-link]')).toHaveCount(20);
+    await expect(list.locator('[data-intake-link]').first()).toContainText('A사 링크');
+    await expect(list.locator('[data-intake-page-label]')).toHaveText('1 / 2 페이지 (24개)');
+    await list.locator('[data-intake-page="next"]').click();
+    await expect(list.locator('[data-intake-link]')).toHaveCount(4);
+    await expect(list.locator('[data-intake-page="next"]')).toBeDisabled();
+    await expect(list.locator('[data-intake-link]').last()).toContainText('공용 사용 00');
+    // Status buttons switch the view and go back to page 1.
+    await count('disabled').click();
+    await expect(list.locator('[data-intake-link]')).toHaveCount(2);
+    await expect(list).toContainText('꺼진 공용');await expect(list).toContainText('B사 링크');
+    await count('expired').click();await expect(list.locator('[data-intake-link]')).toHaveCount(1);
+    await count('pending').click();await expect(list.locator('[data-intake-link]')).toHaveText(/사후 대기/);
+    // Company filter (inactive companies included) and search narrow the counts too.
+    await count('all').click();
+    const filters=settings(page).locator('[data-intake-filters]');
+    await filters.getByLabel('고객사').selectOption(C1);
+    await expect(list.locator('[data-intake-link]')).toHaveCount(1);
+    await expect(count('all')).toHaveText('전체 1');
+    await filters.getByLabel('고객사').selectOption(C2);
+    await expect(list).toContainText('B사 링크');
+    await filters.getByLabel('고객사').selectOption('all');
+    await filters.getByLabel('검색').fill('활성 프로젝트');
+    await expect(list.locator('[data-intake-link]')).toHaveCount(1);
+    await expect(list.locator(`[data-intake-link="${a.id}"]`)).toBeVisible();
+    await filters.getByLabel('검색').fill('없는 이름');
+    await expect(list.locator('[data-intake-empty]')).toBeVisible();
+    await filters.getByLabel('검색').fill('');
+    await count('inUse').click();
+    for(const width of [1280,1440,1920]){
+      await page.setViewportSize({width,height:900});
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await expect(list.locator('[data-intake-pager]')).toBeVisible();
+      await expect(filters.getByLabel('검색')).toBeVisible();
+    }
   });
 });

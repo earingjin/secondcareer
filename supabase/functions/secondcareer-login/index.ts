@@ -33,9 +33,10 @@ Deno.serve(async(req:Request)=>{
  let mapping: {internal_email:string;user_id:string}|null=null;
  if(managerEmail){
    // Email login applies only to client-company managers. Keep existing Auth credentials unchanged.
-   const {data:managers,error:managerError}=await admin.from("company_manager_accounts").select("user_id").eq("email_key",loginId).limit(2);
+   const {data:managers,error:managerError}=await admin.from("company_manager_accounts").select("user_id,status").eq("email_key",loginId).limit(2);
    if(managerError)return out({error:"AUTH_TEMPORARILY_UNAVAILABLE"},503);
-   if(!managers||managers.length!==1)return fail();
+   // 6-C6: a deleted manager (permanent access revocation) cannot sign in; the answer is the same as wrong credentials.
+   if(!managers||managers.length!==1||managers[0].status==='deleted')return fail();
    const {data:linked,error:linkError}=await admin.from("server_login_lookup").select("internal_email,user_id").eq("user_id",managers[0].user_id).maybeSingle();
    if(linkError)return out({error:"AUTH_TEMPORARILY_UNAVAILABLE"},503);
    mapping=linked;

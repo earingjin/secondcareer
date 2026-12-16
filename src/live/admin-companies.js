@@ -1,6 +1,7 @@
 import {createAdminCompanyManagers} from './admin-company-managers.js';
 import {createAdminProjects,projectTypeOptions} from './admin-projects.js';
 import {esc} from './fields.js';
+import {confirmImpact} from './impact-confirm.js';
 
 const BASIC_FIELDS=[['name','고객사명','text',200],['start_date','사업 시작일','date'],['end_date','사업 종료일','date']];
 const PM_FIELDS=[['pm_name','PM 이름','text',100],['pm_email','PM 이메일','email',254],['pm_phone','PM 연락처','tel',30]];
@@ -43,7 +44,7 @@ export function createAdminCompanies({api,canUse,onOpenDashboard}){
       </form>`:''}
       ${s.detail?`<section class="admin-settings-group" data-project-host></section>
       <section class="admin-settings-group" data-company-manager-host></section>
-      <section class="admin-settings-group"><h3>운영 상태 변경</h3><button class="btn ghost" type="button" data-company-action="status" ${off}>${s.detail.status==='active'?'고객사 비활성화':'고객사 재활성화'}</button></section>`:''}`;
+      <section class="admin-settings-group"><h3>운영 상태 변경</h3><p class="hintline" data-company-status-note>${s.detail.status==='active'?'업무 종료는 비활성화로 처리하며 분류·진단 결과·통계와 이력은 보존됩니다. 실행 전에 연결 데이터와 접수·담당자 권한 영향을 서버에서 확인해 안내합니다.':'같은 고객사의 새 계약은 재활성화한 뒤 새 프로젝트로 등록해 주세요. 재활성화하면 기존 담당자 접근도 다시 열립니다.'}</p><button class="btn ghost" type="button" data-company-action="status" ${off}>${s.detail.status==='active'?'고객사 비활성화':'고객사 재활성화'}</button></section>`:''}`;
     if(s.detail){
       projects.mount(container.querySelector('[data-project-host]'),s.detail,s.working);
       managers.mount(container.querySelector('[data-company-manager-host]'),s.detail.id);
@@ -121,9 +122,15 @@ export function createAdminCompanies({api,canUse,onOpenDashboard}){
       return;
     }
     if(action==='status'&&state.detail){
-      const id=state.detail.id,body={status:state.detail.status==='active'?'inactive':'active',expectedUpdatedAt:state.detail.updated_at};
-      if(body.status==='inactive'&&!window.confirm(`${state.detail.name} 고객사를 비활성화할까요?`))return;
-      await operate(async run=>{const d=await api.saveCompany(id,body);if(!current(run))return;if(!detailOK(d?.company)||d.company.id!==id||d.company.status!==body.status)throw Error('운영 상태 변경 결과를 확인하지 못했습니다.');state.linkage=null;state.detail=d.company;state.message=`고객사를 ${statusLabel(body.status)} 상태로 변경했습니다.`;state.data=null;
+      const id=state.detail.id,name=state.detail.name,body={status:state.detail.status==='active'?'inactive':'active',expectedUpdatedAt:state.detail.updated_at};
+      await operate(async run=>{
+        // 6-C6: a deactivation (business end) shows the server's impact counts first and sends the confirmed impact.
+        const d=body.status==='inactive'
+          ?await confirmImpact({kind:'company',name,load:()=>api.companyImpact(id),execute:key=>api.saveCompany(id,{...body,confirmedImpact:key}),question:'고객사를 비활성화(업무 종료)하시겠습니까?'})
+          :await api.saveCompany(id,body);
+        if(!current(run))return;
+        if(d===null){state.message='고객사 비활성화를 취소했습니다. 변경한 내용은 없습니다.';return}
+        if(!detailOK(d?.company)||d.company.id!==id||d.company.status!==body.status)throw Error('운영 상태 변경 결과를 확인하지 못했습니다.');state.linkage=null;state.detail=d.company;state.message=`고객사를 ${statusLabel(body.status)} 상태로 변경했습니다.`;state.data=null;
         const q={...state.query,page:1};try{const data=await load(q);if(current(run)){state.data=data;state.query=q;state.search=q.search;state.status=q.status}}catch{if(current(run))state.message='상태는 변경했지만 목록을 불러오지 못했습니다. 다시 조회해 주세요.'}});
     }
   }

@@ -12,6 +12,8 @@ function harness(){
   // pageSize caps each read like the Data API row limit; reads/failReadsOf record and fail reads per table.
   tables.counselor_registration_requests=[];tables.counselor_details=[];tables.client_companies=[];tables.client_company_counselors=[];tables.company_manager_accounts=[];tables.company_manager_access=[];tables.company_manager_registration_requests=[];tables.participant_company_link_events=[];
   tables.public_intake_links=[];tables.client_projects=[];tables.counselor_access_events=[];tables.counselor_temp_passwords=[];tables.counselor_temp_password_events=[];
+  // 6-C6: intake/session rows read only for impact counts; manager deletion events (c06 SQL, modelled when managerDeleteApplied).
+  tables.public_intakes=[];tables.post_link_sessions=[];tables.company_manager_access_events=[];
   const state={vaultVersion:'v1',vaultKeys:{V1:Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString('base64'),V2:Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString('base64')},tables,users,sessions:[],created:[],updated:[],enabled:true,lifecycleEnabled:false,postEnabled:false,managerEnabled:false,pageSize:Infinity,reads:[],writes:[],failWritesOf:null,failReadsOf:null,failCreate:false,failComplete:false,failProfile:false,failUpdate:false,companyClock:0};
   // A-05 model: user_profiles column defaults, and counselor tokens as Auth session JWTs
   // (session rows mirror auth.sessions id/user_id/created_at). Bare user-ID tokens passed to
@@ -84,6 +86,9 @@ function harness(){
         (operation==='select'?state.reads:state.writes).push({table:name,operation,columns,filters:filters.map(f=>[...f])});
         if(operation==='select'?state.failReadsOf===name:state.failWritesOf===name)return {data:null,error:{code:'QUERY_ERROR'}};
         let rows=tables[name].filter(r=>filters.every(f=>match(r,f)));
+        // c06 guards (modelled only when the SQL is "applied"): a deleted account keeps its status and gets no new access.
+        if(state.managerDeleteApplied&&update&&name==='company_manager_accounts'&&'status' in update&&rows.some(r=>r.status==='deleted'&&update.status!=='deleted'))return {data:null,error:{code:'22023',message:'MANAGER_DELETED'}};
+        if(state.managerDeleteApplied&&insert&&name==='company_manager_access'&&tables.company_manager_accounts.some(a=>a.organization_id===insert.organization_id&&a.user_id===insert.manager_user_id&&a.status==='deleted'))return {data:null,error:{code:'22023',message:'MANAGER_DELETED'}};
         if(insert){
           if(name==='company_manager_registration_requests'&&tables[name].some(r=>r.id===insert.id||r.login_id===insert.login_id||r.organization_id===insert.organization_id&&r.email.toLowerCase()===insert.email.toLowerCase()))return {error:{code:'23505'},data:null};
           if(name==='company_manager_access'){
@@ -191,6 +196,29 @@ function harness(){
       return {data:{user:users[id]},error:null};
     }
   }},async rpc(name,args){
+    // 6-C6 model of c06-company-manager-deletion.sql (same order of checks). Missing until managerDeleteApplied.
+    if(name==='secondcareer_delete_company_manager_v1'){
+      if(!state.managerDeleteApplied)return {data:null,error:{code:'PGRST202',message:'function not found'}};
+      const {p_actor,p_org,p_manager,p_expected_status,p_request}=args;
+      if(!p_actor||!p_org||!p_manager||!p_request||!['active','suspended'].includes(p_expected_status))return {data:null,error:{code:'22023',message:'INVALID_REQUEST'}};
+      (state.managerDeleteCalls??=[]).push(args);
+      if(state.failManagerDelete)return {data:null,error:{code:'QUERY_ERROR'}};
+      if(!tables.user_profiles.some(p=>p.user_id===p_actor&&p.organization_id===p_org&&p.role==='admin'))return {data:null,error:{code:'42501'}};
+      const target=tables.company_manager_accounts.find(a=>a.organization_id===p_org&&a.user_id===p_manager);
+      if(!target)return {data:null,error:{code:'42501'}};
+      const prior=tables.company_manager_access_events.find(e=>e.request_id===p_request);
+      if(prior){
+        if(prior.organization_id===p_org&&prior.actor_id===p_actor&&prior.manager_user_id===p_manager&&prior.before_status===p_expected_status)return {data:{requestId:p_request,managerId:p_manager,status:'deleted',changedAt:prior.changed_at},error:null};
+        return {data:null,error:{code:'40001',message:'REQUEST_CONFLICT'}};
+      }
+      if(target.status==='deleted')return {data:null,error:{code:'22023',message:'STATUS_TRANSITION_DENIED'}};
+      if(target.status!==p_expected_status)return {data:null,error:{code:'40001',message:'STATUS_CONFLICT'}};
+      const changed=new Date().toISOString();
+      tables.company_manager_access_events.push({request_id:p_request,organization_id:p_org,manager_user_id:p_manager,actor_id:p_actor,before_status:target.status,after_status:'deleted',changed_at:changed});
+      target.status='deleted';
+      if(state.loseManagerDeleteResponse){state.loseManagerDeleteResponse=false;return {data:null,error:{code:'RESPONSE_LOST'}}}
+      return {data:{requestId:p_request,managerId:p_manager,status:'deleted',changedAt:changed},error:null};
+    }
     // A-05 models. Status changes take the same order of checks as the SQL function.
     if(name==='secondcareer_counselor_session_v1'){
       (state.sessionChecks??=[]).push(args);

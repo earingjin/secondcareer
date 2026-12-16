@@ -1,4 +1,5 @@
 import {esc} from './fields.js';
+import {confirmImpact} from './impact-confirm.js';
 
 export const PROJECT_TYPES=[
   ['reemployment','재취업지원서비스'],
@@ -110,10 +111,14 @@ export function createAdminProjects({api,canUse}){
     if(state.form.end_date<state.form.start_date){state.message='종료일은 시작일보다 빠를 수 없습니다.';draw();return}
     await save(id,{...state.form,...(id?{expectedUpdatedAt:state.detail.updated_at}:{companyId:company.id})});
   }
-  async function save(id,body){
+  async function save(id,body,name=null){
     await operate(async run=>{
-      const result=await api.saveProject(id,body);
+      // 6-C6: a deactivation (business end) shows the server's impact counts first and sends the confirmed impact.
+      const result=body.status==='inactive'
+        ?await confirmImpact({kind:'project',name,load:()=>api.projectImpact(id),execute:key=>api.saveProject(id,{...body,confirmedImpact:key}),question:'프로젝트를 비활성화(업무 종료)하시겠습니까?'})
+        :await api.saveProject(id,body);
       if(!current(run))return;
+      if(result===null){state.message='프로젝트 비활성화를 취소했습니다. 변경한 내용은 없습니다.';return}
       if(!detailOK(result?.project,company.id)||(id&&result.project.id!==id)||(body.status&&result.project.status!==body.status)){
         throw Error('프로젝트 저장 결과를 확인하지 못했습니다. 목록을 다시 조회해 주세요.');
       }
@@ -142,8 +147,7 @@ export function createAdminProjects({api,canUse}){
     if(action==='status'&&state.detail){
       const status=state.detail.status==='active'?'inactive':'active';
       if(status==='active'&&company.status!=='active')return;
-      if(status==='inactive'&&!window.confirm(state.detail.name+' 프로젝트를 비활성화할까요?'))return;
-      await save(state.detail.id,{status,expectedUpdatedAt:state.detail.updated_at});
+      await save(state.detail.id,{status,expectedUpdatedAt:state.detail.updated_at},state.detail.name);
     }
   }
   function detach(){
