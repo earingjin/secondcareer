@@ -273,7 +273,7 @@ function paintAnalysis(){
 // 6-A3: editable PPTX of the same checked response the print copy uses ("one report, two file formats"). PptxGenJS and the converter
 // load only when a download is requested. pptRun changes whenever the print copy is invalidated (new filters, reload, company change,
 // lost role, logout), so a file that finishes after that is dropped and never downloaded.
-function pptStatus(text){const el=document.querySelector('[data-analysis-workspace] [role="status"]')||document.getElementById('admin-aggregate-status');if(el)el.textContent=text}
+function pptStatus(text){const el=document.querySelector('[data-analysis-output-status]')||document.getElementById('admin-aggregate-status');if(el)el.textContent=text}
 // Valid only while the same signed-in admin (same account, organization, role, no forced password change) still holds the checked result.
 function pptAllowed(who){return !!profile&&profile.role==='admin'&&!mustChangePassword&&profile.user_id===who.user_id&&profile.organization_id===who.organization_id}
 async function exportPptx(data,current=()=>true){
@@ -1067,22 +1067,48 @@ $('#app').addEventListener('click',event=>{
 });
 $('#app').addEventListener('click',event=>{
   const button=event.target.closest('[data-analysis-open], [data-analysis-action], [data-analysis-detail], [data-analysis-tab]');
-  if(!button||profile?.role!=='admin'||busy||mustChangePassword)return;
+  if(profile?.role!=='admin'||busy||mustChangePassword)return;
+  const workspace=$('[data-analysis-workspace]');
+  if(!event.target.closest('[data-analysis-group]'))adminAnalysis.closeFilter(workspace);
+  if(!button)return;
   if(button.hasAttribute('data-analysis-open')){
     if(adminScope==='company'&&selectedAdminCompany&&adminCompanyTab==='aggregate'){
       companyAggregateRun++;companyAggregate={...companyAggregate,data:null,loading:false};adminAnalysis.open(selectedAdminCompany.id);
     }else if(adminScope==='organization'){
       aggregateRun++;aggregate={...aggregate,data:null,loading:false};adminAnalysis.open(null);
     }
-  }else if(button.closest('[data-analysis-workspace]'))adminAnalysis.click(button);
+  }else if(workspace?.contains(button)){
+    adminAnalysis.click(button);
+    const {analysisAction:action,analysisKey:key}=button.dataset;
+    if(key&&(action==='filter'||action==='remove-filter')){
+      const picker=$(`[data-analysis-group="${key}"]`);
+      const focus=action==='filter'&&picker?.querySelector('[aria-expanded="true"]')
+        ?picker.querySelector('[data-analysis-filter-search]'):picker?.querySelector('[data-analysis-action="filter"]');
+      focus?.focus({preventScroll:true});
+    }
+  }
+});
+$('#app').addEventListener('input',event=>{
+  if(event.target.matches('[data-analysis-filter-search]')&&profile?.role==='admin'&&!busy&&!mustChangePassword)adminAnalysis.searchFilter(event.target);
+});
+$('#app').addEventListener('keydown',event=>{
+  if(event.key!=='Escape'||profile?.role!=='admin'||busy||mustChangePassword)return;
+  const picker=event.target.closest('[data-analysis-group]');
+  if(!picker?.querySelector('[aria-expanded="true"]'))return;
+  event.preventDefault();
+  adminAnalysis.closeFilter(picker.closest('[data-analysis-workspace]'),true);
 });
 $('#app').addEventListener('change',event=>{
   const input=event.target.closest('[data-analysis-field], [data-analysis-person], [data-analysis-selection], [data-analysis-search]');
   if(!input||profile?.role!=='admin'||busy||mustChangePassword)return;
+  const scrollTop=input.closest('.admin-analysis-picker-list')?.scrollTop;
   adminAnalysis.change(input);
   const key=['analysisField','analysisPerson','analysisSelection','analysisSearch'].find(k=>k in input.dataset);
   const replacements=$('#app').querySelectorAll('[data-analysis-field], [data-analysis-person], [data-analysis-selection], [data-analysis-search]');
-  [...replacements].find(el=>el.dataset[key]===input.dataset[key]&&(key!=='analysisField'||el.value===input.value))?.focus({preventScroll:true});
+  const replacement=[...replacements].find(el=>el.dataset[key]===input.dataset[key]&&(key!=='analysisField'||el.value===input.value));
+  const list=replacement?.closest('.admin-analysis-picker-list');
+  if(list&&scrollTop!==undefined)list.scrollTop=scrollTop;
+  replacement?.focus({preventScroll:true});
 });
 $('#app').addEventListener('click',event=>{
   const button=event.target.closest('[data-admin-aggregate="load"]');

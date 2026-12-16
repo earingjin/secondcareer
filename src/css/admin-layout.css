@@ -322,6 +322,34 @@ body:has(#app > .admin-workspace) .nav-inner,
 .admin-settings-group details summary { min-height: 32px; font-weight: 700; cursor: pointer; }
 .admin-settings-group .notice-s { overflow-wrap: anywhere; }
 
+.admin-analysis-section > h3 { margin-bottom: 8px; }
+.admin-analysis-section > :is(p, fieldset, .acts, .scroll) { margin-block: 10px; }
+.admin-analysis-section .admin-section-head { margin-bottom: 10px; }
+.admin-analysis-filters { margin-block: 12px; }
+.admin-analysis-picker { min-width: 0; }
+.admin-analysis-picker-button { width: 100%; justify-content: space-between; text-align: start; }
+.admin-analysis-picker-button::after { content: '▾'; }
+.admin-analysis-picker-button[aria-expanded="true"]::after { content: '▴'; }
+.admin-analysis-picker-panel {
+  margin-top: 4px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: 0 8px 20px var(--shadow);
+}
+.admin-analysis-picker-panel > label { display: grid; gap: 4px; font-weight: 700; }
+.admin-analysis-picker-list { max-height: 15rem; overflow: auto; margin-top: 6px; }
+.admin-analysis-picker-list label { display: flex; gap: 8px; align-items: baseline; padding: 5px 0; }
+.admin-analysis-picker-panel[hidden],
+.admin-analysis-picker-list label[hidden] { display: none; }
+.admin-analysis-picker-list span { min-width: 0; overflow-wrap: anywhere; word-break: keep-all; }
+.admin-analysis-summary { margin-block: 12px; }
+.admin-analysis-selected-group { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-block: 6px; }
+.admin-analysis-selected-group .btn { min-height: 34px; text-align: start; overflow-wrap: anywhere; }
+[data-analysis-mode] { display: flex; gap: 8px 20px; flex-wrap: wrap; min-width: 0; }
+[data-analysis-output-status]:empty { margin: 0; }
+
 .admin-report-tools .btn { min-height: 42px; word-break: keep-all; }
 .admin-report-tools [aria-pressed="true"] {
   border-color: var(--coral);
