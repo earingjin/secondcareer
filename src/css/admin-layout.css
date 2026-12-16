@@ -241,6 +241,23 @@ body:has(#app > .admin-workspace) .nav-inner,
   align-items: end;
   gap: 8px;
 }
+.admin-editor-forms form[data-participant-assignment="classification"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.admin-editor-forms form[data-participant-assignment="classification"] .btn {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+.admin-editor-forms form {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+@media (max-width: 400px) {
+  .admin-editor-forms form[data-participant-assignment="classification"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .admin-editor-forms label { display: grid; gap: 4px; min-width: 0; font-weight: 700; }
 .admin-editor-forms .btn { min-height: 42px; white-space: nowrap; }
 .admin-report-menu summary { width: fit-content; white-space: nowrap; cursor: pointer; }
