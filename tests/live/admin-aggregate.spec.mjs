@@ -331,7 +331,7 @@ test.describe('admin aggregate screen',()=>{
     for(const width of [1280,1440,1920]){
       await page.setViewportSize({width,height:1000});
       await filterPicker(box,'companyIds').locator('[data-analysis-action="filter"]').click();
-      await expect(box.getByRole('checkbox',{name:new RegExp(longCompany)})).toBeVisible();
+      await expect(filterPicker(box,'companyIds').getByRole('checkbox',{name:new RegExp(longCompany)})).toBeVisible();
       expect(await box.evaluate(root=>{
         const bounds=root.getBoundingClientRect();
         return [...root.querySelectorAll('button, input, select, .admin-analysis-picker-panel')].filter(node=>{
@@ -430,6 +430,186 @@ test.describe('admin aggregate screen',()=>{
     void project;
   });
 
+  // D6-07 / UX-02: people with the same name differ by official customer, project and pre submission date; search covers all three.
+  test('D6-07 same names are told apart, search covers name/customer/project, and page/all/clear selection survives search and paging',async({page})=>{
+    const fx=crowdFixture(),{h,a,b}=fx,t=h.state.tables;
+    const twin=[t.participants[0],t.participants[2]];for(const p of twin)p.display_name='동명 이';
+    const requests=[];
+    await open(page,h,{beforeAggregate:(request,url)=>{if(request.method()==='POST')requests.push({candidates:url.searchParams.has('view'),body:request.postDataJSON()})}});
+    await login(page);
+    await sec(page).getByRole('button',{name:'조건별 통합 분석',exact:true}).click();
+    const box=sec(page).locator('[data-analysis-workspace]'), people=box.locator('[data-analysis-person]'), search=box.locator('[data-analysis-search]');
+    await box.getByRole('radio',{name:/직접 선택한 내담자만 분석/}).check();
+    await expect(box.locator('thead th')).toHaveText(['선택','내담자','공식 고객사','프로젝트','사전 제출일 (한국시간)']);
+    const find=async q=>{await search.fill(q);await search.press('Enter')};
+    for(const width of [1280,1440,1920]){
+      await page.setViewportSize({width,height:800});
+      const m=await page.evaluate(()=>{const el=document.querySelector('[data-analysis-workspace]'),table=el.querySelector('.admin-table-scroll');
+        return {page:document.documentElement.scrollWidth,tableOver:table.scrollWidth-table.clientWidth,buttonsTop:new Set([...el.querySelectorAll('[data-analysis-action$="-select"],[data-analysis-action$="-clear"]')].map(b=>Math.round(b.getBoundingClientRect().top))).size}});
+      expect(m.page).toBe(width);expect(m.tableOver).toBe(0);
+      console.log('D6-07 layout',width,JSON.stringify(m));
+      if(process.env.ANALYSIS_UX_CAPTURES)await page.screenshot({path:`${process.env.ANALYSIS_UX_CAPTURES}/direct-${width}.png`,fullPage:true});
+    }
+    await find('동명');
+    await expect(box.locator('[data-analysis-search-count]')).toContainText('검색 결과 2명');
+    const inA=box.getByRole('checkbox',{name:'동명 이 선택 (공식 고객사 A · 완료 사업)'}), inB=box.getByRole('checkbox',{name:'동명 이 선택 (공식 고객사 B · 프로젝트 미분류)'});
+    await expect(inA).toHaveCount(1);await expect(inB).toHaveCount(1);
+    await expect(box.locator('tbody tr').filter({hasText:'공식 고객사 B'})).toContainText('2026. 1. 1.');
+    // Customer and project names are searchable as well.
+    await find('공식 고객사 B');await expect(box.locator('[data-analysis-search-count]')).toContainText('검색 결과 1명');
+    await inB.check();
+    await find('완료 사업');await expect(box.locator('[data-analysis-search-count]')).toContainText('검색 결과 129명');
+    await box.getByRole('button',{name:'현재 페이지 전체 선택'}).click();
+    await expect(box).toContainText('선택 26명');
+    await find('');await box.getByRole('button',{name:'다음 후보'}).click();await box.getByRole('button',{name:'이전 후보'}).click();
+    await expect(box).toContainText('선택 26명');
+    // A compound filter narrows the list to customer B only; the same-name person of customer A is gone.
+    await checkFilter(box,'companyIds',b);
+    await box.getByRole('button',{name:'후보 다시 조회'}).click();
+    await expect(box).toContainText('후보 1명 · 선택 0명');
+    await expect(inB).toHaveCount(1);await expect(inA).toHaveCount(0);
+    await filterPicker(box,'companyIds').getByRole('button',{name:'공식 고객사 B 조건 해제'}).click();
+    await box.getByRole('button',{name:'후보 다시 조회'}).click();
+    await expect(box).toContainText('후보 130명 · 선택 0명');
+    // 조건 결과 전체 선택 covers every candidate, not only the page or the search result; 선택 전체 해제 empties it.
+    await find('동명');
+    await box.getByRole('button',{name:'조건 결과 전체 선택 (130명)'}).click();
+    await expect(box).toContainText('선택 130명');await expect(box.getByRole('button',{name:/조건 결과 전체 선택/})).toBeDisabled();
+    requests.length=0;
+    await box.getByRole('button',{name:'분석보고서 보기'}).click();
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 130명');
+    // Within the limit the exact IDs are sent, as before.
+    expect(requests.map(r=>r.body.participantIds?.length)).toEqual([130]);
+    await expect(box.getByRole('region',{name:'분석 결과'})).toContainText('선택 내담자 130명 (조건 결과 전체)');
+    await box.getByRole('button',{name:'선택 전체 해제'}).click();
+    await expect(box).toContainText('선택 0명');await expect(box.locator('[data-analysis-count]')).toHaveCount(0);
+    await box.getByRole('button',{name:'분석보고서 보기'}).click();
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 0명');
+    expect(requests.at(-1).body).toEqual({participantIds:[]});
+    void a;
+  });
+
+  // PERF-02: 64 KiB is about 1,680 IDs. No splitting; an all-candidate selection becomes the equivalent filter-only request.
+  test('PERF-02 a large direct selection never exceeds 64 KiB: all candidates go as the filter request, a partial oversize is refused before sending',async({page})=>{
+    test.setTimeout(120_000);
+    const {h}=crowdFixture(1750);
+    const requests=[];
+    await open(page,h,{beforeAggregate:(request,url)=>{if(request.method()==='POST')requests.push({candidates:url.searchParams.has('view'),bytes:Buffer.byteLength(request.postData()??''),body:request.postDataJSON()})}});
+    await login(page);
+    const started=Date.now(), lookup=page.waitForResponse(r=>r.url().includes('view=candidates'));
+    await sec(page).getByRole('button',{name:'조건별 통합 분석',exact:true}).click();
+    const box=sec(page).locator('[data-analysis-workspace]');
+    await expect(box).toContainText('후보 1750명',{timeout:30_000});
+    const lookupMs=Date.now()-started;
+    const candidateBytes=(await (await lookup).body()).length;
+    await box.getByRole('radio',{name:/직접 선택한 내담자만 분석/}).check();
+    await box.getByRole('button',{name:'조건 결과 전체 선택 (1750명)'}).click();
+    await expect(box.locator('[data-analysis-selection-limit]')).toHaveCount(0);
+    requests.length=0;
+    const runStarted=Date.now();
+    await box.getByRole('button',{name:'분석보고서 보기'}).click();
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 1750명',{timeout:60_000});
+    const analysisMs=Date.now()-runStarted;
+    expect(requests.map(r=>[r.candidates,r.body])).toEqual([[false,{}]]);
+    await page.evaluate(()=>{window.print=()=>{}});
+    await box.getByRole('button',{name:'통합보고서 9종 인쇄'}).click();
+    await expect(page.locator('#admin-aggregate-print [data-aggp-meta="분석 조건"]')).toContainText('선택 내담자 1750명 (조건 결과 전체)');
+    await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
+    // One page fewer (1,725 people) cannot be sent as IDs and is not split: refused on screen, nothing is requested.
+    await box.getByRole('button',{name:'현재 페이지 선택 해제'}).click();
+    await expect(box).toContainText('선택 1725명');
+    await expect(box.locator('[data-analysis-selection-limit]')).toContainText('한 번에 보낼 수 있는 범위(약 1,679명)');
+    requests.length=0;
+    await box.getByRole('button',{name:'분석보고서 보기'}).click();
+    await expect(box.getByRole('status')).toContainText('한 번에 보낼 수 있는 범위');
+    expect(requests).toEqual([]);
+    await expect(box.locator('[data-analysis-count]')).toHaveCount(0);
+    await expect(box.getByRole('button',{name:'통합보고서 9종 인쇄'})).toBeDisabled();
+    // A selection that fits is sent with its exact IDs, below the limit.
+    await box.getByRole('button',{name:'선택 전체 해제'}).click();
+    await box.getByRole('button',{name:'현재 페이지 전체 선택'}).click();
+    await box.getByRole('button',{name:'분석보고서 보기'}).click();
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 25명');
+    expect(requests.map(r=>r.body.participantIds?.length)).toEqual([25]);
+    expect(Math.max(...requests.map(r=>r.bytes))).toBeLessThanOrEqual(64*1024);
+    console.log('PERF metrics',JSON.stringify({candidates:1750,candidateBytes,bytesPerRow:Math.round(candidateBytes/1750),lookupMs,analysisMs}));
+  });
+
+  test('UX-PERF a server count that differs from the candidates hides the figures, reloads candidates next time and never edits a direct selection silently',async({page})=>{
+    const {h,a}=analysisFixture(),t=h.state.tables;
+    const requests=[];
+    await open(page,h,{beforeAggregate:(request,url)=>{if(request.method()==='POST')requests.push({candidates:url.searchParams.has('view'),body:request.postDataJSON()})}});
+    await login(page);
+    await sec(page).getByRole('button',{name:'조건별 통합 분석',exact:true}).click();
+    const box=sec(page).locator('[data-analysis-workspace]'), print=box.getByRole('button',{name:'통합보고서 9종 인쇄'});
+    await expect(box).toContainText('후보 3명');
+    // Whole-filter mode: a person registered after the lookup makes the server count 4, not the 3 candidates.
+    const extra=structuredClone(t.participants[0]);extra.id=crypto.randomUUID();extra.display_name='나중 등록';t.participants.push(extra);
+    requests.length=0;
+    await box.getByRole('button',{name:'분석보고서 보기'}).click();
+    await expect(box.getByRole('status')).toContainText('서버의 분석 대상 4명이 조회한 후보 3명과 달라 결과를 표시하지 않았습니다');
+    await expect(box.locator('[data-analysis-count]')).toHaveCount(0);await expect(print).toBeDisabled();
+    await expect(box.locator('[data-analysis-refresh-needed]')).toContainText('분석 대상이 후보와 달라');
+    expect(requests.map(r=>r.candidates)).toEqual([false]);
+    requests.length=0;
+    await box.getByRole('button',{name:'분석보고서 보기'}).click();
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 4명');
+    expect(requests.map(r=>r.candidates)).toEqual([true,false]);
+    // Direct mode: a selected person moved to another customer outside the filter. The selection is cleared, not trimmed.
+    await checkFilter(box,'companyIds',a);
+    await box.getByRole('radio',{name:/직접 선택한 내담자만 분석/}).check();
+    await expect(box).toContainText('후보 3명 · 선택 0명');
+    await box.getByRole('checkbox',{name:/^테스트 1 선택/}).check();await box.getByRole('checkbox',{name:/^테스트 2 선택/}).check();
+    t.participants.find(p=>p.display_name==='테스트 2').company_id=crypto.randomUUID();
+    requests.length=0;
+    await box.getByRole('button',{name:'분석보고서 보기'}).click();
+    await expect(box.getByRole('status')).toContainText('서버의 분석 대상 1명이 조회한 선택 2명과 달라');
+    await expect(box.getByRole('status')).toContainText('직접 선택은 새 후보 목록에서 다시 선택해 주세요');
+    await expect(box.locator('[data-analysis-person]')).toHaveCount(0);await expect(print).toBeDisabled();
+    // The next run reloads the candidates and stops for a new choice instead of analysing anyone automatically.
+    requests.length=0;
+    await box.getByRole('button',{name:'분석보고서 보기'}).click();
+    await expect(box.getByRole('status')).toContainText('분석 대상이 바뀌어 후보를 다시 불러왔습니다');
+    expect(requests.map(r=>r.candidates)).toEqual([true]);
+    await expect(box).toContainText('후보 2명 · 선택 0명');
+    // A selected person deleted outright is refused by the server (403) and handled the same way.
+    await box.getByRole('checkbox',{name:/^테스트 1 선택/}).check();
+    t.participants.splice(t.participants.findIndex(p=>p.display_name==='테스트 1'),1);
+    await box.getByRole('button',{name:'분석보고서 보기'}).click();
+    await expect(box.getByRole('status')).toContainText('직접 선택을 비웠습니다');
+    await expect(box.locator('[data-analysis-count]')).toHaveCount(0);await expect(print).toBeDisabled();
+    await box.getByRole('button',{name:'분석보고서 보기'}).click();
+    await expect(box).toContainText('후보 1명 · 선택 0명');
+  });
+
+  test('UX-01 a customer workspace names its customer, not the whole organization, on screen, in print and in PPT',async({page})=>{
+    const {h,a}=analysisFixture();
+    for(const company of h.state.tables.client_companies)Object.assign(company,{status:'active',start_date:'2026-01-01',end_date:'2026-12-31',pm_name:'담당자',pm_email:'test@example.invalid',pm_phone:'01000000000',created_at:'2026-01-01T00:00:00Z',updated_at:'2026-01-01T00:00:00Z'});
+    await routePptx(page);await open(page,h);await login(page);
+    await page.locator('a[href="#admin-companies"]').click();
+    await page.locator(`[data-company-id="${a}"]`).getByRole('button',{name:'운영 현황 보기'}).click();
+    await page.locator('[data-company-dashboard-tab="aggregate"]').click();
+    await page.locator('.admin-company-view').getByRole('button',{name:'조건별 통합 분석',exact:true}).click();
+    const box=page.locator('.admin-company-view [data-analysis-workspace]');
+    await box.getByRole('button',{name:'분석보고서 보기'}).click();
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 2명');
+    const result=box.getByRole('region',{name:'분석 결과'});
+    await expect(result).toContainText('고객사 공식 고객사 A 전체 (추가 조건 없음) · 필터에 해당하는 전체 내담자');
+    await expect(result).not.toContainText('조직 전체');
+    await page.evaluate(()=>{window.print=()=>{}});
+    await box.getByRole('button',{name:'통합보고서 9종 인쇄'}).click();
+    const meta=page.locator('#admin-aggregate-print [data-aggp-meta="분석 조건"]');
+    await expect(meta).toContainText('고객사 공식 고객사 A 전체 (추가 조건 없음)');await expect(meta).not.toContainText('조직 전체');
+    await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
+    const [dl]=await Promise.all([page.waitForEvent('download'),box.getByRole('button',{name:'통합보고서 PPT 다운로드'}).click()]);
+    const text=(await readPptx(fs.readFileSync(await dl.path()))).text.join(' ').replace(/\s+/g,' ');
+    expect(text).toContain('고객사 공식 고객사 A 전체 (추가 조건 없음)');expect(text).not.toContain('조직 전체');
+    // With a condition the customer still leads the summary.
+    await checkFilter(box,'projectTypes','reemployment');
+    await box.getByRole('button',{name:'분석보고서 보기'}).click();
+    await expect(result).toContainText('고객사 공식 고객사 A · 유형 재취업지원서비스');
+  });
+
   test('compound candidate selection matches analysis, breakdowns and safe printing',async({page})=>{
     const {h,a,project}=analysisFixture();await open(page,h);await login(page);
     await sec(page).getByRole('button',{name:'조건별 통합 분석',exact:true}).click();
@@ -437,7 +617,7 @@ test.describe('admin aggregate screen',()=>{
     await box.getByRole('radio',{name:/직접 선택한 내담자만 분석/}).check();
     await expect(box.locator('[data-analysis-person]')).toHaveCount(3);
     await expect(box.getByText('테스트 3',{exact:true})).toBeVisible();
-    await expect(box.locator('[data-analysis-person]').first()).toHaveAttribute('aria-label','테스트 3 선택');
+    await expect(box.locator('[data-analysis-person]').first()).toHaveAttribute('aria-label',/^테스트 3 선택 \(/);
     await checkFilter(box,'companyIds',a);await checkFilter(box,'projectIds',project);
     await checkFilter(box,'projectTypes','reemployment');await checkFilter(box,'industries','금융');
     await field('basis').selectOption('project');await field('startDate').fill('2026-01-01');await field('startDate').press('Tab');
@@ -500,7 +680,7 @@ test.describe('admin aggregate screen',()=>{
     await expect(box.getByRole('button',{name:'통합보고서 9종 인쇄'})).toBeDisabled();
     await box.getByRole('radio',{name:/직접 선택한 내담자만 분석/}).check();
     await expect(box.locator('[data-analysis-person]')).toHaveCount(1);
-    await expect(box.locator('[data-analysis-person]').first()).toHaveAttribute('aria-label','테스트 3 선택');
+    await expect(box.locator('[data-analysis-person]').first()).toHaveAttribute('aria-label',/^테스트 3 선택 \(/);
   });
 
   // 5-G: 130 people cross the 100-row server page and span six 25-row screen pages.
@@ -524,7 +704,7 @@ test.describe('admin aggregate screen',()=>{
     await expect(people).toHaveCount(0);
     await box.getByRole('radio',{name:/직접 선택한 내담자만 분석/}).check();
     await expect(people).toHaveCount(25);
-    await expect(people.first()).toHaveAttribute('aria-label','테스트 130 선택');
+    await expect(people.first()).toHaveAttribute('aria-label',/^테스트 130 선택 \(/);
     await box.getByRole('checkbox',{name:'테스트 130 선택'}).check();
     const next=box.getByRole('button',{name:'다음 후보'});
     for(let i=0;i<5;i++)await next.click();
@@ -751,7 +931,7 @@ test.describe('admin aggregate screen',()=>{
     const box=page.locator('.admin-company-view [data-analysis-workspace]');
     await box.getByRole('radio',{name:/직접 선택한 내담자만 분석/}).check();
     await expect(box.locator('[data-analysis-person]')).toHaveCount(1);
-    await expect(box.locator('[data-analysis-person]').first()).toHaveAttribute('aria-label','테스트 3 선택');
+    await expect(box.locator('[data-analysis-person]').first()).toHaveAttribute('aria-label',/^테스트 3 선택 \(/);
     await box.getByRole('radio',{name:/필터 결과 전체 분석/}).check();
     await box.getByRole('button',{name:'분석보고서 보기'}).click();
     await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 1명');

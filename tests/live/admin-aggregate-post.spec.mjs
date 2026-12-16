@@ -312,6 +312,41 @@ test('candidate view lists only scoped, filtered people with names and pre submi
   expect(fixed.data.projects.map(p => p.id)).toEqual([pa]);
 });
 
+test('D6-07 candidate rows add only official company and project IDs to tell same names apart, inside the organization', async () => {
+  const h = seed();
+  h.state.tables.participants.find(p => p.id === p3).project_id = null;
+  h.state.tables.participants.find(p => p.id === p4).company_id = null;
+  const all = await post(h, {}, '?view=candidates');
+  const rows = Object.fromEntries(all.data.candidates.map(c => [c.id, c]));
+  // Every row has the same five keys: no phone, answers, legacy company name or organization.
+  expect(all.data.candidates.every(c => Object.keys(c).sort().join() === 'companyId,id,name,projectId,submittedAt')).toBe(true);
+  expect(rows[p1]).toEqual({id:p1, name:'개인 원문', submittedAt:midnight, companyId:a, projectId:pa});
+  expect(rows[p2]).toMatchObject({companyId:b, projectId:pb});
+  expect(rows[p3]).toMatchObject({companyId:b, projectId:null});
+  expect(rows[p4].companyId).toBeNull();
+  // The IDs resolve only against the catalogs of the same response, which hold this organization's rows only.
+  expect(all.data.companies.map(c => c.id).sort()).toEqual([a,b].sort());
+  expect(rows[foreign]).toBeUndefined();
+  for (const word of ['01012341234','기존 기업명','other-org',foreignCompany,foreignProject]) expect(JSON.stringify(all.data)).not.toContain(word);
+  const fixed = await post(h, {}, `?companyId=${b}&view=candidates`);
+  expect(fixed.data.candidates.every(c => c.companyId === b)).toBe(true);
+  expect(fixed.data.projects.every(p => p.company_id === b)).toBe(true);
+});
+
+test('PERF-02 the 64 KiB body limit refuses an oversized ID list before any read; the filter-only request of the same population is not limited', async () => {
+  const h = seed();
+  const many = Array.from({length:1700}, (_v, i) => key(5, 0x1000 + i));
+  expect(JSON.stringify({participantIds:many}).length).toBeGreaterThan(64 * 1024);
+  h.state.reads.length = 0;
+  expect(await post(h, {participantIds:many})).toMatchObject({status:400, data:{error:'INVALID_REQUEST'}});
+  expect(h.state.reads.some(read => ['participants','assessments','client_projects'].includes(read.table))).toBe(false);
+  // Just under the limit is accepted (and then checked against the organization as before).
+  const fits = many.slice(0, 1679);
+  expect(JSON.stringify({participantIds:fits}).length).toBeLessThanOrEqual(64 * 1024);
+  expect((await post(h, {participantIds:fits})).status).toBe(403);
+  expect((await post(h, {})).data.targetCount).toBe(7);
+});
+
 test('candidate view keeps roles and request shape closed', async () => {
   const h = seed();
   h.state.tables.user_profiles.push({user_id:'manager-user',organization_id:ids.org,role:'company_manager'});

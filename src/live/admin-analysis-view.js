@@ -48,6 +48,11 @@ function filterText(s){
   const parts=filterKeys.flatMap((key,i)=>s.fields[key]?.length?[`${labels[i]} ${s.fields[key].map(id=>catalog[key].find(([value])=>value===id)?.[1]??id).join(', ')}`]:[]);
   const {startDate,endDate,basis}=s.fields;
   if(startDate||endDate)parts.push(`${bases.find(([code])=>code===(basis||'pre'))[1]} ${startDate||'?'}~${endDate||'?'} (한국시간)`);
+  // UX-01: a customer workspace is fixed to that customer, so its summary names the customer instead of the whole organization.
+  if(s.companyId){
+    const scope=`고객사 ${s.companies.find(x=>x.id===s.companyId)?.name??s.data?.companyName??'선택 고객사'}`;
+    return parts.length?[scope,...parts].join(' · '):`${scope} 전체 (추가 조건 없음)`;
+  }
   return parts.length?parts.join(' · '):'조건 없음 (조직 전체)';
 }
 function projectOptions(s,catalog){
@@ -79,10 +84,47 @@ function filterDropdown(s,key,entries,conflicts=[]){
   </div>`;
 }
 
-const modeText=s=>s.onlySelected?`선택 내담자 ${s.selected.size}명`:'필터에 해당하는 전체 내담자';
+const allSelected=s=>!!s.candidates?.length&&s.selected.size===s.candidates.length&&s.candidates.every(p=>s.selected.has(p.id));
+const modeText=s=>s.onlySelected?`선택 내담자 ${s.selected.size}명${allSelected(s)?' (조건 결과 전체)':''}`:'필터에 해당하는 전체 내담자';
 function conditionText(s){return `${filterText(s)} · ${modeText(s)}`}
+
+// PERF-02: the server reads at most 64 KiB of request body. A direct selection that would not fit is never split into
+// several requests (their averages cannot be combined): selecting every candidate is sent as the equivalent filter-only
+// request, and any other oversized selection is refused before sending.
+const REQUEST_LIMIT=64*1024;
+const bodyBytes=body=>new TextEncoder().encode(JSON.stringify(body)).length;
+function requestBody(s){
+  const body=criteria(s);
+  if(s.fields.comparisonAxis)body.comparisonAxis=s.fields.comparisonAxis;
+  if(s.fields.trendGranularity){if(!body.period)throw Error('성과 추이를 보려면 기간을 입력해 주세요.');body.trendGranularity=s.fields.trendGranularity}
+  if(!s.onlySelected)return body;
+  const withIds={...body,participantIds:[...s.selected]};
+  if(bodyBytes(withIds)<=REQUEST_LIMIT)return withIds;
+  if(allSelected(s))return body;
+  throw Error(selectionLimitText(s,body));
+}
+function selectionLimitText(s,body){
+  const max=Math.max(0,Math.floor((REQUEST_LIMIT-bodyBytes({...body,participantIds:[]})+1)/39));
+  return `직접 선택 ${s.selected.size}명은 한 번에 보낼 수 있는 범위(약 ${max.toLocaleString('ko-KR')}명)를 넘습니다. 조건 결과 전체를 선택하거나 조건을 좁혀 다시 선택해 주세요.`;
+}
+function selectionOverLimit(s){
+  if(!s.onlySelected||!s.candidates||allSelected(s))return '';
+  try{const body=requestBody({...s,onlySelected:false});return bodyBytes({...body,participantIds:[...s.selected]})>REQUEST_LIMIT?selectionLimitText(s,body):''}catch{return ''}
+}
+
+// UX-02: official customer and project names from the same candidate response tell people with the same name apart.
+function labelCandidates(rows,companies,projects){
+  const companyNames=new Map(companies.map(x=>[x.id,x.name])), projectRows=new Map(projects.map(x=>[x.id,x]));
+  return rows.map(p=>{
+    const project=projectRows.get(p.projectId);
+    return {...p,
+      companyLabel:p.companyId===undefined?'—':companyNames.get(p.companyId)??'고객사 미분류',
+      projectLabel:p.projectId===undefined?'—':project&&project.company_id===p.companyId?project.name:'프로젝트 미분류'};
+  });
+}
 function listing(s){
-  const query=(s.search||'').trim().toLowerCase(), matches=query?s.candidates.filter(p=>p.name.toLowerCase().includes(query)):s.candidates, pageSize=25;
+  const query=(s.search||'').trim().toLowerCase(), pageSize=25;
+  const matches=query?s.candidates.filter(p=>[p.name,p.companyLabel,p.projectLabel].some(text=>String(text??'').toLowerCase().includes(query))):s.candidates;
   const last=Math.max(0,Math.ceil(matches.length/pageSize)-1);s.page=Math.min(s.page,last);
   return {matches,rows:matches.slice(s.page*pageSize,(s.page+1)*pageSize),hasNext:s.page<last};
 }
@@ -92,7 +134,7 @@ function targetView(s){
   const state=loaded
     ?`<span>후보 ${count}명${s.onlySelected?` · 선택 ${s.selected.size}명`:''}</span><strong data-analysis-target-count>이번 분석 대상: ${target}명</strong>`
     :s.needsCandidates
-      ?'<span class="hintline" data-analysis-refresh-needed>조건이 변경되었습니다. 분석보고서 보기를 누르면 새 조건으로 조회합니다.</span>'
+      ?`<span class="hintline" data-analysis-refresh-needed>${s.targetsChanged?'분석 대상이 후보와 달라 후보를 다시 조회해야 합니다. 분석보고서 보기를 누르면 다시 조회합니다.':'조건이 변경되었습니다. 분석보고서 보기를 누르면 새 조건으로 조회합니다.'}</span>`
       :`<span class="hintline">${s.busy?'후보를 조회하고 있습니다.':'후보를 불러오지 못했습니다. 분석보고서 보기를 누르면 다시 조회합니다.'}</span>`;
   const reload=!loaded&&s.onlySelected&&!s.busy?'<button type="button" class="btn ghost sm" data-analysis-action="candidates">후보 다시 조회</button>':'';
   const heading=`<div class="admin-analysis-target" role="group" aria-labelledby="analysis-targets" data-analysis-mode>
@@ -102,13 +144,16 @@ function targetView(s){
     ${state}${reload}</div>
     ${loaded&&count===0?'<p class="hintline">해당 조건의 후보가 없습니다.</p>':loaded&&s.onlySelected&&target===0?'<p class="hintline">내담자를 선택하지 않으면 분석 대상은 0명입니다.</p>':''}`;
   if(!s.onlySelected||!loaded||!count)return heading;
-  const {matches,rows,hasNext}=listing(s);
+  const {matches,rows,hasNext}=listing(s), over=selectionOverLimit(s);
   return `${heading}
-    <div class="admin-form-toolbar"><label>이름 검색 <input class="in" type="search" value="${esc(s.search)}" data-analysis-search placeholder="이름 입력 후 Enter"></label>
+    ${over?`<p class="notice-s" data-analysis-selection-limit>${esc(over)}</p>`:''}
+    <div class="admin-form-toolbar"><label>이름·고객사·프로젝트 검색 <input class="in" type="search" value="${esc(s.search)}" data-analysis-search placeholder="입력 후 Enter"></label>
       <div class="acts"><button type="button" class="btn ghost sm" data-analysis-action="page-select" ${rows.length?'':'disabled'}>현재 페이지 전체 선택</button>
-      <button type="button" class="btn ghost sm" data-analysis-action="page-clear" ${rows.length?'':'disabled'}>현재 페이지 선택 해제</button></div></div>
+      <button type="button" class="btn ghost sm" data-analysis-action="page-clear" ${rows.length?'':'disabled'}>현재 페이지 선택 해제</button>
+      <button type="button" class="btn ghost sm" data-analysis-action="all-select" ${allSelected(s)?'disabled':''}>조건 결과 전체 선택 (${count}명)</button>
+      <button type="button" class="btn ghost sm" data-analysis-action="all-clear" ${s.selected.size?'':'disabled'}>선택 전체 해제</button></div></div>
     ${s.search.trim()?`<p class="hintline" data-analysis-search-count>검색 결과 ${matches.length}명 (선택은 검색과 관계없이 유지됩니다)</p>`:''}
-    ${rows.length?`<div class="scroll admin-table-scroll" tabindex="0" role="region" aria-label="분석 후보 목록"><table class="t"><thead><tr><th>선택</th><th>내담자</th><th>사전 제출일 (한국시간)</th></tr></thead><tbody>${rows.map(p=>`<tr><td><input type="checkbox" data-analysis-person="${esc(p.id)}" aria-label="${esc(p.name)} 선택" ${s.selected.has(p.id)?'checked':''}></td><td>${esc(p.name)}</td><td>${submittedDate(p.submittedAt)}</td></tr>`).join('')}</tbody></table></div>`:'<p>이름 검색과 일치하는 후보가 없습니다.</p>'}
+    ${rows.length?`<div class="scroll admin-table-scroll" tabindex="0" role="region" aria-label="분석 후보 목록"><table class="t"><thead><tr><th>선택</th><th>내담자</th><th>공식 고객사</th><th>프로젝트</th><th>사전 제출일 (한국시간)</th></tr></thead><tbody>${rows.map(p=>`<tr><td><input type="checkbox" data-analysis-person="${esc(p.id)}" aria-label="${esc(`${p.name} 선택 (${p.companyLabel} · ${p.projectLabel})`)}" ${s.selected.has(p.id)?'checked':''}></td><td>${esc(p.name)}</td><td>${esc(p.companyLabel)}</td><td>${esc(p.projectLabel)}</td><td>${submittedDate(p.submittedAt)}</td></tr>`).join('')}</tbody></table></div>`:'<p>검색과 일치하는 후보가 없습니다.</p>'}
     <div class="acts"><button type="button" class="btn ghost" data-analysis-action="prev" ${s.page?'':'disabled'}>이전 후보</button><button type="button" class="btn ghost" data-analysis-action="next" ${hasNext?'':'disabled'}>다음 후보</button></div>`;
 }
 
@@ -139,16 +184,18 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
   let state=null,closeTimer=0;
   const stopClose=()=>{clearTimeout(closeTimer);closeTimer=0};
   function invalidate(s){s.run++;s.data=null;s.busy=false;s.message='';clearPrint()}
-  function invalidateCandidates(s){s.needsCandidates=true;s.candidates=null;s.selected.clear();s.page=0}
+  function invalidateCandidates(s,targetsChanged=false){s.needsCandidates=true;s.targetsChanged=targetsChanged;s.candidates=null;s.selected.clear();s.page=0}
   async function candidates(s){
     invalidate(s);s.candidates=null;s.selected.clear();s.page=0;s.busy=true;const run=s.run;repaint();
     try{
       const filters=criteria(s), d=await api.adminAnalysis(filters,s.companyId,true);
       if(state!==s||s.run!==run)return;
       const namedRows=rows=>Array.isArray(rows)&&rows.every(row=>row&&typeof row.id==='string'&&typeof row.name==='string');
-      if(d.companyId!==s.companyId||!matchesFilters(d.filters,filters)||![d.candidates,d.companies,d.projects].every(namedRows))throw Error('분석 후보 응답을 확인하지 못했습니다.');
-      s.companies=d.companies;s.projects=d.projects;s.candidates=latestSubmissions(d.candidates);
-      s.needsCandidates=false;
+      const optionalId=value=>value===undefined||value===null||typeof value==='string';
+      if(d.companyId!==s.companyId||!matchesFilters(d.filters,filters)||![d.candidates,d.companies,d.projects].every(namedRows)||
+        !d.candidates.every(row=>optionalId(row.companyId)&&optionalId(row.projectId)))throw Error('분석 후보 응답을 확인하지 못했습니다.');
+      s.companies=d.companies;s.projects=d.projects;s.candidates=labelCandidates(latestSubmissions(d.candidates),d.companies,d.projects);
+      s.needsCandidates=false;s.targetsChanged=false;
     }catch(error){if(state===s&&s.run===run)s.message=error.message}
     finally{if(state===s&&s.run===run){s.busy=false;repaint()}}
   }
@@ -156,11 +203,14 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
     if(!s.candidates)return;
     invalidate(s);s.busy=true;const run=s.run;repaint();
     try{
-      const body=criteria(s);
-      if(s.onlySelected)body.participantIds=[...s.selected];
-      if(s.fields.comparisonAxis)body.comparisonAxis=s.fields.comparisonAxis;
-      if(s.fields.trendGranularity){if(!body.period)throw Error('성과 추이를 보려면 기간을 입력해 주세요.');body.trendGranularity=s.fields.trendGranularity}
-      const d=await api.adminAnalysis(body,s.companyId);
+      const body=requestBody(s);
+      let d;
+      try{d=await api.adminAnalysis(body,s.companyId)}
+      catch(error){
+        // A selected person who left the permitted scope is refused as a whole; the candidates are stale, so the next run reloads them.
+        if(error.status===403&&s.onlySelected&&state===s&&s.run===run){invalidateCandidates(s,true);throw Error(`${error.message} 선택한 내담자가 바뀌었을 수 있어 직접 선택을 비웠습니다. 분석보고서 보기를 누르면 후보를 다시 조회합니다.`)}
+        throw error;
+      }
       if(state!==s||s.run!==run)return;
       const valid=s.companyId?validCompanyAggregate(d,s.companyId):d?.scope==='organization'&&validAggregate(d);
       const groups=d?.comparison?.groups??[], buckets=d?.trend?.buckets??[];
@@ -168,7 +218,13 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
         (d.trend&&(!body.period||d.trend.basis!==body.period.basis||d.trend.startDate!==body.period.startDate||d.trend.endDate!==body.period.endDate))||
         !Number.isInteger(d.targetCount)||d.targetCount<0||!Array.isArray(groups)||!Array.isArray(buckets)||
         ![...groups,...buckets].every(row=>validAggregate({...d,...row,scope:'organization'})))throw Error('분석 조건과 일치하는 응답을 확인하지 못했습니다.');
-      if(d.targetCount!==(s.onlySelected?s.selected.size:s.candidates.length))throw Error('분석 대상이 바뀌었습니다. 후보를 다시 조회해 주세요.');
+      const expected=s.onlySelected?s.selected.size:s.candidates.length;
+      if(d.targetCount!==expected){
+        // The stored population moved after the lookup. Show nothing from this response, drop the stale candidates and any direct
+        // selection (never adjusted silently), and let the next run reload them.
+        const direct=s.onlySelected;invalidateCandidates(s,true);
+        throw Error(`서버의 분석 대상 ${d.targetCount}명이 조회한 ${direct?'선택':'후보'} ${expected}명과 달라 결과를 표시하지 않았습니다. 분석보고서 보기를 누르면 후보를 다시 조회합니다.${direct?' 직접 선택은 새 후보 목록에서 다시 선택해 주세요.':''}`);
+      }
       s.data=d;s.detail='all';s.tab='r1';
     }catch(error){if(state===s&&s.run===run)s.message=error.message}
     finally{if(state===s&&s.run===run){s.busy=false;repaint()}}
@@ -178,9 +234,10 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
   async function run(s){
     if(s.busy)return;
     if(!s.candidates||s.needsCandidates){
+      const changed=s.targetsChanged;
       await candidates(s);
       if(state!==s||!s.candidates||s.message)return;
-      if(s.onlySelected){s.message='조건이 바뀌어 후보를 다시 불러왔습니다. 직접 선택할 내담자를 확인한 뒤 분석보고서 보기를 눌러 주세요.';repaint();return}
+      if(s.onlySelected){s.message=`${changed?'분석 대상이 바뀌어':'조건이 바뀌어'} 후보를 다시 불러왔습니다. 직접 선택할 내담자를 확인한 뒤 분석보고서 보기를 눌러 주세요.`;repaint();return}
     }
     await analyze(s);
   }
@@ -276,6 +333,12 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
         if(!s.candidates||s.busy)return;
         for(const p of listing(s).rows)action==='page-select'?s.selected.add(p.id):s.selected.delete(p.id);
         if(action==='page-select')s.onlySelected=true;
+        invalidate(s);repaint();
+      }
+      else if(action==='all-select'||action==='all-clear'){
+        if(!s.candidates||s.busy)return;
+        if(action==='all-select'){for(const p of s.candidates)s.selected.add(p.id);s.onlySelected=true}
+        else s.selected.clear();
         invalidate(s);repaint();
       }
       else if(action==='print'&&s.data&&!s.busy)print({...s.data,analysisLabel:'조건 적용 통합 결과',analysisConditions:conditionText(s)});

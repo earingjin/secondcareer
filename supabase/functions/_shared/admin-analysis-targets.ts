@@ -126,8 +126,9 @@ export async function loadAnalysisTargets(admin: any, organizationId: string, {
   const participants: Participant[] = [];
   const participantGroups = participantIds && company === null ? chunks([...participantIds].sort()) : [null];
   const needsCompanyNames = includeLegacyCompanies || company !== null;
-  const needsCompanyIds = companyIds || needsProject || comparisonAxis === 'company';
-  const participantColumns = `id${includeCandidates ? ',display_name' : ''}${needsCompanyNames ? ',company_name' : ''}${needsCompanyIds ? ',company_id' : ''}${needsProject ? ',project_id' : ''}`;
+  // Candidate rows carry the official company and project IDs so people with the same name can be told apart (D6-07).
+  const needsCompanyIds = companyIds || needsProject || comparisonAxis === 'company' || includeCandidates;
+  const participantColumns = `id${includeCandidates ? ',display_name' : ''}${needsCompanyNames ? ',company_name' : ''}${needsCompanyIds ? ',company_id' : ''}${needsProject || includeCandidates ? ',project_id' : ''}`;
   for (const group of participantGroups) {
     const rows = await readAll(() => {
       const query = admin.from('participants').select(participantColumns).eq('organization_id', organizationId);
@@ -218,7 +219,8 @@ export async function loadAnalysisTargets(admin: any, organizationId: string, {
   };
   const candidateRows = includeCandidates ? candidates.filter(p => selected.has(p.id)).map(p => {
     const row = pre.get(p.id);
-    return {id:p.id, name:p.display_name || '이름 미등록', submittedAt:row?.status === 'submitted' ? row.submitted_at ?? null : null};
+    return {id:p.id, name:p.display_name || '이름 미등록', submittedAt:row?.status === 'submitted' ? row.submitted_at ?? null : null,
+      companyId:p.company_id ?? null, projectId:p.project_id ?? null};
   }) : undefined;
   return {ids, companies, pre, post, appliedFilters, comparison, trend, candidateRows};
 }
