@@ -231,16 +231,77 @@ export function adminAggregateView({data,loading=false,message='',tab='r1',compa
 // REQ-A-016: the whole report for printing or saving as PDF. It takes the same checked server
 // response the screen shows and renders all nine analyses with the screen renderers, whatever tab
 // is open; nothing is recalculated. organizationName is shown only when the server provided it.
-// 6-A: executed group comparison / period trend summary tables (server figures only, no buttons or names of people).
-const summaryLabel=x=>x.label??`${x.key} (${x.startDate}~${x.endDate})`;
-function summaryTable(title,rows,kind){
+export const comparisonAxes=[['company','고객사'],['project','프로젝트'],['projectType','프로젝트 유형'],['industry','업종']];
+export const trendTitle=trend=>trend?.granularity==='custom'?'사용자 지정 기간 비교':'기간별 성과 추이';
+export const trendOverlap=trend=>trend?.membership==='project_overlap'
+  ?`<p class="hintline">사업기간이 여러 구간에 걸친 내담자 ${trend.overlapTargetCount}명은 해당 구간마다 포함됩니다.</p>`:'';
+
+export function breakdownLabel(row){
+  if(!row.startDate)return row.label??row.key;
+  const dates=`${row.startDate}~${row.endDate}`;
+  return row.label?.endsWith(dates)?row.label:`${row.label??row.key} (${dates})`;
+}
+
+// Use the server's r1 figures for both formats. Normalize only the length of bars, with
+// a single scale per breakdown, even when its chart spans multiple pages.
+function breakdownCharts(rows,kind,title){
+  const {scoreMax,rateMax}=rows.reduce((scales,row)=>{
+    const r=row.analyses.r1;
+    if(r){scales.scoreMax=Math.max(scales.scoreMax,r.totalMax);scales.rateMax=Math.max(scales.rateMax,Math.abs(r.total.rate))}
+    return scales;
+  },{scoreMax:1,rateMax:1});
+  const charts=[];
+  const text=(x,y,value,fill='var(--ink)',size=13)=>`<text x="${x}" y="${y}" fill="${fill}" font-size="${size}">${esc(value)}</text>`;
+  const bar=(x,y,w,fill)=>`<rect x="${x}" y="${y}" width="${w}" height="8" rx="3" fill="${fill}"/>`;
+  const perChart=5;
+  for(let start=0;start<rows.length;start+=perChart){
+    const page=rows.slice(start,start+perChart), height=34+page.length*57;
+    const labels=page.map(row=>{
+      const t=row.analyses.r1?.total;
+      return `${breakdownLabel(row)}, 대상 ${row.targetCount}명, 대응 ${row.population.n}명${t?`, 사전 ${t.pre}점, 사후 ${t.post}점, 변화율 ${sgn(t.rate)}%`:', 사전·사후 대응 자료 없음'}`;
+    });
+    const items=page.map((row,i)=>{
+      const y=40+i*57,t=row.analyses.r1?.total, name=[...String(row.label??row.key??'미분류')];
+      const label=name.length>25?name.slice(0,24).join('')+'…':name.join('');
+      const counts=`대상 ${row.targetCount}명 · 대응 ${row.population.n}명`;
+      const group=text(16,y+6,label)+text(16,y+26,counts,'var(--ink-soft)',12);
+      if(!t)return group+text(365,y+17,'사전·사후 대응 자료 없음','var(--ink-soft)');
+      const baseline=755,width=t.rate/rateMax*84;
+      return group+bar(365,y-3,176*t.pre/scoreMax,'var(--pre)')+text(548,y+6,'사전 '+t.pre)+
+        bar(365,y+17,176*t.post/scoreMax,'var(--post)')+text(548,y+26,'사후 '+t.post)+
+        `<line x1="${baseline}" x2="${baseline}" y1="${y-2}" y2="${y+28}" stroke="var(--line)" stroke-width="2"/>`+
+        bar(baseline+Math.min(width,0),y+9,Math.abs(width),width<0?'var(--coral-deep)':'var(--mint-deep)')+
+        text(851,y+17,sgn(t.rate)+'%');
+    }).join('');
+    charts.push(`<div class="scroll admin-breakdown-chart"><svg viewBox="0 0 925 ${height}" width="925" height="${height}" role="img" data-breakdown-chart="${kind}" aria-label="${esc(title+' 차트 · '+labels.join(' / '))}">
+      ${text(16,21,'대상', 'var(--ink-soft)')}
+      ${text(365,21,scoreMax>1?`사전·사후 평균 합계 (${scoreMax}점)`:'사전·사후 평균 합계','var(--ink-soft)')}
+      ${text(706,21,'변화율 (%)','var(--ink-soft)')}
+      ${items}
+    </svg></div>`);
+  }
+  return charts.join('');
+}
+
+// 6-A and 6-D1-3: print/PPT reuse the same breakdown chart and summary markup as
+// the screen. The screen can additionally open one group's or period's nine analyses.
+export function breakdownSummary(title,rows,kind,{axis,detail}={}){
   if(!Array.isArray(rows))return '';
-  return `<h3>${title}</h3>${rows.length?`<table class="t" data-aggp-summary-table="${kind}"><thead><tr><th>대상</th><th>기준 인원 (8번 유효 사전진단 / 사전·사후 대응 / 만족도)</th><th>사전 합계</th><th>사후 합계</th><th>변화율</th></tr></thead><tbody>${rows.map(row=>{const t=row.analyses?.r1?.total;return `<tr><td>${esc(summaryLabel(row))}</td><td>${row.prePopulation.n} / ${row.population.n} / ${row.population.satN}명</td>${t?`<td>${t.pre}</td><td>${t.post}</td><td>${t.rate}%</td>`:`<td colspan="3">${row.status==='no_data'?'자료 없음':'대응 자료 없음'}</td>`}</tr>`}).join('')}</tbody></table>`:'<p>자료 없음</p>'}`;
+  if(!rows.length)return `<h3>${title}</h3><p>자료 없음</p>`;
+  const axisName=comparisonAxes.find(([key])=>key===axis)?.[1];
+  const chartTitle=axisName?axisName+' 비교':title;
+  const chart=breakdownCharts(rows,kind,chartTitle);
+  const table=`<table class="t" ${detail===undefined?'data-aggp-summary-table':'data-analysis-summary-table'}="${kind}"><thead><tr><th>대상</th><th>분석 대상</th><th>기준 인원 (8번 유효 사전진단 / 사전·사후 대응 / 만족도)</th><th>사전 합계</th><th>사후 합계</th><th>변화율</th></tr></thead><tbody>${rows.map((row,i)=>{
+    const t=row.analyses.r1?.total,label=esc(breakdownLabel(row)),key=`${kind}:${i}`;
+    const heading=detail===undefined?label:`<button type="button" class="btn ghost sm" data-analysis-detail="${key}" aria-pressed="${detail===key}">${label}</button>`;
+    return `<tr><td>${heading}</td><td>${row.targetCount}명</td><td>${row.prePopulation.n} / ${row.population.n} / ${row.population.satN}명</td>${t?`<td>${t.pre}</td><td>${t.post}</td><td>${t.rate}%</td>`:`<td colspan="3">${row.status==='no_data'?'자료 없음':'대응 자료 없음'}</td>`}</tr>`;
+  }).join('')}</tbody></table>`;
+  return `<h3>${title}</h3>${axisName?`<p class="hintline">비교 기준 · ${esc(axisName)}</p>`:''}${legend2('사전 평균','사후 평균')}${chart}${detail===undefined?table:`<div class="scroll">${table}</div>`}`;
 }
 function summaryView(data){
   const groups=data.comparison?.groups,buckets=data.trend?.buckets;
   if(!Array.isArray(groups)&&!Array.isArray(buckets))return '';
-  return `<div class="aggp-summary" data-aggp-summary><h2>집단 비교·기간별 추이 요약</h2>${summaryTable('집단 비교',groups,'comparison')}${data.trend?.membership==='project_overlap'?`<p class="hintline">사업기간이 여러 구간에 걸친 내담자 ${data.trend.overlapTargetCount}명은 해당 구간마다 포함됩니다.</p>`:''}${summaryTable('기간별 성과 추이',buckets,'trend')}</div>`;
+  return `<div class="aggp-summary" data-aggp-summary><h2>집단 비교·기간별 추이 요약</h2>${breakdownSummary('집단 비교',groups,'comparison',{axis:data.comparison?.axis})}${trendOverlap(data.trend)}${breakdownSummary(trendTitle(data.trend),buckets,'trend')}</div>`;
 }
 export function adminAggregatePrintView(data,{organizationName=''}={}){
   const p=data.population,org=typeof organizationName==='string'&&organizationName.trim()?esc(organizationName.trim()):'관리자 계정의 소속 조직 (조직명 정보 없음)';

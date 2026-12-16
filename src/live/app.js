@@ -1108,18 +1108,29 @@ $('#app').addEventListener('keydown',event=>{
   event.preventDefault();
   adminAnalysis.closeFilter(picker.closest('[data-analysis-workspace]'),true);
 });
-$('#app').addEventListener('change',event=>{
-  const input=event.target.closest('[data-analysis-field], [data-analysis-person], [data-analysis-selection], [data-analysis-search]');
-  if(!input||profile?.role!=='admin'||busy||mustChangePassword)return;
+function changeAnalysisField(input){
   const scrollTop=input.closest('.admin-analysis-picker-list')?.scrollTop;
+  const selection=input.matches('[data-analysis-field="label"]')?[input.selectionStart,input.selectionEnd]:null;
   adminAnalysis.change(input);
   const key=['analysisField','analysisPerson','analysisSelection','analysisSearch'].find(k=>k in input.dataset);
   const replacements=$('#app').querySelectorAll('[data-analysis-field], [data-analysis-person], [data-analysis-selection], [data-analysis-search]');
-  const replacement=[...replacements].find(el=>el.dataset[key]===input.dataset[key]&&(key!=='analysisField'||el.value===input.value));
+  const replacement=[...replacements].find(el=>el.dataset[key]===input.dataset[key]&&el.dataset.analysisPeriod===input.dataset.analysisPeriod&&
+    (key!=='analysisField'||el.value===input.value));
   const list=replacement?.closest('.admin-analysis-picker-list');
   if(list&&scrollTop!==undefined)list.scrollTop=scrollTop;
   replacement?.focus({preventScroll:true});
+  if(selection)replacement?.setSelectionRange(...selection);
+}
+const canChangeAnalysis=()=>profile?.role==='admin'&&!busy&&!mustChangePassword;
+$('#app').addEventListener('change',event=>{
+  const input=event.target.closest('[data-analysis-field], [data-analysis-person], [data-analysis-selection], [data-analysis-search]');
+  if(input&&!input.matches('[data-analysis-field="label"]')&&canChangeAnalysis())changeAnalysisField(input);
 });
+for(const eventType of ['input','compositionend']){
+  $('#app').addEventListener(eventType,event=>{
+    if(!event.isComposing&&event.target.matches('[data-analysis-field="label"]')&&canChangeAnalysis())changeAnalysisField(event.target);
+  });
+}
 $('#app').addEventListener('click',event=>{
   const button=event.target.closest('[data-admin-aggregate="load"]');
   if(button&&adminScope==='company'&&selectedAdminCompany&&adminCompanyTab==='aggregate'){if(!button.disabled&&!busy)void loadCompanyAggregate();return}

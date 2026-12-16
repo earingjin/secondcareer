@@ -2,10 +2,10 @@ import {APIError, failure, headers, readBody, respond} from '../_shared/registra
 import {authenticateAdmin, readAll} from '../_shared/admin-access.ts';
 import {idSetDigest, loadAnalysisTargets, type AnalysisFilters, type ComparisonAxis} from '../_shared/admin-analysis-targets.ts';
 import {readOfficialCompanies} from '../_shared/official-companies.ts';
-import type {TrendGranularity} from '../_shared/admin-analysis-periods.ts';
+import {parseTrendPeriods, type TrendGranularity, type PeriodBasis} from '../_shared/admin-analysis-periods.ts';
 import {loadAggregateReport} from '../_shared/admin-aggregate.ts';
 
-const FILTER_KEYS = ['companyIds', 'projectIds', 'projectTypes', 'industries', 'participantIds', 'period', 'comparisonAxis', 'trendGranularity'];
+const FILTER_KEYS = ['companyIds', 'projectIds', 'projectTypes', 'industries', 'participantIds', 'period', 'comparisonAxis', 'trendGranularity', 'trendPeriods', 'trendBasis'];
 const PERIOD_KEYS = ['startDate', 'endDate', 'basis'];
 const FILTER_BODY_LIMIT = 64 * 1024;
 
@@ -32,18 +32,28 @@ function requestedPeriod(value: unknown): AnalysisFilters['period'] {
   return {startDate, endDate, basis};
 }
 
-async function readAnalysisRequest(req: Request): Promise<{filters: AnalysisFilters; comparisonAxis?: ComparisonAxis; trendGranularity?: TrendGranularity}> {
+async function readAnalysisRequest(req: Request, candidateView: boolean): Promise<{filters: AnalysisFilters; comparisonAxis?: ComparisonAxis; trendGranularity?: TrendGranularity}> {
   if (req.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') throw new APIError('INVALID_REQUEST');
   const body = await readBody(req, FILTER_BODY_LIMIT);
   if (Object.keys(body).some(key => !FILTER_KEYS.includes(key))) throw new APIError('INVALID_REQUEST');
-  const {comparisonAxis, trendGranularity} = body as Record<string, unknown>;
+  const {comparisonAxis, trendGranularity, trendPeriods, trendBasis} = body as Record<string, unknown>;
   if (comparisonAxis !== undefined && comparisonAxis !== 'company' && comparisonAxis !== 'project' &&
       comparisonAxis !== 'projectType' && comparisonAxis !== 'industry') throw new APIError('INVALID_REQUEST');
-  if (trendGranularity !== undefined && trendGranularity !== 'month' && trendGranularity !== 'quarter' && trendGranularity !== 'year') throw new APIError('INVALID_REQUEST');
+  if (trendGranularity !== undefined && trendGranularity !== 'month' && trendGranularity !== 'quarter' &&
+      trendGranularity !== 'year' && trendGranularity !== 'custom') throw new APIError('INVALID_REQUEST');
+  if (trendBasis !== undefined && trendBasis !== 'pre' && trendBasis !== 'post' && trendBasis !== 'project') {
+    throw new APIError('INVALID_REQUEST');
+  }
+  if (trendPeriods === undefined ? (trendBasis !== undefined || trendGranularity === 'custom')
+      : (body.period !== undefined || (candidateView ? trendGranularity !== undefined : trendGranularity !== 'custom'))) {
+    throw new APIError('INVALID_REQUEST');
+  }
+  const basis: PeriodBasis = trendBasis ?? 'pre';
   return {
     comparisonAxis, trendGranularity,
     filters: {companyIds: nullableStringList(body.companyIds), projectIds: stringList(body.projectIds), projectTypes: stringList(body.projectTypes),
-      industries: nullableStringList(body.industries), participantIds: stringList(body.participantIds), period: requestedPeriod(body.period)},
+      industries: nullableStringList(body.industries), participantIds: stringList(body.participantIds), period: requestedPeriod(body.period),
+      ...(trendPeriods !== undefined && {trendPeriods:parseTrendPeriods(trendPeriods,basis), trendBasis:basis})},
   };
 }
 
@@ -56,7 +66,7 @@ export async function handleAdminAggregate(req: Request) {
     const {profile, admin, params} = await authenticateAdmin(req, isPost ? ['companyId','view'] : ['companyId']);
     const candidateView = params.get('view') === 'candidates';
     if (params.has('view') && !candidateView) throw new APIError('INVALID_REQUEST');
-    const analysisRequest = isPost ? await readAnalysisRequest(req) : undefined;
+    const analysisRequest = isPost ? await readAnalysisRequest(req, candidateView) : undefined;
     let selectedCompany: {id:string,name:string}|null=null;
     if(params.has('companyId')){
       const id=params.get('companyId')!;

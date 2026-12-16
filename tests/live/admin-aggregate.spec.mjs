@@ -224,6 +224,14 @@ test.describe('admin aggregate screen',()=>{
     if(await button.getAttribute('aria-expanded')==='false')await button.click();
   }
 
+  async function addComparisonPeriod(box,startDate,endDate,label=''){
+    await box.getByRole('button',{name:'비교 기간 추가'}).click();
+    const period=box.locator('.admin-trend-period').last();
+    if(label)await period.getByLabel('기간 이름').fill(label);
+    await period.getByLabel('시작일',{exact:true}).fill(startDate);
+    await period.getByLabel('종료일',{exact:true}).fill(endDate);
+  }
+
   function analysisFixture(){
     const h=seed(DATASETS.varied.slice(0,3),{extras:false}), a=crypto.randomUUID(), b=crypto.randomUUID(), project=crypto.randomUUID();
     const t=h.state.tables;
@@ -295,12 +303,11 @@ test.describe('admin aggregate screen',()=>{
     await expect(box.locator('[data-analysis-target-count]')).toHaveText('이번 분석 대상: 1명');
     await expect(box.getByRole('region',{name:'분석 결과'}).locator('[data-analysis-count]')).toContainText('분석 대상 1명');
     await openAdvanced(box);
-    await box.locator('[data-analysis-field="trendGranularity"]').selectOption('month');
-    await expect(box.locator('#analysis-trend-help')).toContainText('유효한 시작일과 종료일');
+    await box.getByRole('button',{name:'비교 기간 추가'}).click();
+    await expect(box.getByRole('status').filter({hasText:'1기간의 시작일과 종료일'})).toBeVisible();
     await expect(box.getByRole('button',{name:'분석보고서 보기'})).toBeDisabled();
-    await box.locator('[data-analysis-field="trendGranularity"]').selectOption('');
+    await box.getByRole('button',{name:'비교 기간 1 삭제'}).click();
     await box.locator('[data-analysis-field="comparisonAxis"]').selectOption('company');
-    await expect(box.locator('[data-analysis-refresh-needed]')).toHaveCount(0);
     await box.getByRole('button',{name:'분석보고서 보기'}).click();
     const result=box.getByRole('region',{name:'분석 결과'});
     await expect(result.locator('[data-analysis-count]')).toContainText('분석 대상 1명');
@@ -422,7 +429,7 @@ test.describe('admin aggregate screen',()=>{
     await expect(box.getByRole('button',{name:'통합보고서 9종 인쇄'})).toBeDisabled();
     // Extra settings open on demand and keep their meaning (그룹별 비교 / 성과 추이 fields of the same request).
     await box.getByRole('button',{name:/추가 분석 설정/}).click();
-    await expect(box.getByLabel('그룹별 비교')).toBeVisible();await expect(box.getByLabel('성과 추이')).toBeVisible();
+    await expect(box.getByLabel('그룹별 비교')).toBeVisible();await expect(box.getByRole('button',{name:'비교 기간 추가'})).toBeVisible();
     await expect(box.getByLabel('비교 축')).toHaveCount(0);
     await box.getByLabel('그룹별 비교').selectOption('company');
     await expect(box.getByRole('button',{name:/추가 분석 설정 · 그룹별 비교: 고객사/})).toBeVisible();
@@ -716,10 +723,12 @@ test.describe('admin aggregate screen',()=>{
     await expect(box.locator('[data-analysis-person]').first()).toHaveAttribute('aria-label',/^테스트 3 선택 \(/);
     await checkFilter(box,'companyIds',a);await checkFilter(box,'projectIds',project);
     await checkFilter(box,'projectTypes','reemployment');await checkFilter(box,'industries','금융');
-    await field('basis').selectOption('project');await field('startDate').fill('2026-01-01');await field('startDate').press('Tab');
-    await field('endDate').fill('2026-03-01');await field('endDate').press('Tab');
+    await field('basis').selectOption('project');
     await openAdvanced(box);
-    await field('comparisonAxis').selectOption('project');await field('trendGranularity').selectOption('month');
+    await field('comparisonAxis').selectOption('project');
+    await addComparisonPeriod(box,'2026-01-01','2026-01-31','1차 운영');
+    await addComparisonPeriod(box,'2026-02-01','2026-02-28','2차 운영');
+    await addComparisonPeriod(box,'2026-03-01','2026-03-01','종료 확인');
     await box.getByRole('button',{name:'후보 다시 조회'}).click();
     await expect(box.locator('[data-analysis-person]')).toHaveCount(2);
     await box.getByRole('checkbox',{name:'테스트 2 선택'}).check();
@@ -736,8 +745,12 @@ test.describe('admin aggregate screen',()=>{
     await expect(report.locator('[data-aggp-meta="분석 조건"]')).toContainText('선택 내담자 1명');
     await expect(report).not.toContainText('테스트 2');
     // 6-A: the executed comparison and trend summary tables carry the same figures as the screen.
-    for(const [title,kind] of [['집단 비교','comparison'],['기간별 성과 추이','trend']]){
-      const screen=await box.locator('h3',{hasText:title}).locator('xpath=following-sibling::*[1]').locator('tbody tr').evaluateAll(r=>r.map(x=>[...x.cells].map(c=>c.textContent.trim()).join('|')));
+    for(const kind of ['comparison','trend']){
+      const screen=await box.locator('[data-analysis-summary-table="'+kind+'"] tbody tr').evaluateAll(r=>r.map(x=>[...x.cells].map(c=>c.textContent.trim()).join('|')));
+      const chart='[data-breakdown-chart="'+kind+'"]';
+      expect(await report.locator(chart).evaluateAll(nodes=>nodes.map(e=>e.outerHTML))).toEqual(
+        await box.locator(chart).evaluateAll(nodes=>nodes.map(e=>e.outerHTML)));
+      await expect(report.locator(chart)).toHaveAttribute('aria-label',/대응 1명.*사전.*사후.*변화율/);
       const printed=await report.locator('[data-aggp-summary-table="'+kind+'"] tbody tr').evaluateAll(r=>r.map(x=>[...x.cells].map(c=>c.textContent.trim()).join('|')));
       expect(printed.length).toBeGreaterThan(0);expect(printed).toEqual(screen);
     }
@@ -759,6 +772,38 @@ test.describe('admin aggregate screen',()=>{
     await expect(report).toHaveCount(0);await expect(box.getByRole('button',{name:'통합보고서 9종 인쇄'})).toBeDisabled();
     await box.getByRole('button',{name:'분석보고서 보기'}).click();
     await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 0명');
+  });
+
+  test('the calendar editor blocks incomplete, duplicate and overlapping submission periods before requesting',async({page})=>{
+    const {h}=analysisFixture(), requests=[];
+    await open(page,h,{beforeAggregate:request=>{if(request.method()==='POST')requests.push(request.postDataJSON())}});
+    await login(page);
+    await sec(page).getByRole('button',{name:'조건별 통합 분석',exact:true}).click();
+    const box=sec(page).locator('[data-analysis-workspace]'), run=box.getByRole('button',{name:'분석보고서 보기'});
+    await expect(box.locator('[data-analysis-target-count]')).toBeVisible();
+    await openAdvanced(box);
+    await addComparisonPeriod(box,'2026-01-01','2026-01-02');
+    await addComparisonPeriod(box,'2026-01-01','2026-01-02');
+    await expect(box).toContainText('같은 기간을 두 번 추가할 수 없습니다.');
+    await expect(run).toBeDisabled();
+    const second=box.getByRole('group',{name:'비교 기간 2'});
+    await second.getByLabel('종료일').fill('2026-01-03');
+    await second.getByLabel('시작일').fill('2026-01-02');
+    await expect(box).toContainText('기간이 겹칠 수 없습니다.');
+    await expect(run).toBeDisabled();
+    expect(requests).toEqual([{}]);
+    await second.getByLabel('시작일').fill('2026-01-03');
+    await expect(run).toBeEnabled();
+    await run.click();
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 3명');
+    expect(requests.slice(-2)).toEqual([
+      {trendBasis:'pre',trendPeriods:[{startDate:'2026-01-01',endDate:'2026-01-02'},{startDate:'2026-01-03',endDate:'2026-01-03'}]},
+      {...requests.at(-2),trendGranularity:'custom'},
+    ]);
+    const add=box.getByRole('button',{name:'비교 기간 추가'});
+    for(let i=2;i<12;i++)await add.click();
+    await expect(add).toBeDisabled();
+    await expect(box.locator('.admin-trend-period')).toHaveCount(12);
   });
 
   test('late filtered response cannot restore figures or printing after a filter change',async({page})=>{
@@ -897,22 +942,32 @@ test.describe('admin aggregate screen',()=>{
     const ppt=box.getByRole('button',{name:'통합보고서 PPT 다운로드'});
     await expect(ppt).toBeDisabled();
     await checkFilter(box,'companyIds',a);await checkFilter(box,'projectIds',project);
-    await field('basis').selectOption('project');await field('startDate').fill('2026-01-01');await field('startDate').press('Tab');
-    await field('endDate').fill('2026-03-01');await field('endDate').press('Tab');
+    await field('basis').selectOption('project');
     await openAdvanced(box);
-    await field('comparisonAxis').selectOption('project');await field('trendGranularity').selectOption('month');
+    await field('comparisonAxis').selectOption('project');
+    await addComparisonPeriod(box,'2026-01-01','2026-01-31','1차 운영');
+    await addComparisonPeriod(box,'2026-02-01','2026-02-28','2차 운영');
+    await addComparisonPeriod(box,'2026-03-01','2026-03-01','종료 확인');
+    for(let day=2;day<=10;day++){
+      const date='2026-03-'+String(day).padStart(2,'0');
+      await addComparisonPeriod(box,date,date);
+    }
     await box.getByRole('radio',{name:/직접 선택한 내담자만 분석/}).check();
     await expect(box.locator('[data-analysis-person]')).toHaveCount(2);
     await box.getByRole('checkbox',{name:'테스트 2 선택'}).check();
     await box.getByRole('button',{name:'분석보고서 보기'}).click();
     await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 1명');
     await expect(ppt).toBeEnabled();
+    await expect(box.getByRole('heading',{name:'사용자 지정 기간 비교',exact:true,level:3})).toBeVisible();
     // Print copy first: the comparison and trend summary tables to compare with.
     await page.evaluate(()=>{window.print=()=>{}});
     await box.getByRole('button',{name:'통합보고서 9종 인쇄'}).click();
     const report=page.locator('#admin-aggregate-print');
     const printed={};
     for(const kind of ['comparison','trend'])printed[kind]=await report.locator('[data-aggp-summary-table="'+kind+'"] tbody tr').evaluateAll(r=>r.map(x=>[...x.cells].map(c=>c.textContent.trim().replace(/\s+/g,' ')).join('|')));
+    const chartLabels=await report.locator('[data-breakdown-chart]').evaluateAll(nodes=>nodes.map(e=>e.getAttribute('aria-label')));
+    expect(chartLabels).toHaveLength(4);
+    await expect(report.locator('[data-aggp-summary-table="trend"] tbody tr')).toHaveCount(12);
     const printedText=await report.evaluate(e=>e.innerText);
     await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
     await expect(report).toHaveCount(0);
@@ -930,11 +985,20 @@ test.describe('admin aggregate screen',()=>{
     const cells=deck.slides.slice(at[9]).flatMap(s=>s.texts);
     for(const kind of ['comparison','trend']){expect(printed[kind].length).toBeGreaterThan(0);for(const row of printed[kind])for(const c of row.split('|').filter(Boolean))expect(cells.join(' ').replace(/\s+/g,' '),kind+' '+c).toContain(c)}
     expect(deck.slides.slice(at[9]).reduce((n,s)=>n+s.tables,0)).toBeGreaterThanOrEqual(2);
+    const summarySlides=deck.slides.slice(at[9]);
+    expect(summarySlides.reduce((n,s)=>n+s.pictures,0)).toBe(chartLabels.length);
+    expect(summarySlides.every(s=>s.boxes.every(b=>b.x>=0&&b.y>=0&&b.x+b.w<=deck.width+400&&b.y+b.h<=deck.height+400))).toBe(true);
+    for(const label of chartLabels)expect(summarySlides.map(s=>s.xml).join('')).toContain(label);
+    expect(text).toContain('1차 운영 (2026-01-01~2026-01-31)');
+    expect(text).toContain('사업기간이 여러 구간에 걸친 내담자 1명');
     for(const word of ['테스트 1','테스트 2','테스트 3','01012341234','NaN','undefined'])expect(deck.everything,word).not.toContain(word);
     expect(printedText).not.toContain('테스트 2');
-    // Changing a condition blocks the previous result.
-    await box.getByRole('checkbox',{name:'테스트 2 선택'}).uncheck();
+    // A period edit invalidates the same report for both outputs and requires a fresh ID set.
+    await box.getByRole('group',{name:'비교 기간 1',exact:true}).getByLabel('기간 이름').fill('수정한 비교 기간');
     await expect(ppt).toBeDisabled();
+    await expect(box.getByRole('button',{name:/PDF 저장/})).toBeDisabled();
+    await expect(box.locator('[data-breakdown-chart]')).toHaveCount(0);
+    await expect(box.locator('[data-analysis-refresh-needed]')).toBeVisible();
   });
 
   test('UX: checkbox filters, condition summary and reset, explicit modes, name search, page select and clear, exact population wording',async({page})=>{

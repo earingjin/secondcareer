@@ -313,6 +313,72 @@ test('project overlap repeats participants across periods, while two breakdowns 
   expect(trend.buckets[1].analyses.r1.total).toEqual({pre:45,post:60,rate:33.3});
 });
 
+test('custom KST periods use their union, preserve nine analyses, and keep candidates and buckets aligned', async () => {
+  const h=trendSeed(), selected=[p1,p2,p3,p4];
+  const dates=(startDate,endDate=startDate)=>({startDate,endDate});
+  const trendPeriods=[{...dates('2026-03-31'),label:' 3월 마감 '}, dates('2025-12-31'), dates('2026-02-01')];
+  const criteria={companyIds:[a,b],projectIds:[pa,pb],industries:['금융'],trendPeriods};
+  const lookup=await post(h,criteria,'?view=candidates');
+  expect(lookup.status).toBe(200);
+  expect(lookup.data.candidates.map(p=>p.id)).toEqual([p1,p3]);
+  const {data}=await post(h,{...criteria,participantIds:selected,comparisonAxis:'company',trendGranularity:'custom'});
+  expect(data.targetDigest).toBe(lookup.data.candidateDigest);
+  expect(data.filters).toMatchObject({period:{startDate:'2025-12-31',endDate:'2026-03-31',basis:'pre'},
+    trendPeriods:[{label:'3월 마감'},{label:'2기간 2025-12-31~2025-12-31'},{label:'3기간 2026-02-01~2026-02-01'}]});
+  expect(data.trend).toMatchObject({granularity:'custom',basis:'pre',timeZone:'Asia/Seoul',membership:'submission_date',overlapTargetCount:0,
+    buckets:[{key:'P1',targetCount:1,label:'3월 마감'},{key:'P2',targetCount:1},{key:'P3',targetCount:0,status:'no_data'}]});
+  const figures=({prePopulation,population,analyses})=>({prePopulation,population,analyses});
+  const reference=await post(h,{participantIds:[p1,p3]});
+  expect(figures(data)).toEqual(figures(reference.data));
+  expect(Object.values(data.analyses).every(Boolean)).toBe(true);
+  const individual=await Promise.all([p1,p3].map(id=>post(h,{participantIds:[id]})));
+  expect(data.comparison.groups.map(figures)).toEqual(individual.map(r=>figures(r.data)));
+  expect(data.trend.buckets.slice(0,2).map(figures)).toEqual(individual.toReversed().map(r=>figures(r.data)));
+  const byPost=await post(h,{participantIds:selected,trendBasis:'post',trendPeriods:[dates('2026-01-31'),dates('2026-02-01')],trendGranularity:'custom'});
+  expect(byPost.data.trend.buckets.map(b=>b.analyses.r1.total.pre)).toEqual([15,45]);
+  expect(byPost.data.targetCount).toBe(2);
+  const preOnly=await post(h,{participantIds:[p5],trendPeriods:[day],trendGranularity:'custom'});
+  expect(preOnly.data.trend.buckets[0]).toMatchObject({targetCount:1,status:'available',prePopulation:{n:1},population:{n:0},analyses:{r1:null}});
+});
+
+test('custom project periods retain overlapping memberships without including projects in a gap', async () => {
+  const h=trendSeed(),{client_projects}=h.state.tables;
+  Object.assign(client_projects.find(p=>p.id===pa),{start_date:'2026-01-01',end_date:'2026-01-05'});
+  Object.assign(client_projects.find(p=>p.id===pb),{start_date:'2026-02-01',end_date:'2026-02-28'});
+  const criteria={trendBasis:'project',trendPeriods:[{startDate:'2026-01-01',endDate:'2026-01-02'},
+    {startDate:'2026-01-02',endDate:'2026-01-05'},{startDate:'2026-03-01',endDate:'2026-03-10'}]};
+  const candidate=await post(h,criteria,'?view=candidates');
+  const report=await post(h,{...criteria,trendGranularity:'custom',comparisonAxis:'project'});
+  expect(candidate.data.candidates.map(p=>p.id)).toEqual([p1]);
+  expect(report.data.targetDigest).toBe(candidate.data.candidateDigest);
+  expect(report.data.targetCount).toBe(1);
+  expect(report.data.trend).toMatchObject({membership:'project_overlap',overlapTargetCount:1});
+  expect(report.data.trend.buckets.map(p=>p.targetCount)).toEqual([1,1,0]);
+  expect(report.data.trend.buckets[0].analyses).toEqual(report.data.analyses);
+  expect(report.data.trend.buckets[1].analyses).toEqual(report.data.analyses);
+  expect(report.data.comparison.groups[0].targetCount).toBe(1);
+});
+
+test('custom periods reject missing, duplicate, overlapping, oversized and mixed requests', async () => {
+  const h=seed(), one={startDate:'2026-01-01',endDate:'2026-01-05'}, overlap={startDate:'2026-01-05',endDate:'2026-01-11'};
+  const many=Array.from({length:13},(_,i)=>({startDate:`2026-01-${String(i+1).padStart(2,'0')}`,endDate:`2026-01-${String(i+1).padStart(2,'0')}`}));
+  const custom={trendGranularity:'custom',trendPeriods:[one]};
+  for(const body of [
+    {trendGranularity:'custom'},{trendBasis:'post'},{trendPeriods:[one]},{...custom,trendBasis:null},{...custom,trendGranularity:'month'},
+    {...custom,period:day},{...custom,trendPeriods:[]},{...custom,trendPeriods:many},{...custom,trendPeriods:[one,overlap]},
+    {...custom,trendBasis:'post',trendPeriods:[one,overlap]},{...custom,trendBasis:'project',trendPeriods:[one,one]},
+    {...custom,trendPeriods:[{startDate:one.startDate}]},{...custom,trendPeriods:[{...one,endDate:'2026-02-29'}]},
+    {...custom,trendPeriods:[{...one,endDate:'2025-12-31'}]},{...custom,trendPeriods:[{...one,label:'x'.repeat(41)}]},
+    {...custom,trendPeriods:[{...one,extra:true}]},
+  ])expect((await post(h,body)).status,JSON.stringify(body)).toBe(400);
+  expect((await post(h,custom,'?view=candidates')).status).toBe(400);
+  expect(h.state.reads.some(r=>r.table==='participants')).toBe(false);
+  expect((await post(h,{...custom,trendPeriods:many.slice(0,12)})).data.trend.buckets).toHaveLength(12);
+  expect((await post(h,custom,'',ids.counselor)).status).toBe(403);
+  expect((await post(h,{...custom,companyIds:[foreignCompany]})).status).toBe(403);
+  expect((await post(h,custom,`?companyId=${foreignCompany}`)).status).toBe(403);
+});
+
 test('breakdowns require one permitted axis and a bounded valid trend period, preserving method and scope checks', async () => {
   const h = seed();
   for (const request of [{comparisonAxis:['company','industry']},{comparisonAxis:null},{trendGranularity:'week'},

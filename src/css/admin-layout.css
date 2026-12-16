@@ -355,6 +355,10 @@ body:has(#app > .admin-workspace) .nav-inner,
 .admin-analysis-period > label:has(input) { flex: 0 1 12rem; max-width: 12rem; }
 .admin-analysis-period .acts { margin-inline-start: auto; }
 .admin-analysis-target { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-block: 8px; min-width: 0; }
+.admin-analysis-advanced h4 { margin-block: 12px 4px; }
+.admin-trend-period { margin-block: 8px; }
+.admin-trend-period > label { flex: 0 1 10rem; min-width: 0; }
+[data-analysis-workspace] .admin-breakdown-chart > svg { min-width: 660px; }
 .admin-analysis-advanced { margin-top: 6px; }
 .admin-analysis-advanced > .btn { max-width: 100%; text-align: start; }
 .admin-analysis-advanced > .btn::after { content: '▾'; margin-inline-start: 8px; }

@@ -1,5 +1,5 @@
 import {chunks, phaseRows, readAll} from './admin-access.ts';
-import {buildTrendBuckets, overlaps, submittedDay, type TrendGranularity} from './admin-analysis-periods.ts';
+import {buildTrendBuckets, overlaps, submittedDay, validDay, type DateRange, type PeriodBasis, type TrendGranularity, type TrendPeriod} from './admin-analysis-periods.ts';
 import {readOfficialCompanies} from './official-companies.ts';
 import {APIError} from './registration-http.ts';
 import {OPT} from '../secondcareer-assessment/js/03-options.js';
@@ -15,7 +15,9 @@ export type AnalysisFilters = {
   projectTypes?: readonly string[];
   industries?: readonly (string | null)[]; // null selects unclassified A9
   participantIds?: readonly string[];
-  period?: {startDate: string; endDate: string; basis?: 'pre' | 'post' | 'project'};
+  period?: DateRange & {basis?: PeriodBasis};
+  trendPeriods?: readonly TrendPeriod[];
+  trendBasis?: PeriodBasis;
 };
 export type ComparisonAxis = 'company' | 'project' | 'projectType' | 'industry';
 
@@ -42,26 +44,22 @@ function requireAll<T>(ids: Set<string> | undefined, rows: ReadonlyMap<string, T
   if (ids && [...ids].some(id => !rows.has(id))) throw new APIError('FORBIDDEN', 403);
 }
 
-function validDay(day: string) {
-  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day.startsWith('0000')) return false;
-  const date = new Date(`${day}T00:00:00Z`);
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day;
-}
-
 function periodRange(period: AnalysisFilters['period']) {
   if (period === undefined) return undefined;
   const {startDate, endDate, basis = 'pre'} = period;
   if (!validDay(startDate) || !validDay(endDate) || startDate > endDate || !['pre', 'post', 'project'].includes(basis)) {
     throw new APIError('INVALID_REQUEST', 400);
   }
-  return {startDate, endDate, basis, start: Date.parse(`${startDate}T00:00:00+09:00`),
-    endExclusive: Date.parse(`${endDate}T00:00:00+09:00`) + 86_400_000};
+  return {startDate, endDate, basis};
 }
 
-function submittedIn(row: {status: string; submitted_at?: string} | undefined, period: NonNullable<ReturnType<typeof periodRange>>) {
-  if (row?.status !== 'submitted' || typeof row.submitted_at !== 'string') return false;
-  const time = Date.parse(row.submitted_at);
-  return time >= period.start && time < period.endExclusive;
+function submissionRange(row: Parameters<typeof submittedDay>[0]) {
+  const day = submittedDay(row);
+  return day ? {startDate:day, endDate:day} : null;
+}
+
+function projectRange(project: Project) {
+  return {startDate:project.start_date, endDate:project.end_date};
 }
 
 function linkedProject(participant: Participant, projects: ReadonlyMap<string, Project>) {
@@ -127,9 +125,17 @@ export async function loadAnalysisTargets(admin: any, organizationId: string, {
       (industries && [...industries].some(value => value !== null && !industryValues.has(value)))) {
     throw new APIError('INVALID_REQUEST', 400);
   }
-  const period = periodRange(filters.period);
-  if (trendGranularity && !period) throw new APIError('INVALID_REQUEST');
-  const buckets = trendGranularity && period ? buildTrendBuckets(period, trendGranularity) : undefined;
+  const custom = filters.trendPeriods;
+  const period = custom ? {
+    startDate:custom.map(p => p.startDate).sort()[0],
+    endDate:custom.map(p => p.endDate).sort().at(-1)!,
+    basis:filters.trendBasis ?? 'pre',
+  } : periodRange(filters.period);
+  if ((trendGranularity && !period) || (trendGranularity === 'custom' && !custom)) throw new APIError('INVALID_REQUEST');
+  const ranges = custom ?? (period ? [period] : []);
+  const inPeriods = (range: DateRange | null) => range !== null && ranges.some(p => overlaps(range, p));
+  const buckets = trendGranularity === 'custom' ? custom!.map((p,i) => ({...p,key:`P${i+1}`,ids:[] as string[]}))
+    : trendGranularity && period ? buildTrendBuckets(period, trendGranularity) : undefined;
   const filtersByProject = !!(projectIds || types || period?.basis === 'project');
   const needsProject = filtersByProject || comparisonAxis === 'project' || comparisonAxis === 'projectType';
   const companyFilterRows = linkedCompanyIds ? await readOfficialCompanies(admin, organizationId, [...linkedCompanyIds]) : undefined;
@@ -171,7 +177,7 @@ export async function loadAnalysisTargets(admin: any, organizationId: string, {
       const project = linkedProject(p, projects);
       if (!project) return false;
       return (!projectIds || projectIds.has(project.id)) && (!types || types.has(project.project_type)) &&
-        (period?.basis !== 'project' || overlaps({startDate:project.start_date, endDate:project.end_date},period));
+        (period?.basis !== 'project' || inPeriods(projectRange(project)));
     });
   }
 
@@ -181,13 +187,13 @@ export async function loadAnalysisTargets(admin: any, organizationId: string, {
   const pre = preColumns !== undefined || preProjection ? await phaseRows(admin, ids, 'pre', preProjection) : new Map();
   ids = ids.filter(id => {
     const row = pre.get(id);
-    if (period?.basis === 'pre' && !submittedIn(row, period)) return false;
+    if (period?.basis === 'pre' && !inPeriods(submissionRange(row))) return false;
     return !industries || industries.has(industryOf(row));
   });
 
   const postProjection = [postColumns, period?.basis === 'post' && 'submitted_at'].filter(Boolean).join(',');
   const post = postColumns !== undefined || period?.basis === 'post' ? await phaseRows(admin, ids, 'post', postProjection) : new Map();
-  if (period?.basis === 'post') ids = ids.filter(id => submittedIn(post.get(id), period));
+  if (period?.basis === 'post') ids = ids.filter(id => inPeriods(submissionRange(post.get(id))));
   const selected = new Set(ids);
   for (const rows of [pre, post]) for (const id of rows.keys()) if (!selected.has(id)) rows.delete(id);
   const members = comparisonAxis || buckets ? candidates.filter(p => selected.has(p.id)) : [];
@@ -201,8 +207,8 @@ export async function loadAnalysisTargets(admin: any, organizationId: string, {
   if (buckets && period) {
     for (const member of members) {
       const project = period.basis === 'project' ? linkedProject(member, projects) : undefined;
-      const day = period.basis === 'project' ? null : submittedDay((period.basis === 'pre' ? pre : post).get(member.id));
-      const range = project ? {startDate:project.start_date, endDate:project.end_date} : day ? {startDate:day, endDate:day} : null;
+      const range = period.basis === 'project' ? (project ? projectRange(project) : null)
+        : submissionRange((period.basis === 'pre' ? pre : post).get(member.id));
       if (!range) continue;
       let memberships = 0;
       for (const bucket of buckets) {
@@ -222,7 +228,8 @@ export async function loadAnalysisTargets(admin: any, organizationId: string, {
     ...(types && {projectTypes: [...types]}),
     ...(industries && {industries: [...industries]}),
     ...(participantIds && {participantSelectionCount: participantIds.size}),
-    ...(period && {period: {startDate: period.startDate, endDate: period.endDate, basis: period.basis}}),
+    ...(period && {period}),
+    ...(custom && {trendPeriods:custom}),
   };
   const candidateRows = includeCandidates ? candidates.filter(p => selected.has(p.id)).map(p => {
     const row = pre.get(p.id);

@@ -23,7 +23,8 @@
 .aggp-meta{display:grid;grid-template-columns:1fr 1fr;gap:4px 16px;margin:0 0 8px;font-size:12px}
 .aggp-meta div{display:flex;gap:8px}
 .aggp-meta dt{min-width:64px;font-weight:800;color:var(--ink-soft)}
-.aggp-meta dd{margin:0;font-weight:700}
+.aggp-meta dd{margin:0;font-weight:700;overflow-wrap:anywhere}
+.aggp-meta div:has([data-aggp-meta="분석 조건"]){grid-column:1/-1}
 /* 분석마다 새 쪽에서 시작하고, 내용이 길면 다음 쪽으로 이어진다(쪽수를 고정하지 않는다). */
 .aggp-sec{break-before:page}
 .aggp-sec:first-of-type{break-before:auto}
@@ -31,6 +32,8 @@
 .aggp-summary{break-before:page}
 .aggp .aggp-summary table{break-inside:auto}
 .aggp .aggp-summary thead{display:table-header-group}
+.admin-breakdown-chart > svg{display:block;width:100%;height:auto;max-width:925px}
+.aggp .admin-breakdown-chart{break-inside:avoid}
 .aggp-summary h2{font-size:15px;margin:0 0 6px}
 .aggp-h{font-size:17px;margin:0 0 8px;break-after:avoid}
 .aggp .rbase,.aggp .qbar,.aggp h3,.aggp .legend,.aggp .axisnote{break-after:avoid}

@@ -1,25 +1,43 @@
 import {OPT} from '../js/03-options.js';
 import {esc} from './fields.js';
 import {latestSubmissions,submittedDate} from './admin-directory-view.js';
-import {AGGREGATE_TABS,tabParts,validAggregate,validCompanyAggregate} from './admin-aggregate-view.js';
+import {AGGREGATE_TABS,tabParts,validAggregate,validCompanyAggregate,comparisonAxes,breakdownLabel,breakdownSummary,trendTitle,trendOverlap} from './admin-aggregate-view.js';
 
 const types=[['reemployment','재취업지원서비스'],['outplacement','전직지원서비스'],['corporate_consulting','기업컨설팅']];
-const axes=[['company','고객사'],['project','프로젝트'],['projectType','프로젝트 유형'],['industry','업종']];
 const bases=[['pre','사전 제출일'],['post','사후 제출일'],['project','사업기간']];
-const units=[['month','월별'],['quarter','분기별'],['year','연도별']];
 const industries=[...OPT['reg.industry'].map(x=>[x,x]),['__unclassified','미분류']];
 const options=(entries,values)=>entries.map(([key,label])=>`<option value="${esc(key)}" ${values.includes(key)?'selected':''}>${esc(label)}</option>`).join('');
-const groupLabel=x=>x.label ?? `${x.key} (${x.startDate}~${x.endDate})`;
 const filterKeys=['companyIds','projectIds','projectTypes','industries'];
 const filterLabels={companyIds:'고객사',projectIds:'프로젝트',projectTypes:'프로젝트 유형',industries:'A9 업종'};
 const summaryKeys=[...filterKeys,'period','participantSelectionCount'];
 const ordered=x=>Array.isArray(x)?[...x].sort():x;
+const MAX_PERIODS=12;
+const periodNames={startDate:'시작일',endDate:'종료일'};
+const periodLabel=(period,index)=>period.label?.trim()||`${index+1}기간 ${period.startDate}~${period.endDate}`;
+const sameRange=(actual,expected)=>actual?.startDate===expected.startDate&&actual?.endDate===expected.endDate;
+const samePeriods=(actual,expected)=>Array.isArray(actual)&&actual.length===expected.length&&
+  expected.every((period,index)=>sameRange(actual[index],period)&&actual[index].label===periodLabel(period,index));
+function periodError({trendPeriods=[],basis,startDate,endDate}){
+  if(!trendPeriods.length)return (startDate||endDate)&&(!startDate||!endDate||startDate>endDate)?'시작일과 종료일을 확인해 주세요.':'';
+  for(const [i,period] of trendPeriods.entries()){
+    if(!period.startDate||!period.endDate||period.startDate>period.endDate)return `${i+1}기간의 시작일과 종료일을 확인해 주세요.`;
+    const prior=trendPeriods.slice(0,i);
+    if(prior.some(p=>sameRange(p,period)))return '같은 기간을 두 번 추가할 수 없습니다.';
+    if(basis!=='project'&&prior.some(p=>p.startDate<=period.endDate&&period.startDate<=p.endDate)){
+      return '사전·사후 제출일을 기준으로 비교할 때는 기간이 겹칠 수 없습니다.';
+    }
+  }
+  return '';
+}
 
 function matchesFilters(actual,requested){
   if(!actual)return false;
+  const custom=requested.trendPeriods;
+  const period=custom?{startDate:custom.map(p=>p.startDate).sort()[0],endDate:custom.map(p=>p.endDate).sort().at(-1),basis:requested.trendBasis}:requested.period;
+  if(custom?!samePeriods(actual.trendPeriods,custom):actual.trendPeriods!==undefined)return false;
   return summaryKeys.every(key=>{
     const expected=key==='participantSelectionCount'?requested.participantIds?.length:requested[key];
-    if(key==='period')return expected?actual.period?.startDate===expected.startDate&&actual.period?.endDate===expected.endDate&&actual.period?.basis===expected.basis:actual.period===undefined;
+    if(key==='period')return period?sameRange(actual.period,period)&&actual.period.basis===period.basis:actual.period===undefined;
     return JSON.stringify(ordered(actual[key]))===JSON.stringify(ordered(expected));
   });
 }
@@ -27,10 +45,11 @@ function matchesFilters(actual,requested){
 function criteria(s){
   const {fields:f}=s, filters={};
   for(const key of filterKeys)if(f[key]?.length)filters[key]=f[key].map(x=>(key==='industries'||key==='companyIds')&&x==='__unclassified'?null:x);
-  if(f.startDate||f.endDate){
-    if(!f.startDate||!f.endDate||f.startDate>f.endDate)throw Error('시작일과 종료일을 확인해 주세요.');
-    filters.period={startDate:f.startDate,endDate:f.endDate,basis:f.basis||'pre'};
-  }
+  const error=periodError(f);if(error)throw Error(error);
+  if(f.trendPeriods?.length){
+    filters.trendBasis=f.basis||'pre';
+    filters.trendPeriods=f.trendPeriods.map(({startDate,endDate,label})=>({startDate,endDate,...(label.trim()&&{label:label.trim()})}));
+  }else if(f.startDate||f.endDate)filters.period={startDate:f.startDate,endDate:f.endDate,basis:f.basis||'pre'};
   return filters;
 }
 
@@ -46,8 +65,12 @@ function catalogOptions(s){
 function filterText(s){
   const catalog=catalogOptions(s), labels=['고객사','프로젝트','유형','업종'];
   const parts=filterKeys.flatMap((key,i)=>s.fields[key]?.length?[`${labels[i]} ${s.fields[key].map(id=>catalog[key].find(([value])=>value===id)?.[1]??id).join(', ')}`]:[]);
-  const {startDate,endDate,basis}=s.fields;
-  if(startDate||endDate)parts.push(`${bases.find(([code])=>code===(basis||'pre'))[1]} ${startDate||'?'}~${endDate||'?'} (한국시간)`);
+  const {startDate,endDate,basis,trendPeriods}=s.fields;
+  if(trendPeriods?.length){
+    const dates=trendPeriods.map((period,i)=>breakdownLabel({...period,key:`P${i+1}`,label:periodLabel(period,i)}));
+    parts.push(`${bases.find(([code])=>code===(basis||'pre'))[1]} · ${dates.join(', ')} (한국시간)`);
+  }
+  else if(startDate||endDate)parts.push(`${bases.find(([code])=>code===(basis||'pre'))[1]} ${startDate||'?'}~${endDate||'?'} (한국시간)`);
   // UX-01: a customer workspace is fixed to that customer, so its summary names the customer instead of the whole organization.
   if(s.companyId){
     const scope=`고객사 ${s.companies.find(x=>x.id===s.companyId)?.name??s.data?.companyName??'선택 고객사'}`;
@@ -96,7 +119,7 @@ const bodyBytes=body=>new TextEncoder().encode(JSON.stringify(body)).length;
 function requestBody(s){
   const body=criteria(s);
   if(s.fields.comparisonAxis)body.comparisonAxis=s.fields.comparisonAxis;
-  if(s.fields.trendGranularity){if(!body.period)throw Error('성과 추이를 보려면 기간을 입력해 주세요.');body.trendGranularity=s.fields.trendGranularity}
+  if(body.trendPeriods)body.trendGranularity='custom';
   if(!s.onlySelected)return body;
   const withIds={...body,participantIds:[...s.selected]};
   if(bodyBytes(withIds)<=REQUEST_LIMIT)return withIds;
@@ -166,24 +189,38 @@ function targetView(s){
     <div class="acts"><button type="button" class="btn ghost" data-analysis-action="prev" ${s.page?'':'disabled'}>이전 후보</button><button type="button" class="btn ghost" data-analysis-action="next" ${hasNext?'':'disabled'}>다음 후보</button></div>`;
 }
 
-function breakdownView(title,rows,kind,index){
-  if(!rows)return '';
-  return `<h3>${title}</h3>${rows.length?`<div class="scroll"><table class="t"><thead><tr><th>대상</th><th>기준 인원 (8번 유효 사전진단 / 사전·사후 대응 / 만족도)</th><th>사전 합계</th><th>사후 합계</th><th>변화율</th></tr></thead><tbody>${rows.map((row,i)=>{
-    const total=row.analyses.r1?.total;
-    return `<tr><td><button type="button" class="btn ghost sm" data-analysis-detail="${kind}:${i}" aria-pressed="${index===`${kind}:${i}`}">${esc(groupLabel(row))}</button></td><td>${row.prePopulation.n} / ${row.population.n} / ${row.population.satN}명</td>${total?`<td>${total.pre}</td><td>${total.post}</td><td>${total.rate}%</td>`:`<td colspan="3">${row.status==='no_data'?'자료 없음':'대응 자료 없음'}</td>`}</tr>`;
-  }).join('')}</tbody></table></div>`:'<p>자료 없음</p>'}`;
+function validTrend(trend,filters,requested,targetCount){
+  if(!requested.trendPeriods)return trend===undefined;
+  if(!trend||trend.granularity!=='custom'||trend.timeZone!=='Asia/Seoul'||
+    !sameRange(trend,filters.period)||trend.basis!==filters.period.basis||
+    !samePeriods(trend.buckets,requested.trendPeriods))return false;
+  const byProject=trend.basis==='project';
+  if(trend.membership!==(byProject?'project_overlap':'submission_date')||
+    !Number.isInteger(trend.overlapTargetCount)||trend.overlapTargetCount<0||trend.overlapTargetCount>targetCount||
+    !trend.buckets.every((bucket,index)=>bucket.key===`P${index+1}`))return false;
+  const extra=trend.buckets.reduce((sum,bucket)=>sum+bucket.targetCount,0)-targetCount;
+  return byProject?extra>=trend.overlapTargetCount&&extra<=trend.overlapTargetCount*(trend.buckets.length-1)
+    :extra===0&&trend.overlapTargetCount===0;
+}
+
+function customPeriodFields(periods){
+  return periods.map((p,i)=>`<div class="admin-form-toolbar admin-trend-period" role="group" aria-label="비교 기간 ${i+1}">
+    <label>기간 이름 <input class="in" type="text" maxlength="40" placeholder="${i+1}기간" data-analysis-field="label" data-analysis-period="${i}" value="${esc(p.label)}"></label>
+    ${['startDate','endDate'].map(key=>`<label>${periodNames[key]} <input class="in" type="date" min="0001-01-01" max="9999-12-31" data-analysis-field="${key}" data-analysis-period="${i}" value="${esc(p[key])}"></label>`).join('')}
+    <button type="button" class="btn ghost sm" data-analysis-action="remove-period" data-analysis-index="${i}" aria-label="비교 기간 ${i+1} 삭제">삭제</button>
+  </div>`).join('');
 }
 
 function resultView(s){
   if(!s.data)return '';
   const d=s.data, [kind,i]=s.detail.split(':'), row=kind==='comparison'?d.comparison?.groups[i]:kind==='trend'?d.trend?.buckets[i]:null;
-  const detail=row?{...d,...row,analysisLabel:groupLabel(row)}:{...d,analysisLabel:'조건 적용 통합 결과'};
+  const detail=row?{...d,...row,analysisLabel:breakdownLabel(row)}:{...d,analysisLabel:'조건 적용 통합 결과'};
   return `<p data-analysis-count>분석 대상 ${d.targetCount}명 · 사전·사후 대응 ${d.population.n}명 · 만족도 ${d.population.satN}명 · 8번 유효 사전진단 ${d.prePopulation.n}명 (사전 제출 ${d.prePopulation.n+(d.prePopulation.excludedInvalid||0)}명 중)</p>
   <p class="hintline">분석 대상은 조건에 해당하는 내담자 수이고, 8번 유효 사전진단은 사전진단 최종 제출자 중 유효한 15문항과 첫 회기 기대 보기 1~2개 응답을 가진 인원이라 분석 대상 수와 다를 수 있습니다.</p>
   <p>${esc(conditionText(s))}</p>
-  ${breakdownView('집단 비교',d.comparison?.groups,'comparison',s.detail)}
-  ${d.trend?.membership==='project_overlap'?`<p>사업기간이 여러 구간에 걸친 내담자 ${d.trend.overlapTargetCount}명은 해당 구간마다 포함됩니다.</p>`:''}
-  ${breakdownView('기간별 성과 추이',d.trend?.buckets,'trend',s.detail)}
+  ${breakdownSummary('집단 비교',d.comparison?.groups,'comparison',{axis:d.comparison?.axis,detail:s.detail})}
+  ${trendOverlap(d.trend)}
+  ${breakdownSummary(trendTitle(d.trend),d.trend?.buckets,'trend',{detail:s.detail})}
   <h3>${esc(detail.analysisLabel)}</h3>${row?'<button type="button" class="btn ghost" data-analysis-detail="all">통합 결과 보기</button>':''}
   <div class="filters" role="tablist" aria-label="분석 항목">${AGGREGATE_TABS.map(([key,label])=>`<button type="button" class="btn ${s.tab===key?'':'ghost'} sm" role="tab" aria-selected="${s.tab===key}" data-analysis-tab="${key}">${esc(label)}</button>`).join('')}</div>
   ${tabParts(detail,s.tab)}`;
@@ -231,10 +268,14 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
       if(state!==s||s.run!==run)return;
       const valid=report=>s.companyId?validCompanyAggregate(report,s.companyId):validAggregate(report);
       const groups=d?.comparison?.groups??[], buckets=d?.trend?.buckets??[];
-      if(!valid(d)||!matchesFilters(d.filters,body)||d.comparison?.axis!==body.comparisonAxis||d.trend?.granularity!==body.trendGranularity||
-        (d.trend&&(!body.period||d.trend.basis!==body.period.basis||d.trend.startDate!==body.period.startDate||d.trend.endDate!==body.period.endDate))||
+      if(!valid(d)||!matchesFilters(d.filters,body)||d.comparison?.axis!==body.comparisonAxis||
+        !validTrend(d.trend,d.filters,body,d.targetCount)||
         !Number.isInteger(d.targetCount)||d.targetCount<0||!DIGEST.test(d.targetDigest??'')||!Array.isArray(groups)||!Array.isArray(buckets)||
-        ![...groups,...buckets].every(row=>valid({...d,...row})))throw Error('분석 조건과 일치하는 응답을 확인하지 못했습니다.');
+        ![...groups,...buckets].every(row=>row&&Number.isInteger(row.targetCount)&&row.targetCount>=0&&row.targetCount<=d.targetCount&&
+          valid({...d,...row})&&row.population.n+row.population.excludedInvalid<=row.targetCount&&
+          row.prePopulation.n+row.prePopulation.excludedInvalid<=row.targetCount&&
+          row.status===(row.population.n||row.prePopulation.n?'available':'no_data'))||
+        (d.comparison&&groups.reduce((n,row)=>n+row.targetCount,0)!==d.targetCount))throw Error('분석 조건과 일치하는 응답을 확인하지 못했습니다.');
       if(d.targetCount!==expected){
         // The stored population moved after the lookup. Show nothing from this response, drop the stale candidates and any direct
         // selection (never adjusted silently), and let the next run reload them.
@@ -303,12 +344,12 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
       const s=state;if(!s||s.companyId!==companyId)return null;
       const catalog=catalogOptions(s), f=s.fields;
       const projects=projectOptions(s,catalog);
-      const select=(key,label,entries)=>`<label>${label} <select class="in" data-analysis-field="${key}" ${key==='trendGranularity'?'aria-describedby="analysis-trend-help"':''}>${options(entries,[f[key]??(key==='basis'?'pre':'')])}</select></label>`;
+      const select=(key,label,entries)=>`<label>${label} <select class="in" data-analysis-field="${key}">${options(entries,[f[key]??(key==='basis'?'pre':'')])}</select></label>`;
       const date=(key,label)=>`<label>${label} <input class="in" type="date" value="${esc(f[key]??'')}" data-analysis-field="${key}"></label>`;
-      const needsPeriod=!!f.trendGranularity&&(!f.startDate||!f.endDate||f.startDate>f.endDate);
-      // The extra settings stay folded unless the user opens them or a chosen trend still lacks its period.
-      const advancedOpen=s.advanced||needsPeriod;
-      const active=[f.comparisonAxis&&`그룹별 비교: ${axes.find(([code])=>code===f.comparisonAxis)?.[1]}`,f.trendGranularity&&`성과 추이: ${units.find(([code])=>code===f.trendGranularity)?.[1]}`].filter(Boolean).join(' · ');
+      const periods=f.trendPeriods??[], error=periodError(f);
+      const advancedOpen=s.advanced;
+      const active=[f.comparisonAxis&&`그룹별 비교: ${comparisonAxes.find(([code])=>code===f.comparisonAxis)?.[1]}`,
+        periods.length&&`비교 기간 ${periods.length}개`].filter(Boolean).join(' · ');
       return `<div data-analysis-workspace>
         <div class="admin-section-head"><h2>조건별 통합 분석</h2><button type="button" class="btn ghost" data-analysis-action="close">기존 통계로 돌아가기</button></div>
         <section class="admin-settings-group admin-analysis-section" aria-labelledby="analysis-criteria">
@@ -316,15 +357,18 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
           <div class="admin-analysis-filters">${companyId?'':filterDropdown(s,'companyIds',catalog.companyIds)}${filterDropdown(s,'projectIds',projects.entries,projects.conflicts)}${filterDropdown(s,'projectTypes',catalog.projectTypes)}${filterDropdown(s,'industries',catalog.industries)}</div>
           <p class="hintline admin-analysis-rule">같은 분류에서 여러 개를 고르면 하나라도 일치하는 내담자를, 다른 분류의 조건은 모두 만족하는 내담자를 분석합니다. 고르지 않은 분류는 전체입니다.</p>
           ${projects.conflicts.length?`<p class="notice-s" data-analysis-project-conflict>선택한 프로젝트 ${projects.conflicts.length}개가 현재 고객사 범위 밖에 있습니다. 선택은 유지되며 조회 시 고객사와 프로젝트 조건이 함께 적용됩니다. 필요한 경우 프로젝트 조건을 해제하거나 고객사를 다시 선택하세요.</p>`:''}
-          <div class="admin-form-toolbar admin-analysis-period">${select('basis','기간 기준',bases)}${date('startDate','시작일 (한국시간)')}${date('endDate','종료일 (한국시간)')}
-            <div class="acts"><button type="button" class="btn" data-analysis-action="run" ${s.busy||needsPeriod?'disabled':''}>분석보고서 보기</button><button type="button" class="btn ghost" data-analysis-action="reset">조건 초기화</button></div></div>
-          <p role="status">${esc(s.busy?'조회 중입니다.':s.message??'')}</p>
+          <div class="admin-form-toolbar admin-analysis-period">${select('basis','기간 기준',bases)}${periods.length?'':date('startDate','시작일 (한국시간)')+date('endDate','종료일 (한국시간)')}
+            <div class="acts"><button type="button" class="btn" data-analysis-action="run" ${s.busy||!!error?'disabled':''}>분석보고서 보기</button><button type="button" class="btn ghost" data-analysis-action="reset">조건 초기화</button></div></div>
+          <p role="status">${esc(s.busy?'조회 중입니다.':error||s.message||'')}</p>
           ${targetView(s)}
           <div class="admin-analysis-advanced">
             <button type="button" class="btn ghost sm" data-analysis-action="advanced" aria-expanded="${advancedOpen}" aria-controls="analysis-advanced">추가 분석 설정${active?` · ${esc(active)}`:''}</button>
             <div id="analysis-advanced" ${advancedOpen?'':'hidden'}>
-              <div class="admin-form-toolbar">${select('comparisonAxis','그룹별 비교',[['','비교 안 함'],...axes])}${select('trendGranularity','성과 추이',[['','추이 안 함'],...units])}</div>
-              <p id="analysis-trend-help" class="${needsPeriod?'notice-s':'hintline'}">${needsPeriod?'성과 추이를 보려면 분석 조건에서 유효한 시작일과 종료일을 입력해 주세요.':'성과 추이에는 시작일과 종료일이 필요합니다.'}</p>
+              <div class="admin-form-toolbar">${select('comparisonAxis','그룹별 비교',[['','비교 안 함'],...comparisonAxes])}</div>
+              <h4>사용자 지정 기간 비교</h4>
+              <p class="hintline">위의 기간 기준으로 한국시간 시작일과 종료일을 포함해 비교합니다. 최대 12개까지 추가할 수 있습니다.</p>
+              ${customPeriodFields(periods)}
+              <button type="button" class="btn ghost sm" data-analysis-action="add-period" ${periods.length>=MAX_PERIODS?'disabled':''}>비교 기간 추가</button>
             </div>
           </div>
         </section>
@@ -344,6 +388,16 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
       else if(action==='candidates')void candidates(s);
       else if(action==='run')void run(s);
       else if(action==='advanced'){s.advanced=!s.advanced;repaint()}
+      else if(action==='add-period'||action==='remove-period'){
+        const periods=s.fields.trendPeriods??[];
+        if(action==='add-period'&&periods.length<MAX_PERIODS){
+          s.fields.trendPeriods=[...periods,{label:'',startDate:periods.length?'':s.fields.startDate??'',endDate:periods.length?'':s.fields.endDate??''}];
+        }else if(action==='remove-period')s.fields.trendPeriods=periods.filter((_,i)=>i!==Number(button.dataset.analysisIndex));
+        invalidate(s);invalidateCandidates(s);repaint();
+        const next=action==='add-period'?workspace()?.querySelector(`[data-analysis-field="startDate"][data-analysis-period="${periods.length}"]`)
+          :workspace()?.querySelector('[data-analysis-action="add-period"]');
+        next?.focus({preventScroll:true});
+      }
       else if(action==='reset'){stopClose();s.fields={};s.onlySelected=false;s.search='';s.openFilter=null;s.filterSearch={};s.needsCandidates=false;void candidates(s)}
       else if(action==='filter'&&filterKeys.includes(key)){stopClose();s.openFilter=s.openFilter===key?null:key;repaint()}
       else if(action==='remove-filter'&&filterKeys.includes(key)){
@@ -373,9 +427,10 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
       if('analysisSearch' in input.dataset){s.search=input.value;s.page=0;repaint();return}
       invalidate(s);
       if(key){
-        if(input.type==='checkbox'){const list=new Set(s.fields[key]??[]);if(input.checked)list.add(input.value);else list.delete(input.value);s.fields[key]=[...list]}
+        if(input.dataset.analysisPeriod!==undefined)s.fields.trendPeriods[Number(input.dataset.analysisPeriod)][key]=input.value;
+        else if(input.type==='checkbox'){const list=new Set(s.fields[key]??[]);if(input.checked)list.add(input.value);else list.delete(input.value);s.fields[key]=[...list]}
         else s.fields[key]=input.value;
-        if(key!=='comparisonAxis'&&key!=='trendGranularity')invalidateCandidates(s)}
+        if(key!=='comparisonAxis')invalidateCandidates(s)}
       else if(id){if(input.checked)s.selected.add(id);else s.selected.delete(id);s.onlySelected=true}
       else{s.onlySelected=input.dataset.analysisSelection==='selected';if(s.onlySelected&&!s.candidates&&!s.busy){void candidates(s);return}}
       repaint();
