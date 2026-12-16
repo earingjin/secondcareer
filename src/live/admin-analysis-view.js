@@ -59,10 +59,16 @@ function projectOptions(s,catalog){
 }
 
 const searchMatch=(label,query)=>label.toLowerCase().includes(query.trim().toLowerCase());
+const AUTO_CLOSE_MS=800;
 function filterDropdown(s,key,entries,conflicts=[]){
-  const label=filterLabels[key], values=s.fields[key]??[], open=s.openFilter===key, query=s.filterSearch[key]??'';
+  const label=filterLabels[key], values=s.fields[key]??[], open=s.openFilter===key, query=s.filterSearch[key]??'', names=new Map(entries);
+  const chip=value=>{
+    const text=names.get(value)??value;
+    return `<button type="button" class="admin-analysis-chip" data-analysis-action="remove-filter" data-analysis-key="${key}" data-analysis-value="${esc(value)}" aria-label="${esc(text)} 조건 해제" title="${esc(text)}"><span>${esc(text)}</span><span aria-hidden="true">×</span></button>`;
+  };
   return `<div class="admin-analysis-picker" data-analysis-group="${key}">
-    <button type="button" class="btn ghost admin-analysis-picker-button" data-analysis-action="filter" data-analysis-key="${key}" aria-expanded="${open}" aria-controls="analysis-options-${key}">${label} · ${values.length?`${values.length}개 선택`:'전체'}</button>
+    <span class="admin-analysis-picker-label" id="analysis-label-${key}">${label}</span>
+    <div class="admin-analysis-picker-box" data-analysis-selected="${key}">${values.map(chip).join('')}<button type="button" class="admin-analysis-picker-toggle" data-analysis-action="filter" data-analysis-key="${key}" aria-expanded="${open}" aria-controls="analysis-options-${key}" aria-label="${label} 선택 목록 ${open?'닫기':'열기'} (${values.length?`${values.length}개 선택됨`:'전체'})">${values.length?'':'전체'}</button></div>
     <div id="analysis-options-${key}" class="admin-analysis-picker-panel" ${open?'':'hidden'}>
       ${open?`<label>${label} 검색 <input class="in" type="search" data-analysis-filter-search="${key}" value="${esc(query)}"></label>
       <div class="admin-analysis-picker-list">
@@ -73,20 +79,6 @@ function filterDropdown(s,key,entries,conflicts=[]){
   </div>`;
 }
 
-function selectedFilters(s,catalog){
-  const {startDate,endDate,basis}=s.fields;
-  const groups=filterKeys.flatMap(key=>{
-    const ids=s.fields[key]??[];
-    if(!ids.length)return [];
-    const labels=new Map(catalog[key]);
-    return [`<div class="admin-analysis-selected-group"><strong>${filterLabels[key]}</strong> ${ids.map(id=>{
-      const label=labels.get(id)??id;
-      return `<button type="button" class="btn ghost sm" data-analysis-action="remove-filter" data-analysis-key="${key}" data-analysis-value="${esc(id)}" aria-label="${esc(label)} 조건 해제">${esc(label)} <span aria-hidden="true">×</span></button>`;
-    }).join(' ')}</div>`];
-  });
-  const period=startDate||endDate?`<p>${bases.find(([code])=>code===(basis||'pre'))[1]} ${esc(startDate||'?')}~${esc(endDate||'?')} (한국시간)</p>`:'';
-  return `<div class="admin-analysis-summary" data-analysis-summary>현재 조건: ${groups.length||period?groups.join('')+period:'조건 없음 (조직 전체)'}</div>`;
-}
 const modeText=s=>s.onlySelected?`선택 내담자 ${s.selected.size}명`:'필터에 해당하는 전체 내담자';
 function conditionText(s){return `${filterText(s)} · ${modeText(s)}`}
 function listing(s){
@@ -96,15 +88,20 @@ function listing(s){
 }
 
 function targetView(s){
-  if(!s.candidates)return '<p class="hintline">후보를 조회하면 인원을 확인할 수 있습니다.</p>';
-  const count=s.candidates.length, target=s.onlySelected?s.selected.size:count;
-  const heading=`<fieldset data-analysis-mode><legend>대상 선택 방식</legend>
+  const loaded=!!s.candidates, count=s.candidates?.length??0, target=s.onlySelected?s.selected.size:count;
+  const state=loaded
+    ?`<span>후보 ${count}명${s.onlySelected?` · 선택 ${s.selected.size}명`:''}</span><strong data-analysis-target-count>이번 분석 대상: ${target}명</strong>`
+    :s.needsCandidates
+      ?'<span class="hintline" data-analysis-refresh-needed>조건이 변경되었습니다. 분석보고서 보기를 누르면 새 조건으로 조회합니다.</span>'
+      :`<span class="hintline">${s.busy?'후보를 조회하고 있습니다.':'후보를 불러오지 못했습니다. 분석보고서 보기를 누르면 다시 조회합니다.'}</span>`;
+  const reload=!loaded&&s.onlySelected&&!s.busy?'<button type="button" class="btn ghost sm" data-analysis-action="candidates">후보 다시 조회</button>':'';
+  const heading=`<div class="admin-analysis-target" role="group" aria-labelledby="analysis-targets" data-analysis-mode>
+    <strong id="analysis-targets">분석 대상</strong>
     <label><input type="radio" name="analysis-mode" data-analysis-selection="all" ${s.onlySelected?'':'checked'}> 필터 결과 전체 분석</label>
-    <label><input type="radio" name="analysis-mode" data-analysis-selection="selected" ${s.onlySelected?'checked':''}> 직접 선택한 내담자만 분석</label></fieldset>
-    <p>후보 ${count}명${s.onlySelected?` · 선택 ${s.selected.size}명`:''}</p>
-    <p data-analysis-target-count><strong>이번 분석 대상: ${target}명</strong></p>
-    ${count===0?'<p class="hintline">해당 조건의 후보가 없습니다.</p>':s.onlySelected&&target===0?'<p class="hintline">내담자를 선택하지 않으면 분석 대상은 0명입니다.</p>':''}`;
-  if(!s.onlySelected||!count)return heading;
+    <label><input type="radio" name="analysis-mode" data-analysis-selection="selected" ${s.onlySelected?'checked':''}> 직접 선택한 내담자만 분석</label>
+    ${state}${reload}</div>
+    ${loaded&&count===0?'<p class="hintline">해당 조건의 후보가 없습니다.</p>':loaded&&s.onlySelected&&target===0?'<p class="hintline">내담자를 선택하지 않으면 분석 대상은 0명입니다.</p>':''}`;
+  if(!s.onlySelected||!loaded||!count)return heading;
   const {matches,rows,hasNext}=listing(s);
   return `${heading}
     <div class="admin-form-toolbar"><label>이름 검색 <input class="in" type="search" value="${esc(s.search)}" data-analysis-search placeholder="이름 입력 후 Enter"></label>
@@ -138,8 +135,9 @@ function resultView(s){
   ${tabParts(detail,s.tab)}`;
 }
 
-export function createAdminAnalysis({api,repaint,clearPrint,print,download}){
-  let state=null;
+export function createAdminAnalysis({api,repaint,clearPrint,print,download,workspace=()=>document.querySelector('[data-analysis-workspace]')}){
+  let state=null,closeTimer=0;
+  const stopClose=()=>{clearTimeout(closeTimer);closeTimer=0};
   function invalidate(s){s.run++;s.data=null;s.busy=false;s.message='';clearPrint()}
   function invalidateCandidates(s){s.needsCandidates=true;s.candidates=null;s.selected.clear();s.page=0}
   async function candidates(s){
@@ -175,10 +173,22 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download}){
     }catch(error){if(state===s&&s.run===run)s.message=error.message}
     finally{if(state===s&&s.run===run){s.busy=false;repaint()}}
   }
+  // 분석보고서 보기: the candidate lookup (population check) and the analysis run in one action. Direct selection still needs
+  // the person to choose from the refreshed list, so it stops after the lookup.
+  async function run(s){
+    if(s.busy)return;
+    if(!s.candidates||s.needsCandidates){
+      await candidates(s);
+      if(state!==s||!s.candidates||s.message)return;
+      if(s.onlySelected){s.message='조건이 바뀌어 후보를 다시 불러왔습니다. 직접 선택할 내담자를 확인한 뒤 분석보고서 보기를 눌러 주세요.';repaint();return}
+    }
+    await analyze(s);
+  }
   return {
-    open(companyId){state={companyId,fields:{},companies:[],projects:[],candidates:null,needsCandidates:false,page:0,selected:new Set(),onlySelected:false,search:'',openFilter:null,filterSearch:{},run:0,detail:'all',tab:'r1'};void candidates(state)},
-    reset(){state=null;clearPrint()},
+    open(companyId){stopClose();state={companyId,fields:{},companies:[],projects:[],candidates:null,needsCandidates:false,page:0,selected:new Set(),onlySelected:false,search:'',openFilter:null,filterSearch:{},advanced:false,run:0,detail:'all',tab:'r1'};void candidates(state)},
+    reset(){stopClose();state=null;clearPrint()},
     closeFilter(workspace,restoreFocus=false){
+      stopClose();
       if(!state?.openFilter||!workspace)return;
       const picker=workspace.querySelector('[data-analysis-group="'+state.openFilter+'"]');
       state.openFilter=null;
@@ -188,9 +198,20 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download}){
       button.setAttribute('aria-expanded','false');
       if(restoreFocus)button.focus({preventScroll:true});
     },
+    // A pick closes the list after a short pause; picking again within the pause keeps it open and restarts the pause.
+    scheduleClose(){
+      if(!state?.openFilter)return;
+      stopClose();
+      closeTimer=setTimeout(()=>{
+        closeTimer=0;
+        const root=workspace(), panel=root?.querySelector('[data-analysis-group="'+state?.openFilter+'"] .admin-analysis-picker-panel');
+        if(state?.openFilter&&root)this.closeFilter(root,!!panel?.contains(document.activeElement));
+      },AUTO_CLOSE_MS);
+    },
     searchFilter(input){
       const key=input.dataset.analysisFilterSearch;
       if(state?.openFilter!==key)return;
+      if(closeTimer)this.scheduleClose();
       state.filterSearch[key]=input.value;
       const picker=input.closest('[data-analysis-group]');
       let found=false;
@@ -207,35 +228,34 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download}){
       const select=(key,label,entries)=>`<label>${label} <select class="in" data-analysis-field="${key}" ${key==='trendGranularity'?'aria-describedby="analysis-trend-help"':''}>${options(entries,[f[key]??(key==='basis'?'pre':'')])}</select></label>`;
       const date=(key,label)=>`<label>${label} <input class="in" type="date" value="${esc(f[key]??'')}" data-analysis-field="${key}"></label>`;
       const needsPeriod=!!f.trendGranularity&&(!f.startDate||!f.endDate||f.startDate>f.endDate);
+      // The extra settings stay folded unless the user opens them or a chosen trend still lacks its period.
+      const advancedOpen=s.advanced||needsPeriod;
+      const active=[f.comparisonAxis&&`그룹별 비교: ${axes.find(([code])=>code===f.comparisonAxis)?.[1]}`,f.trendGranularity&&`성과 추이: ${units.find(([code])=>code===f.trendGranularity)?.[1]}`].filter(Boolean).join(' · ');
       return `<div data-analysis-workspace>
         <div class="admin-section-head"><h2>조건별 통합 분석</h2><button type="button" class="btn ghost" data-analysis-action="close">기존 통계로 돌아가기</button></div>
         <section class="admin-settings-group admin-analysis-section" aria-labelledby="analysis-criteria">
           <h3 id="analysis-criteria">분석 조건</h3>
-          <p class="hintline">같은 분류의 선택 항목은 하나라도 일치하면 포함합니다. 다른 분류의 조건은 모두 적용합니다. 선택하지 않은 분류는 전체입니다.</p>
-          <div class="admin-settings-fields admin-analysis-filters">${companyId?'':filterDropdown(s,'companyIds',catalog.companyIds)}${filterDropdown(s,'projectIds',projects.entries,projects.conflicts)}${filterDropdown(s,'projectTypes',catalog.projectTypes)}${filterDropdown(s,'industries',catalog.industries)}</div>
-          <div class="admin-form-toolbar">${select('basis','기간 기준',bases)}${date('startDate','시작일 (한국시간)')}${date('endDate','종료일 (한국시간)')}</div>
-          ${selectedFilters(s,catalog)}
+          <div class="admin-analysis-filters">${companyId?'':filterDropdown(s,'companyIds',catalog.companyIds)}${filterDropdown(s,'projectIds',projects.entries,projects.conflicts)}${filterDropdown(s,'projectTypes',catalog.projectTypes)}${filterDropdown(s,'industries',catalog.industries)}</div>
+          <p class="hintline admin-analysis-rule">같은 분류에서 여러 개를 고르면 하나라도 일치하는 내담자를, 다른 분류의 조건은 모두 만족하는 내담자를 분석합니다. 고르지 않은 분류는 전체입니다.</p>
           ${projects.conflicts.length?`<p class="notice-s" data-analysis-project-conflict>선택한 프로젝트 ${projects.conflicts.length}개가 현재 고객사 범위 밖에 있습니다. 선택은 유지되며 조회 시 고객사와 프로젝트 조건이 함께 적용됩니다. 필요한 경우 프로젝트 조건을 해제하거나 고객사를 다시 선택하세요.</p>`:''}
-          <div class="acts"><button type="button" class="btn ghost" data-analysis-action="candidates">분석 후보 조회</button><button type="button" class="btn ghost" data-analysis-action="reset">조건 초기화</button></div>
-          ${s.needsCandidates?`<p class="hintline" data-analysis-refresh-needed>조건이 변경되었습니다. 분석 후보를 다시 조회해 주세요.</p>`:''}
-        </section>
-        <section class="admin-settings-group admin-analysis-section" aria-labelledby="analysis-targets">
-          <h3 id="analysis-targets">분석 대상</h3>${targetView(s)}
-        </section>
-        <section class="admin-settings-group admin-analysis-section" aria-labelledby="analysis-method">
-          <h3 id="analysis-method">분석 방법</h3>
-          <div class="admin-form-toolbar">${select('comparisonAxis','비교 축',[['','비교 안 함'],...axes])}${select('trendGranularity','성과 추이',[['','추이 안 함'],...units])}</div>
-          <p id="analysis-trend-help" class="${needsPeriod?'notice-s':'hintline'}">${needsPeriod?'성과 추이를 보려면 분석 조건에서 유효한 시작일과 종료일을 입력하고 분석 후보를 다시 조회해 주세요.':'성과 추이에는 시작일과 종료일이 필요합니다.'}</p>
-          ${s.candidates&&!s.needsCandidates?`<p class="hintline">분석 방법이나 내담자 선택만 바꾸면 현재 후보로 다시 분석할 수 있습니다.</p>`:''}
-          <button type="button" class="btn" data-analysis-action="analyze" ${s.candidates&&!s.busy&&!needsPeriod?'':'disabled'}>조건으로 분석</button>
+          <div class="admin-form-toolbar admin-analysis-period">${select('basis','기간 기준',bases)}${date('startDate','시작일 (한국시간)')}${date('endDate','종료일 (한국시간)')}
+            <div class="acts"><button type="button" class="btn" data-analysis-action="run" ${s.busy||needsPeriod?'disabled':''}>분석보고서 보기</button><button type="button" class="btn ghost" data-analysis-action="reset">조건 초기화</button></div></div>
           <p role="status">${esc(s.busy?'조회 중입니다.':s.message??'')}</p>
+          ${targetView(s)}
+          <div class="admin-analysis-advanced">
+            <button type="button" class="btn ghost sm" data-analysis-action="advanced" aria-expanded="${advancedOpen}" aria-controls="analysis-advanced">추가 분석 설정${active?` · ${esc(active)}`:''}</button>
+            <div id="analysis-advanced" ${advancedOpen?'':'hidden'}>
+              <div class="admin-form-toolbar">${select('comparisonAxis','그룹별 비교',[['','비교 안 함'],...axes])}${select('trendGranularity','성과 추이',[['','추이 안 함'],...units])}</div>
+              <p id="analysis-trend-help" class="${needsPeriod?'notice-s':'hintline'}">${needsPeriod?'성과 추이를 보려면 분석 조건에서 유효한 시작일과 종료일을 입력해 주세요.':'성과 추이에는 시작일과 종료일이 필요합니다.'}</p>
+            </div>
+          </div>
         </section>
         <section class="admin-settings-group admin-analysis-section" aria-labelledby="analysis-result">
           <div class="admin-section-head"><h3 id="analysis-result">분석 결과</h3>
             <div class="acts"><button type="button" class="btn ghost" data-analysis-action="print" ${s.data&&!s.busy?'':'disabled'}>통합보고서 9종 인쇄 (PDF 저장)</button><button type="button" class="btn ghost" data-analysis-action="ppt" ${s.data&&!s.busy?'':'disabled'}>통합보고서 PPT 다운로드</button></div>
           </div>
           <p aria-live="polite" data-analysis-output-status></p>
-          ${s.data?resultView(s):'<p class="hintline">조건으로 분석을 실행하면 결과와 출력 기능을 이용할 수 있습니다.</p>'}
+          ${s.data?resultView(s):'<p class="hintline">분석보고서 보기를 누르면 결과와 출력 기능을 이용할 수 있습니다.</p>'}
         </section>
       </div>`;
     },
@@ -244,8 +264,10 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download}){
       const {analysisAction:action,analysisDetail:detail,analysisTab:tab,analysisKey:key}=button.dataset;
       if(action==='close'){this.reset();repaint()}
       else if(action==='candidates')void candidates(s);
-      else if(action==='reset'){s.fields={};s.onlySelected=false;s.search='';s.openFilter=null;s.filterSearch={};s.needsCandidates=false;void candidates(s)}
-      else if(action==='filter'&&filterKeys.includes(key)){s.openFilter=s.openFilter===key?null:key;repaint()}
+      else if(action==='run')void run(s);
+      else if(action==='advanced'){s.advanced=!s.advanced;repaint()}
+      else if(action==='reset'){stopClose();s.fields={};s.onlySelected=false;s.search='';s.openFilter=null;s.filterSearch={};s.needsCandidates=false;void candidates(s)}
+      else if(action==='filter'&&filterKeys.includes(key)){stopClose();s.openFilter=s.openFilter===key?null:key;repaint()}
       else if(action==='remove-filter'&&filterKeys.includes(key)){
         s.fields[key]=(s.fields[key]??[]).filter(value=>value!==button.dataset.analysisValue);
         invalidate(s);invalidateCandidates(s);repaint();
@@ -256,7 +278,6 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download}){
         if(action==='page-select')s.onlySelected=true;
         invalidate(s);repaint();
       }
-      else if(action==='analyze')void analyze(s);
       else if(action==='print'&&s.data&&!s.busy)print({...s.data,analysisLabel:'조건 적용 통합 결과',analysisConditions:conditionText(s)});
       else if(action==='ppt'&&s.data&&!s.busy){const shown=s.data;download({...shown,analysisLabel:'조건 적용 통합 결과',analysisConditions:conditionText(s)},()=>s.data===shown&&!s.busy)}
       else if(action==='prev'||action==='next'){s.page+=action==='prev'?-1:1;repaint()}
@@ -272,8 +293,9 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download}){
         else s.fields[key]=input.value;
         if(key!=='comparisonAxis'&&key!=='trendGranularity')invalidateCandidates(s)}
       else if(id){if(input.checked)s.selected.add(id);else s.selected.delete(id);s.onlySelected=true}
-      else s.onlySelected=input.dataset.analysisSelection==='selected';
+      else{s.onlySelected=input.dataset.analysisSelection==='selected';if(s.onlySelected&&!s.candidates&&!s.busy){void candidates(s);return}}
       repaint();
+      if(key&&filterKeys.includes(key)&&input.type==='checkbox')this.scheduleClose();
     },
   };
 }

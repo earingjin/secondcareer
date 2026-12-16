@@ -1080,6 +1080,7 @@ $('#app').addEventListener('click',event=>{
   }else if(workspace?.contains(button)){
     adminAnalysis.click(button);
     const {analysisAction:action,analysisKey:key}=button.dataset;
+    if(action==='advanced')$('[data-analysis-action="advanced"]')?.focus({preventScroll:true});
     if(key&&(action==='filter'||action==='remove-filter')){
       const picker=$(`[data-analysis-group="${key}"]`);
       const focus=action==='filter'&&picker?.querySelector('[aria-expanded="true"]')
