@@ -245,9 +245,9 @@ test.describe('admin aggregate screens 4-6',()=>{
   const sec=page=>page.locator('#admin-aggregate');
   const open1=async page=>{await login(page);await expect(sec(page).locator('[data-agg-kpi="n"]')).toBeVisible()};
   const tab=(page,k)=>sec(page).locator(`[data-analysis-tab="${k}"]`);
-  // 6-D1-4: a customer condition is chosen in the condition list and applied with 분석 적용 (candidate lookup, then analysis).
+  // 6-D1-4: a customer condition is chosen in the condition list and applied with 분석 결과 조회 (candidate lookup, then analysis).
   const pickCompany=async(page,id)=>{const picker=sec(page).locator('[data-analysis-group="companyIds"]');await picker.locator('[data-analysis-action="filter"]').click();await picker.locator(`[data-analysis-field="companyIds"][value="${id}"]`).check()};
-  const applyConditions=page=>sec(page).getByRole('button',{name:'분석 적용'}).click();
+  const applyConditions=page=>sec(page).getByRole('button',{name:'분석 결과 조회'}).click();
 
   test('tabs 1-6 are active, 7-9 stay "구현 예정"; tab switch does not reload; each base line names its population',async({page})=>{
     const errors=[];page.on('pageerror',e=>errors.push(String(e)));

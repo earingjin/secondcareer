@@ -203,13 +203,13 @@ const mediaBoxes=pdf=>[...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s
     expect(errors).toEqual([]);
   });
 
-  // 6-D1-4: the customer is chosen with the condition list and applied with 분석 적용 (candidate lookup, then analysis).
+  // 6-D1-4: the customer is chosen with the condition list and applied with 분석 결과 조회 (candidate lookup, then analysis).
   const pickCompany=async(page,id)=>{
     const picker=sec(page).locator('[data-analysis-group="companyIds"]');
     await picker.locator('[data-analysis-action="filter"]').click();
     await picker.locator(`[data-analysis-field="companyIds"][value="${id}"]`).check();
   };
-  const apply=page=>sec(page).getByRole('button',{name:'분석 적용'}).click();
+  const apply=page=>sec(page).getByRole('button',{name:'분석 결과 조회'}).click();
 
   test('4·11 company condition: printing after a condition change carries only that company and keeps the screen state',async({page})=>{
     const h=seed(people(11,9,{noSat:[2,5]})),calls=await open(page,h);await openReport(page);

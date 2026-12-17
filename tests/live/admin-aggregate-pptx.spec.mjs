@@ -71,9 +71,9 @@ test.describe('admin aggregate PPTX download',()=>{
   const printButton=page=>sec(page).getByRole('button',{name:/통합보고서 9종 인쇄/});
   const openReport=async page=>{await login(page);await expect(sec(page).locator('[data-analysis-tab="r1"]')).toBeVisible()};
   const aggCalls=calls=>calls.filter(c=>c.includes('admin-aggregate')).length;
-  // 6-D1-4: a customer condition is chosen in the condition list and applied with 분석 적용 (candidate lookup, then analysis).
+  // 6-D1-4: a customer condition is chosen in the condition list and applied with 분석 결과 조회 (candidate lookup, then analysis).
   const pickCompany=async(page,id)=>{const picker=sec(page).locator('[data-analysis-group="companyIds"]');await picker.locator('[data-analysis-action="filter"]').click();await picker.locator(`[data-analysis-field="companyIds"][value="${id}"]`).check()};
-  const applyConditions=page=>sec(page).getByRole('button',{name:'분석 적용'}).click();
+  const applyConditions=page=>sec(page).getByRole('button',{name:'분석 결과 조회'}).click();
   const pptButton=page=>sec(page).getByRole('button',{name:/PPT 다운로드/});
   async function download(page){
     const [dl]=await Promise.all([page.waitForEvent('download'),pptButton(page).click()]);
@@ -218,7 +218,7 @@ test.describe('admin aggregate PPTX download',()=>{
     await pptButton(page).click();
     await expect(sec(page).locator('[data-analysis-output-status]')).toHaveText('PPT 파일을 만들고 있습니다.');
     // The result is reloaded while the file is still being prepared: the old result must not be downloaded.
-    await sec(page).getByRole('button',{name:'분석 적용'}).click();
+    await sec(page).getByRole('button',{name:'분석 결과 조회'}).click();
     release();await expect(sec(page).locator('[data-analysis-tab="r1"]')).toBeVisible();
     await page.waitForTimeout(1500);expect(downloads).toBe(0);
     await expect(sec(page).locator('[data-analysis-output-status]')).not.toHaveText('PPT 파일을 내려받았습니다.');

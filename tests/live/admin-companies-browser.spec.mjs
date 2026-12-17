@@ -211,7 +211,7 @@ test('company aggregate rejects stale and mismatched responses and prints the se
   await page.evaluate(()=>{window.print=()=>{}});await page.locator('[data-analysis-action="print"]').click();
   await expect(page.locator('#admin-aggregate-print')).toContainText(b.name);await expect(page.locator('#admin-aggregate-print [data-aggp]')).toHaveCount(9);
   options.aggregateResponse=async(u,r)=>({...r,data:{...r.data,companyId:a.id}});
-  await page.getByRole('button',{name:'분석 적용'}).click();await expect(page.locator('[role="status"]').filter({hasText:'응답을 확인하지 못했습니다'})).toBeVisible();
+  await page.getByRole('button',{name:'분석 결과 조회'}).click();await expect(page.locator('[role="status"]').filter({hasText:'응답을 확인하지 못했습니다'})).toBeVisible();
   await expect(page.locator('[data-analysis-action="print"]')).toBeDisabled();await expect(page.locator('#admin-aggregate-print')).toHaveCount(0);
 });
 

@@ -355,6 +355,7 @@ body:has(#app > .admin-workspace) .nav-inner,
 .admin-analysis-period > label:has(input) { flex: 0 1 12rem; max-width: 12rem; }
 .admin-analysis-period .acts { margin-inline-start: auto; }
 .admin-analysis-target { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-block: 8px; min-width: 0; }
+.admin-analysis-feature { display: flex; align-items: center; gap: 8px; margin-block: 10px 4px; font-weight: 600; }
 .admin-analysis-advanced h4 { margin-block: 12px 4px; }
 .admin-trend-period { margin-block: 8px; }
 .admin-trend-period > label { flex: 0 1 10rem; min-width: 0; }
