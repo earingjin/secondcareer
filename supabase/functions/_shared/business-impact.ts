@@ -18,7 +18,8 @@ export function confirmedImpact(body: Record<string, unknown>) {
   return body.confirmedImpact;
 }
 const live = (expires: unknown, now: number) => expires === null || (typeof expires === 'string' && Date.parse(expires) > now);
-export const linkActive = (link: any, now: number) => link.phase === 'pre' && link.enabled === true && live(link.expires_at, now);
+// A link that takes intakes now: enabled and within validity, pre or post (post links can be activated since 2026-12-17).
+export const linkActive = (link: any, now: number) => ['pre', 'post'].includes(link.phase) && link.enabled === true && live(link.expires_at, now);
 
 // Participants linked by official ID and the stored assessment states (pre/post submitted are kept for statistics).
 export async function participantImpact(admin: any, org: string, column: 'company_id' | 'project_id', id: string) {
@@ -146,12 +147,12 @@ export async function projectImpact(admin: any, org: string, project: any) {
   return {impact, impactKey: await keyOf('project', project, impact)};
 }
 
-// One link. lastActivePublicPre: turning it off leaves the organization without any active public pre-assessment link.
+// One link. lastActivePublicPre (pre-assessment only; a post link never counts): turning it off leaves the organization without any active public pre-assessment link.
 export async function intakeLinkImpact(admin: any, org: string, link: any) {
   const now = Date.now();
   const usage = await linkUsage(admin, [link], now);
   let lastActivePublicPre = false;
-  if (link.company_id === null && linkActive(link, now)) {
+  if (link.phase === 'pre' && link.company_id === null && linkActive(link, now)) {
     const publics = await readAll(() => admin.from('public_intake_links').select('id,phase,enabled,expires_at').eq('organization_id', org).eq('phase', 'pre').is('company_id', null), 'id');
     lastActivePublicPre = !publics.some(l => l.id !== link.id && linkActive(l, now));
   }

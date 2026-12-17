@@ -133,6 +133,46 @@ test('project and link deactivation: separated yearly projects/links, last publi
   expect(await statistics(w)).toEqual(before);
 });
 
+test('active post links count in the activation/reopening impact; the last-public-pre check stays pre only',async()=>{
+  const w=await world(),before=await statistics(w);
+  const patch=(link,body)=>w.h.call(w.h.publicIntakeLinks.handleAdminPublicIntakeLinks,ids.admin,{linkId:link.id,expectedUpdatedAt:link.updatedAt,...body},'PATCH',U);
+  const d0=await companyImpact(w,w.A.id),p0=await projectImpact(w,w.P26.id);
+  expect(d0.data.impact).toMatchObject({links:3,activeLinks:2});expect(p0.data.impact).toMatchObject({links:2,activeLinks:1});
+  // The server is ready for post intakes: activate the project post link and a public (no company/project) post link.
+  w.h.state.postLinkEnabled=true;w.h.state.postMatchPepper='p'.repeat(24);
+  const on=await patch(w.LPOST,{enabled:true});expect(on.status).toBe(200);
+  const PP=await (async()=>{const body={linkId:randomUUID(),name:'공용 사후',phase:'post',companyId:null,projectId:null,expiresAt:null};
+    const c=await w.h.call(w.h.publicIntakeLinks.handleAdminPublicIntakeLinks,ids.admin,body,'POST',U);expect(c.status).toBe(201);return c.data.link;})();
+  const onPublic=await patch(PP,{enabled:true});expect(onPublic.status).toBe(200);
+  // A confirmation taken before the activation no longer matches: nothing is written, the fresh counts come back.
+  const stale=await w.h.call(w.h.companies.handleAdminCompanies,ids.admin,{status:'inactive',expectedUpdatedAt:w.A.updated_at,confirmedImpact:d0.data.impactKey},'PATCH',U+'?id='+w.A.id);
+  expect(stale.status).toBe(409);expect(stale.data).toMatchObject({error:'IMPACT_CHANGED',impact:{mode:'deactivate',links:3,activeLinks:3}});
+  expect(w.t.client_companies.find(c=>c.id===w.A.id).status).toBe('active');
+  // The project and the company count the enabled post link; pre drafts and post sessions are still counted as before.
+  const p1=await projectImpact(w,w.P26.id);
+  expect(p1.data.impact).toMatchObject({links:2,activeLinks:2,openPreDrafts:1,openPostSessions:1});expect(p1.data.impactKey).not.toBe(p0.data.impactKey);
+  // An expired or disabled post link is not active; it counts as a link only.
+  w.t.public_intake_links.find(l=>l.id===w.LPOST.id).expires_at='2020-01-01T00:00:00Z';
+  expect((await projectImpact(w,w.P26.id)).data.impact).toMatchObject({links:2,activeLinks:1});
+  w.t.public_intake_links.find(l=>l.id===w.LPOST.id).expires_at=null;
+  // Link impact: an active post link reports active, and it is never the "last public pre" nor hides it.
+  const lpost=await linkImpact(w,w.LPOST.id),ppub=await linkImpact(w,PP.id),lp=await linkImpact(w,w.LP.id);
+  expect(lpost.data.impact).toMatchObject({active:true,lastActivePublicPre:false,openPostSessions:1});
+  expect(ppub.data.impact).toMatchObject({active:true,lastActivePublicPre:false});
+  expect(lp.data.impact).toMatchObject({active:true,lastActivePublicPre:true});
+  // Deactivating the public pre link while an active public post link exists still ends all public pre intakes (pre only).
+  const preOff=await patch(w.LP,{enabled:false,confirmedImpact:lp.data.impactKey});expect(preOff.status).toBe(200);
+  expect(w.t.public_intake_links.find(l=>l.id===PP.id).enabled).toBe(true);
+  // Company deactivate then reactivate: the reopening count includes the enabled post link, and the ended-project count follows the project.
+  const d1=await companyImpact(w,w.A.id);expect(d1.data.impact).toMatchObject({links:3,activeLinks:3});
+  const closed=await w.h.call(w.h.companies.handleAdminCompanies,ids.admin,{status:'inactive',expectedUpdatedAt:w.A.updated_at,confirmedImpact:d1.data.impactKey},'PATCH',U+'?id='+w.A.id);
+  expect(closed.status).toBe(200);
+  const r=await companyImpact(w,w.A.id);
+  expect(r.data.impact).toMatchObject({mode:'reactivate',links:3,reopenLinks:3,reopenEndedLinks:1});
+  // Activation, deactivation and impact views never touch statistics, classifications or stored assessments.
+  expect(await statistics(w)).toEqual(before);
+});
+
 test('6-C6 follow-up reactivation: reopening and ended-project links are counted, nothing changes in bulk, changed counts are confirmed again',async()=>{
   const w=await world(),before=await statistics(w),links=()=>structuredClone(w.t.public_intake_links);
   const d=await companyImpact(w,w.A.id);

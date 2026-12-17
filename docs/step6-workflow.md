@@ -23,7 +23,7 @@
 ### 범위 밖 및 변경 금지
 
 - 기존 9종 계산식·분모·반올림·순위·유효 모집단 및 STEP 5 필터/기간 정책 변경 금지. 같은 분류 OR, 다른 분류 AND, KST 날짜, 현재 고객사·프로젝트 기준, 사후 접수와 과거 제출 집계 분리 유지.
-- 기존 권한, 무로그인 사전·사후 설문, 응답 저장·매칭·제출·충돌 처리, 개인 결과물 구조 유지. 사후 링크 활성화 금지. 내담자 ID/PW 발급·일괄등록, 상담사 직접 내담자 등록, 고객사별 상담사 사전 배정 등 종료된 기능 복원 금지.
+- 기존 권한, 무로그인 사전·사후 설문, 응답 저장·매칭·제출·충돌 처리, 개인 결과물 구조 유지. 사후 링크 활성화는 2026-12-17 결정으로 허용(서버 준비 확인 시, 신규 링크는 비활성 생성). 내담자 ID/PW 발급·일괄등록, 상담사 직접 내담자 등록, 고객사별 상담사 사전 배정 등 종료된 기능 복원 금지.
 - PDF 직접 생성/다운로드(브라우저 인쇄·PDF 저장은 6-A 확정), 보고서 저장·재발행·배포 이력, 관리자 사후 개인별 비교 출력(REQ-C-010), 필터 저장·최근 조건 재사용·스냅샷·후보 정렬 열·통계 결과표 별도 다운로드·관리자 모바일 전용 구성은 미확정 또는 검토 후보. 승인 전 구현하지 않는다. 확정된 개인별 데이터 추출과 통계 결과표 다운로드는 서로 다른 기능이다.
 - 실개인정보 도입, 운영 배포, DB 적용, Edge 배포, 환경변수 변경, main 병합, 기존 데이터 삭제, 신규 외부 서비스·비용은 각각 별도 승인. 합성 자료만 사용한다.
 
@@ -79,7 +79,7 @@
 | 프로젝트 | `admin-projects.js` / `secondcareer-admin-projects` GET·POST·PATCH. `client_projects` `active/inactive`, 동명 허용. 분석은 프로젝트 ID·유형·사업 기간 사용 | 기존 비활성화. 분류·진단·사업 기간 보존, 신규 분류·링크 발급·활성화·접수 차단(기존). 실행 전 연결 내담자·활성 링크·작성 중 초안 수 안내. 사업 종료일은 STEP 7 보관기한 기준 후보이므로 종료일 변경 이력 보존 방안은 STEP 7 설계 |
 | 상담사 | `admin-counselors.js` 삭제 버튼·`secondcareer-admin-counselors` PATCH → `secondcareer_change_counselor_status_v1`(A-05). `user_profiles.counselor_status='deleted'`, 세션 회수 기준 시각·`counselor_access_events`. 로그인·공통 인가·RLS·배정 RPC가 상태 검사, C-03 트리거가 암호문 폐기 | 확정 정책과 의미가 같아 기존 경로·계약 그대로. Auth·프로필·로그인 ID 매핑·배정·진단 유지, 서비스 접근·새 배정 차단. 삭제 전 배정 인원 표시, 개별 인계는 기존 분류·배정 경로. 자동 배정 해제·이관은 별도 정책 결정 |
 | 고객사 담당자 | `admin-company-managers.js` / `secondcareer-admin-company-managers` GET·POST·PATCH(`status`, `grant`, `revoke`). `revoke`는 `company_manager_access` 관계 행만 삭제. 계정 `company_manager_accounts` `active/suspended`. `_shared/company-manager-access.ts`가 계정·관계 조회 | 고객사 하나의 권한 회수는 기존 `revoke`. 계정 삭제는 `status`에 `deleted` 추가(DB 변경 승인 필요, C-06)로 전체 접근 종료·재활성화·신규 권한 부여 차단, Auth·매핑·접근·발급 이력 보존. 담당자 API가 매 요청 계정 상태를 다시 읽으므로 세션 회수 열은 추가하지 않음. 고객사 비활성화는 그 고객사 접근만 차단 |
-| 진단 링크 | `admin-public-intake-links.js` / `secondcareer-admin-public-intake-links` GET·POST·PATCH. `public_intake_links` 활성·만료 관리. 사전 `public_intakes`·`public_intake_limits`, 사후 `post_link_sessions`·`post_link_events`·`post_link_limits`가 링크 참조 | 기존 비활성화. 만료·KST 규칙과 사후 활성화 금지 유지, 제출·초안·요청 이력 보존, 대체 링크는 별도 ID. 마지막 활성 공용 사전 링크를 끄기 전 접수 중단 영향 안내 |
+| 진단 링크 | `admin-public-intake-links.js` / `secondcareer-admin-public-intake-links` GET·POST·PATCH. `public_intake_links` 활성·만료 관리. 사전 `public_intakes`·`public_intake_limits`, 사후 `post_link_sessions`·`post_link_events`·`post_link_limits`가 링크 참조 | 기존 비활성화. 만료·KST 규칙 유지, 사후 링크도 링크별 활성·비활성화(서버 준비 확인 시)하며 활성 사후 링크도 영향 확인의 사용 중·재접수 링크 수에 포함, 제출·초안·요청 이력 보존, 대체 링크는 별도 ID. 마지막 활성 공용 사전 링크를 끄기 전 접수 중단 영향 안내 |
 | 내담자 | `admin-directory-view.js` / `secondcareer-admin-directory`(조회), `secondcareer-admin-participant-assignment`(분류·배정만). 참여자 삭제 경로 없음 | 삭제·통계 제외 경로를 만들지 않는다. 개인정보는 STEP 7 비식별화(D-01). 개별 업무 종료 기능은 확정 정책에 없어 만들지 않는다 |
 
 **API·서버 처리.** 고객사·프로젝트·링크는 스키마·기존 PATCH 계약을 바꾸지 않고 관리자 조회 `GET ?view=impact&id=`로 건수만 반환한다. 담당자 삭제만 상태 값·이력 표·RPC가 필요하다(C-06, DB 적용 승인 대기). 영향 건수는 안내용이며 실행 시점 상태 검사가 기준이다. 기존 `authenticateAdmin`·조직·대상 범위를 재사용하고 상태 전환과 성공 이력은 한 트랜잭션, 동일 요청은 같은 결과, 오래된 버전·타 조직·이미 삭제된 대상은 거부한다. 브라우저 직접 쓰기 권한은 넓히지 않는다. 비활성 대상은 과거 조회·필터에 남고 분류를 NULL로 만들거나 옮기지 않는다.

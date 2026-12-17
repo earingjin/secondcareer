@@ -57,7 +57,7 @@ DB 복구: 모든 NULL 링크를 승인된 방식으로 처리한 뒤 한 트랜
 
 ## 링크 관리 API (STEP 3-C)
 
-`secondcareer-admin-public-intake-links`(gateway `verify_jwt=true`): `GET`(무인자=공용 사전 링크 호환 응답, `?view=management`=이름·진단 유형·연결 대상·수정 시각·활성 후보 포함), `POST`(클라이언트가 한 번 생성한 링크 ID의 INSERT 전용, 항상 비활성), `PATCH`(이름·활성 여부·만료 시각, 기대 수정 시각 필수). 조직·유형·고객사·프로젝트·ID 변경과 삭제는 허용하지 않는다. 사전 링크 URL은 `entry=pre&linkId` 계약을 유지한다. 사후 링크는 비활성 생성과 URL 표시·복사·열기만 제공하며 활성화는 DB 제약과 Edge `POST_LINK_DISABLED`가 이중으로 막는다. 연결 대상 확인과 저장 사이의 경합은 접수 RPC의 시작·제출 시 활성 대상 재확인으로 보완한다.
+`secondcareer-admin-public-intake-links`(gateway `verify_jwt=true`): `GET`(무인자=공용 사전 링크 호환 응답, `?view=management`=이름·진단 유형·연결 대상·수정 시각·활성 후보 포함, 두 응답 모두 사후 접수 준비 여부 `postIntakeReady` 불리언 포함), `POST`(클라이언트가 한 번 생성한 링크 ID의 INSERT 전용, 항상 비활성), `PATCH`(이름·활성 여부·만료 시각, 기대 수정 시각 필수). 조직·유형·고객사·프로젝트·ID 변경과 삭제는 허용하지 않는다. 사전 링크 URL은 `entry=pre&linkId` 계약을 유지한다. 사후 링크도 비활성으로 생성하고 링크별로 활성·비활성화한다. 서버 사후 접수 준비 상태(`postIntakeReady`)가 확인되지 않으면 신규 활성화는 `POST_NOT_CONFIGURED`(503)로 막고, DB 제약 `public_intake_links_post_disabled`는 `b02-post-link-activation.sql` 적용 전까지 남아 활성화를 막는다. 연결 대상 확인과 저장 사이의 경합은 접수 RPC의 시작·제출 시 활성 대상 재확인으로 보완한다.
 
 ## 운영 반영·실제 검증 절차
 
