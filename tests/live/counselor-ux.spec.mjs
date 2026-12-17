@@ -34,7 +34,7 @@ test('제출일은 UTC가 아닌 한국시간 날짜로 표시한다(자정 경�
  await expect(row.locator('[data-label="사전진단 · 제출일"] .counselor-date')).toHaveText('2026-12-01');
  await expect(row.locator('.counselor-date').last()).toHaveText('2027-01-01');
 });
-test('공식 고객사 ID 필터는 같은 이름의 고객사를 구분하고 재조회 시 변경과 미분류를 반영한다',async({page})=>{
+test('고객사 ID 필터는 같은 이름의 고객사를 구분하고 재조회 시 변경과 미분류를 반영한다',async({page})=>{
  const a='40000000-0000-4000-8000-000000000001',b='40000000-0000-4000-8000-000000000002';
  const linked=id=>({company_id:id,official_company_name:'같은 고객사'});
  const unclassified={company_id:null,official_company_name:null};

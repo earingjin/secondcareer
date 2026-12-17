@@ -102,7 +102,7 @@ test('assigned counselor list and both report paths read the current official co
       const html=sheets(r.data.html);
       expect(html).toBe(sheets(other.data.html));
       expect(html).not.toContain('과거 응답에 남은 값');
-      expect(html.match(new RegExp(`공식 고객사(?: <b>|</th><td colspan="3">)${htmlName}`,'g'))).toHaveLength(count);
+      expect(html.match(new RegExp(`고객사(?: <b>|</th><td colspan="3">)${htmlName}`,'g'))).toHaveLength(count);
       if(kind!=='p')expect(html).toContain('입력 경력 회사');
     }
   }
@@ -110,7 +110,7 @@ test('assigned counselor list and both report paths read the current official co
   first.organization_id='other-org';
   expect((await getList()).data.participants[0]).toMatchObject({company_id:COMPANY_A,official_company_name:null});
   for(const r of [await admin(h,ids.admin,p.id,'p'),await counselor(h,ids.counselor,p.id,'p')]){
-    expect(r.data.html).toContain('공식 고객사 <b>고객사 확인 필요</b>');
+    expect(r.data.html).toContain('고객사 <b>고객사 확인 필요</b>');
     expect(r.data.html).not.toContain('링크 고객사');
   }
   h.state.failReadsOf='client_companies';
@@ -119,7 +119,7 @@ test('assigned counselor list and both report paths read the current official co
   expect(list.data.participants[0]).toMatchObject({company_id:COMPANY_A,official_company_name:null});
   for(const r of [await admin(h,ids.admin,p.id,'p'),await counselor(h,ids.counselor,p.id,'p')]){
     expect(r.status).toBe(200);
-    expect(r.data.html).toContain('공식 고객사 <b>고객사 확인 필요</b>');
+    expect(r.data.html).toContain('고객사 <b>고객사 확인 필요</b>');
   }
 });
 
