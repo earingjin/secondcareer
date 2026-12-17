@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {serve} from '../tools/serve-static.mjs';
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
 let server;test.beforeAll(async()=>{server=await serve('src')});test.afterAll(async()=>{await server.close()});
-async function setup(page,{enabled=true,realLogin=false}={}){
+async function setup(page,{enabled=true,realLogin=false,withoutCapability=false}={}){
   const h=harness();h.state.managerEnabled=enabled;const calls=[];
   const fields={start_date:'2026-11-01',end_date:'2027-01-31',pm_name:'합성 PM',pm_email:'pm@example.invalid',pm_phone:'01000000000'};
   const c=(await h.call(h.companies.handleAdminCompanies,ids.admin,{...fields,name:'허용 고객사'})).data.company;
@@ -14,8 +14,8 @@ async function setup(page,{enabled=true,realLogin=false}={}){
     const req=route.request(),u=new URL(req.url()),body=req.postDataJSON(),token=req.headers().authorization?.replace(/^Bearer /,'');
     const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,apikey,content-type','Access-Control-Allow-Methods':'GET,POST,PATCH,OPTIONS','Content-Type':'application/json'};
     if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
-    calls.push({path:u.pathname,body});let r;
-    if(u.pathname.endsWith('/secondcareer-login')&&realLogin)r=await h.call(h.login,null,body);
+    calls.push({path:u.pathname,search:u.search,method:req.method(),body});let r;
+    if(u.pathname.endsWith('/secondcareer-login')&&(realLogin||req.method()==='GET'))r=await h.call(h.login,null,body,req.method(),'https://fixture.invalid/'+u.search);
     else if(u.pathname.endsWith('/secondcareer-login')){const id=h.signIn(body.loginId,body.password)?.id;r=id?{status:200,data:{access_token:id,refresh_token:'refresh-'+id,expires_in:3600}}:{status:401,data:{error:'INVALID_CREDENTIALS'}}}
     else if(u.pathname==='/auth/v1/token'){const id=body.refresh_token.replace(/^refresh-/,'');r={status:200,data:{access_token:id,refresh_token:'refresh-'+id,expires_in:3600}}}
     else if(u.pathname==='/auth/v1/logout')return route.fulfill({status:204,headers});
@@ -24,12 +24,13 @@ async function setup(page,{enabled=true,realLogin=false}={}){
       const handler=handlers[u.pathname.split('/').at(-1)];if(!handler)throw Error('Unexpected request '+u.pathname);
       r=await h.call(handler,token,body,req.method(),'https://fixture.invalid/'+u.search);
     }
+    if(withoutCapability&&u.pathname.endsWith('/secondcareer-account')&&r.data?.profile?.role==='admin')delete r.data.companyManagerEnabled;
     return route.fulfill({status:r.status,headers,body:JSON.stringify(r.data)});
   });
   await page.goto(server.url);return {h,c,b,calls};
 }
 async function login(page,id='admin01',pw='Fixture-password-123!'){await page.locator('#lg-id').fill(id);await page.locator('#lg-pw').fill(pw);await page.getByRole('button',{name:'로그인',exact:true}).click()}
-async function detail(page,id){if(await page.getByRole('button',{name:'고객사 목록으로'}).isVisible())await page.getByRole('button',{name:'고객사 목록으로'}).click();await page.locator(`[data-company-id="${id}"]`).getByRole('button',{name:'고객사 설정'}).click();await expect(page.locator('[data-company-manager-host] h3')).toBeVisible()}
+async function detail(page,id){if(await page.getByRole('button',{name:'고객사 목록으로'}).isVisible())await page.getByRole('button',{name:'고객사 목록으로'}).click();await page.locator(`[data-company-id="${id}"]`).getByRole('button',{name:'고객사 설정'}).click();await expect(page.locator('[data-company-target]')).toBeVisible()}
 const issueSection=page=>page.locator('[data-manager-section="issue"] summary');
 async function issue(page,email='synthetic@example.invalid'){
   await issueSection(page).click();
@@ -128,26 +129,58 @@ test('6-C6 account deletion: hidden until the DB change exists, shows the impact
   await expect(page.locator('#lg-id')).toBeVisible();await expect(page.getByText(c.name,{exact:true})).toHaveCount(0);
 });
 
-test('company-manager feature off (default): the admin screen shows no issuance or management, the manager login screen refuses e-mail sign-in without a token',async({page})=>{
+test('company-manager hold hides the admin controls and blocks the direct login entry',async({page})=>{
   const {h,c,calls}=await setup(page,{enabled:false,realLogin:true});
-  await login(page);await page.getByRole('link',{name:'고객사 관리',exact:true}).click();await page.getByRole('button',{name:'고객사 목록 조회',exact:true}).click();
-  await page.locator(`[data-company-id="${c.id}"]`).getByRole('button',{name:'고객사 설정'}).click();
-  const host=page.locator('[data-company-manager-host]');
-  // The screen does not know the server flag before a call: the first call is refused and the panel closes.
-  await host.getByRole('button',{name:'담당자 목록 조회'}).click();
-  await expect(host.locator('[role="status"]')).toHaveText('담당자 계정 연동 검증 전에는 사용할 수 없습니다.');
-  await expect(host.locator('[data-manager-feature-off]')).toContainText('기능 비활성');
-  await expect(host.locator('[data-manager-section]')).toHaveCount(0);
-  await expect(host.getByRole('button',{name:'담당자 계정 발급',exact:true})).toHaveCount(0);
-  await expect(host.locator('table')).toHaveCount(0);
-  expect(h.state.tables.company_manager_accounts).toHaveLength(0);expect(h.state.tables.company_manager_registration_requests).toHaveLength(0);
+  await login(page);
+  await page.getByRole('link',{name:'고객사 관리',exact:true}).click();
+  await page.getByRole('button',{name:'고객사 목록 조회',exact:true}).click();
+  await detail(page,c.id);
+  await expect(page.getByRole('group',{name:'담당 PM 정보'})).toBeVisible();
+  await expect(page.getByLabel('PM 이름 *')).toHaveValue('합성 PM');
+  await expect(page.getByRole('heading',{name:'프로젝트 관리'})).toBeVisible();
+  await expect(page.locator('[data-company-manager-host]')).toHaveCount(0);
+  await expect(page.getByText('고객사 담당자 계정 관리',{exact:true})).toHaveCount(0);
+  await expect(page.locator('[data-company-status-note]')).not.toContainText('담당자');
+  expect(calls.filter(x=>x.path.includes('company-manager'))).toHaveLength(0);
+  expect(h.state.tables.company_manager_accounts).toHaveLength(0);
+  expect(h.state.tables.company_manager_registration_requests).toHaveLength(0);
   await page.getByRole('button',{name:'로그아웃',exact:true}).click();
-  await page.goto(server.url+'?entry=company-manager');
+
   const before=calls.length;
-  await login(page,'manager@example.invalid','Manager-password-123!');
-  await expect(page.locator('#app')).toContainText('고객사 담당자 로그인은 현재 사용할 수 없습니다.');
-  await expect(page.locator('#lg-id')).toBeVisible();
-  // Only the refused login request was sent: no token, so no account or company read follows.
-  expect(calls.slice(before).map(x=>x.path.split('/').at(-1))).toEqual(['secondcareer-login']);
+  await page.goto(server.url+'?entry=company-manager');
+  await expect(page.getByText('이 접속 경로는 현재 사용할 수 없습니다.')).toBeVisible();
+  await expect(page.locator('#lg-id, #company-manager-dashboard')).toHaveCount(0);
+  await page.evaluate(()=>window.doLogin());
+  expect(calls.slice(before).map(x=>[x.method,x.path,x.search])).toEqual([
+    ['GET','/functions/v1/secondcareer-login','?view=company-manager-availability'],
+  ]);
   expect(await page.evaluate(()=>JSON.stringify({...sessionStorage,...localStorage}))).not.toMatch(/access_token|refresh-/);
+  await page.getByRole('link',{name:'일반 로그인으로 이동'}).click();
+  await expect(page.getByLabel('아이디',{exact:true})).toBeVisible();
+});
+
+test('an older account response without the flag stays closed and never probes manager APIs',async({page})=>{
+  const {c,calls}=await setup(page,{withoutCapability:true});
+  await login(page);
+  await page.getByRole('link',{name:'고객사 관리',exact:true}).click();
+  await page.getByRole('button',{name:'고객사 목록 조회',exact:true}).click();
+  await detail(page,c.id);
+  await expect(page.locator('[data-company-manager-host]')).toHaveCount(0);
+  expect(calls.filter(x=>x.path.includes('company-manager'))).toHaveLength(0);
+});
+
+test('a server refusal closes an already-open manager section for the session',async({page})=>{
+  const {h,c,b,calls}=await setup(page);
+  await login(page);
+  await page.getByRole('link',{name:'고객사 관리',exact:true}).click();
+  await page.getByRole('button',{name:'고객사 목록 조회',exact:true}).click();
+  await detail(page,c.id);
+  const host=page.locator('[data-company-manager-host]');
+  await expect(host.getByRole('button',{name:'담당자 목록 조회'})).toBeVisible();
+  h.state.managerEnabled=false;
+  await host.getByRole('button',{name:'담당자 목록 조회'}).click();
+  await expect(host).toHaveCount(0);
+  await detail(page,b.id);
+  await expect(host).toHaveCount(0);
+  expect(calls.filter(x=>x.path.endsWith('/secondcareer-admin-company-managers'))).toHaveLength(1);
 });

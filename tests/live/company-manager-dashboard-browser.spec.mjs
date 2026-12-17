@@ -31,7 +31,8 @@ async function setup(page,{postEnabled=false,changed=true,grantB=true}={}){
     const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,apikey,content-type','Access-Control-Allow-Methods':'GET,POST,PATCH,OPTIONS','Content-Type':'application/json'};
     if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
     calls.push({path:u.pathname,search:u.search,method:req.method()});let r;
-    if(u.pathname.endsWith('/secondcareer-login')){const id=h.signIn(body.loginId,body.password)?.id;r=id?{status:200,data:{access_token:id,refresh_token:'refresh-'+id,expires_in:3600}}:{status:401,data:{error:'INVALID_CREDENTIALS'}}}
+    if(u.pathname.endsWith('/secondcareer-login')&&req.method()==='GET')r=await h.call(h.login,null,undefined,'GET','https://fixture.invalid/'+u.search);
+    else if(u.pathname.endsWith('/secondcareer-login')){const id=h.signIn(body.loginId,body.password)?.id;r=id?{status:200,data:{access_token:id,refresh_token:'refresh-'+id,expires_in:3600}}:{status:401,data:{error:'INVALID_CREDENTIALS'}}}
     else if(u.pathname==='/auth/v1/token'){const id=body.refresh_token.replace(/^refresh-/,'');r={status:200,data:{access_token:id,refresh_token:'refresh-'+id,expires_in:3600}}}
     else if(u.pathname==='/auth/v1/logout')return route.fulfill({status:204,headers});
     else{
@@ -73,6 +74,21 @@ test('allowed company counts, stage table, counselor completion, post not operat
   expect(calls.filter(c=>c.path.endsWith('-progress')).every(c=>c.method==='GET'&&/^\?companyId=[0-9a-f-]{36}$/.test(c.search))).toBe(true);
   expect(await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}))).not.toMatch(/"20"|나상담|숨김/);
   await expect(page.locator('#company-manager-dashboard').getByRole('button')).toHaveText(['새로고침','로그아웃']);
+});
+
+test('a saved manager session is cleared after the hold without assessment or manager requests',async({page})=>{
+  const {h,loginId,calls}=await setup(page);
+  await login(page,loginId,PW);
+  await expect(dash(page)).toBeVisible();
+  h.state.managerEnabled=false;
+  const before=calls.length;
+  await page.reload();
+  await expect(page.getByText('이 접속 경로는 현재 사용할 수 없습니다.')).toBeVisible();
+  await expect(dash(page)).toHaveCount(0);
+  expect(calls.slice(before).map(x=>x.path)).toEqual([
+    '/auth/v1/token','/functions/v1/secondcareer-account','/functions/v1/secondcareer-login',
+  ]);
+  expect(await page.evaluate(()=>sessionStorage.getItem('sp-live-refresh-token'))).toBeNull();
 });
 
 test('zero participants, post enabled values, withheld cells and loading are distinct',async({page})=>{

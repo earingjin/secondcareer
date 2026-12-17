@@ -1,6 +1,7 @@
 import {authenticate, APIError} from './registration-http.ts';
 import {readAll} from './admin-access.ts';
-export const managerEnabled = () => { if (Deno.env.get('SECONDCAREER_COMPANY_MANAGER_ENABLED') !== 'true') throw new APIError('MANAGER_NOT_CONFIGURED',503); };
+export const isManagerEnabled = () => Deno.env.get('SECONDCAREER_COMPANY_MANAGER_ENABLED') === 'true';
+export const managerEnabled = () => { if (!isManagerEnabled()) throw new APIError('MANAGER_NOT_CONFIGURED',503); };
 export async function managerAccess(req: Request) {
   const context = await authenticate(req,['company_manager']);
   await managerAccount(context);

@@ -1,10 +1,14 @@
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
+import {isManagerEnabled} from '../_shared/company-manager-access.ts';
 import {counselorSession} from '../_shared/counselor-access.ts';
-const h={"Content-Type":"application/json","Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS","Cache-Control":"no-store"};
+const h={"Content-Type":"application/json","Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Cache-Control":"no-store"};
 const out=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:h});
 const fail=()=>out({error:"INVALID_CREDENTIALS"},401);
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:h});
+ if(req.method==="GET"&&new URL(req.url).search==="?view=company-manager-availability"){
+   return out({companyManagerEnabled:isManagerEnabled()});
+ }
  if(req.method!=="POST")return out({error:"METHOD_NOT_ALLOWED"},405);
  if(Number(req.headers.get("content-length")||0)>2048)return out({error:"INVALID_REQUEST"},400);
  let body:Record<string,unknown>;
@@ -17,7 +21,7 @@ Deno.serve(async(req:Request)=>{
  // Email login exists only for client-company managers. While the feature is off (SECONDCAREER_COMPANY_MANAGER_ENABLED,
  // default off) no lookup or sign-in is attempted and no token is issued. Checked before any account read, so the answer
  // says nothing about whether the address belongs to an account.
- if(managerEmail&&Deno.env.get("SECONDCAREER_COMPANY_MANAGER_ENABLED")!=="true")return out({error:"MANAGER_LOGIN_UNAVAILABLE"},503);
+ if(managerEmail&&!isManagerEnabled())return out({error:"MANAGER_LOGIN_UNAVAILABLE"},503);
  const url=Deno.env.get("SUPABASE_URL"),secret=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),pub=Deno.env.get("SUPABASE_ANON_KEY");
  if(!url||!secret||!pub)return out({error:"SERVER_CONFIG"},503);
  const admin=createClient(url,secret,{auth:{persistSession:false,autoRefreshToken:false}});
@@ -53,6 +57,8 @@ Deno.serve(async(req:Request)=>{
  if(!mapping)return fail();
  const {data:profile,error:profileError}=await admin.from('user_profiles').select('role,counselor_status').eq('user_id',mapping.user_id).maybeSingle();
  if(profileError)return out({error:"AUTH_TEMPORARILY_UNAVAILABLE"},503);
+ // The internal ID mapping must also honor the hold before Auth can issue a session.
+ if(profile?.role==='company_manager'&&!isManagerEnabled())return fail();
  if(profile?.role==='counselor'&&profile.counselor_status!=='active')return fail();
  const client=createClient(url,pub,{auth:{persistSession:false,autoRefreshToken:false}});
  const {data:session,error:signError}=await client.auth.signInWithPassword({email:mapping.internal_email,password});

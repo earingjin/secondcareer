@@ -176,7 +176,18 @@ test('6-C6 follow-up reactivation: reopening and ended-project links are counted
 test('company-manager feature off (default): login, existing token, issuance, grant, status, impact and direct APIs are closed',async()=>{
   const w=await world(),issue=await managers(w),m=await issue(w.A.id,'flag@example.invalid');
   expect((await w.h.call(w.h.login,null,{loginId:'flag@example.invalid',password:'Changed-manager-123!'})).status).toBe(200);
+  const capability=()=>w.h.call(w.h.login,null,undefined,'GET',U+'?view=company-manager-availability');
+  expect((await capability()).data).toEqual({companyManagerEnabled:true});
   w.h.state.managerEnabled=false;
+  const reads=w.h.state.reads.length,writes=w.h.state.writes.length;
+  const closed=await capability();
+  expect(closed.data).toEqual({companyManagerEnabled:false});
+  expect(closed.headers.get('cache-control')).toBe('no-store');
+  expect(w.h.state.reads.length).toBe(reads);
+  expect(w.h.state.writes.length).toBe(writes);
+  expect((await w.h.call(w.h.account.handleAccount,ids.admin)).data.companyManagerEnabled).toBe(false);
+  const internalId=w.t.server_login_lookup.find(r=>r.user_id===m.managerId).login_id;
+  expect((await w.h.call(w.h.login,null,{loginId:internalId,password:'Changed-manager-123!'})).data).toEqual({error:'INVALID_CREDENTIALS'});
   // No token is issued: the e-mail login is refused before any account read, also for an unknown address.
   for(const loginId of ['flag@example.invalid','nobody@example.invalid']){
     const r=await w.h.call(w.h.login,null,{loginId,password:'Changed-manager-123!'});

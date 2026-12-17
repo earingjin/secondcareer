@@ -117,7 +117,7 @@ export function createAdminProjects({api,canUse}){
       // confirmed impact. Other edits (name, dates, PM) are saved as before.
       const off=body.status==='inactive';let reopenEnded=0;
       const result=body.status
-        ?await confirmImpact({kind:off?'project':'project-reactivate',name,load:()=>api.projectImpact(id),execute:key=>api.saveProject(id,{...body,confirmedImpact:key}),
+        ?await confirmImpact({kind:off?'project':'project-reactivate',name,includeCompanyManagers:api.companyManagerAdminAvailable(),load:()=>api.projectImpact(id),execute:key=>api.saveProject(id,{...body,confirmedImpact:key}),
           question:off?'프로젝트를 비활성화(업무 종료)하시겠습니까?':'프로젝트를 재활성화하시겠습니까?',onConfirmed:i=>{reopenEnded=i.reopenEndedLinks||0}})
         :await api.saveProject(id,body);
       if(!current(run))return;

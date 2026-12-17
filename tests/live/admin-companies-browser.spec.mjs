@@ -138,7 +138,7 @@ test('admin starts with the dashboard, opens a customer by name and returns with
   await expect(page.locator('.admin-sidebar [data-company-dashboard-tab]')).toHaveCount(0);
   await page.locator('[data-company-dashboard-back]').click();await expect(list).toBeVisible();
   await sec(page).locator(`[data-company-id="${a.id}"]`).getByRole('button',{name:'고객사 설정'}).click();await expect(sec(page).locator('[data-company-target]')).toHaveText(a.name);await expect(sec(page).locator('[data-company-form]')).toHaveAttribute('data-id',a.id);
-  await expect(sec(page).locator('[data-company-manager-host]')).toBeVisible();await expect(sec(page).locator('[data-company-assignments]')).toHaveCount(0);
+  await expect(sec(page).locator('[data-company-manager-host]')).toHaveCount(0);await expect(sec(page).locator('[data-company-assignments]')).toHaveCount(0);
   await sec(page).getByRole('button',{name:'고객사 목록으로'}).click();await expect(list).toBeVisible();await expect(sec(page).locator('[data-company-form]')).toHaveCount(0);
   for(const id of ['admin-directory','admin-progress','admin-aggregate','admin-assessment-url','admin-counselors']){
     await page.locator(`a[href="#${id}"]`).click();await expect(page.locator(`#${id}`)).toBeVisible();
@@ -353,7 +353,7 @@ test('company list, operations and settings fit desktop and mobile viewports',as
     await company.getByRole('button',{name:'고객사 설정'}).click();
     await expect(sec(page).getByRole('group',{name:'기본정보'})).toBeVisible();
     await expect(sec(page).getByRole('group',{name:'담당 PM 정보'})).toBeVisible();
-    await expect(sec(page).getByRole('heading',{name:'고객사 담당자 계정 관리'})).toBeVisible();
+    await expect(sec(page).getByRole('heading',{name:'고객사 담당자 계정 관리'})).toHaveCount(0);
     await fits('company-settings');
     await sec(page).getByRole('button',{name:'고객사 목록으로'}).click();
   }

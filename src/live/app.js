@@ -38,6 +38,8 @@ let postApproved=false;
 let counselorFilter={name:'',status:'all',company:'all',page:1};
 let counselorReturn=null,counselorLoadError=false,counselorLastLoadedAt=null;
 let mustChangePassword=false,managerCompanies=[];
+const isManagerEntry=new URLSearchParams(location.search).get('entry')==='company-manager';
+let managerEntryAvailable=false;
 let assessmentUrl='',assessmentUrlMessage='',assessmentUrlInput='';
 let publicIntakeLinks={data:null,loading:false,error:'',feedback:''},publicIntakeRun=0,publicIntakeTimer=null;
 // REQ-A-004: update counts without re-rendering the URL input.
@@ -141,6 +143,7 @@ function hydrate(data){
     profile.role!==data.profile.role||data.mustChangePassword===true)){clearPublicIntakeLinks();clearAggregatePrint()}
   managerCompanies=[];
   if(data.profile.role==='company_manager'){
+    managerEntryAvailable=true;
     if(!Array.isArray(data.companies)||!data.companies.every(c=>typeof c.id==='string'&&typeof c.name==='string')||data.participants.length||data.assessments.length)throw Error('고객사 권한 응답을 확인하지 못했습니다.');
     managerCompanies=[...data.companies].sort((a,b)=>a.name.localeCompare(b.name,'ko'));
   }
@@ -200,14 +203,13 @@ function nav(v){
   S.view=v;S.err='';render();if(v==='cns'&&counselorReturn)restoreCounselorPosition();else window.scrollTo(0,0);
 }
 async function doLogin(){
-  if(busy)return;
+  if(busy||isManagerEntry&&!managerEntryAvailable)return;
   const id=$('#lg-id').value.trim(),pw=$('#lg-pw').value;$('#lg-pw').value='';
-  const isManagerEntry=new URLSearchParams(location.search).get('entry')==='company-manager';
   const loginValid=isManagerEntry?(id.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(id)):/^[a-zA-Z0-9][a-zA-Z0-9_-]{5,31}$/.test(id);
   if(!loginValid||pw.length<8||pw.length>128){S.err=isManagerEntry?'담당자 이메일과 8자리 이상의 비밀번호를 입력해 주세요.':'부여받은 아이디와 8자리 이상의 비밀번호를 입력해 주세요.';render();return}
   busy=true;S.err='';render();
   try{const data=await api.login(id,pw);openAccount(data);
-  }catch(e){api.clear();reset();S.err=e.message}finally{busy=false;render();if(profile?.role==='counselor')window.scrollTo(0,0)}
+  }catch(e){if(e.code==='MANAGER_LOGIN_UNAVAILABLE'||e.code==='MANAGER_NOT_CONFIGURED')managerEntryAvailable=false;api.clear();reset();S.err=e.message}finally{busy=false;render();if(profile?.role==='counselor')window.scrollTo(0,0)}
   await enterPostFromLink();
 }
 function openAccount(data){
@@ -253,8 +255,9 @@ async function recheckManager(run,message){
     const kept=managerCompanies.some(c=>c.id===managerProgress.companyId);
     managerProgress={companyId:kept?managerProgress.companyId:managerCompanies[0]?.id??null,data:null,loading:false,message:kept?message:'선택한 고객사에 대한 접근 권한이 해제되었습니다. 다른 고객사를 선택하거나 새로고침해 주세요.'};
     render();
-  }catch{
+  }catch(error){
     if(run!==managerRun)return;
+    if(error.code==='MANAGER_NOT_CONFIGURED')managerEntryAvailable=false;
     api.clear();reset();S.err='접근 권한이 해제되었거나 계정이 정지되었습니다. 다시 로그인해 주세요.';render();
   }
 }
@@ -599,7 +602,10 @@ async function changePassword(){
     if(profile.role==='counselor'){if(mustChangePassword)throw Error('비밀번호 변경 상태를 확인하지 못했습니다.');S.view='cns';return}
     if(mustChangePassword||records.length!==1)throw Error('변경 후 참여자 정보를 확인하지 못했습니다. 다시 로그인해 주세요.');
     S.user=records[0];S.step=0;S.view='home';mobileSurvey.reset();
-  }catch(error){S.err=error.message}finally{busy=false;render()}
+  }catch(error){
+    if(error.code==='MANAGER_NOT_CONFIGURED'&&profile?.role==='company_manager'){managerEntryAvailable=false;api.clear();reset()}
+    S.err=error.message;
+  }finally{busy=false;render()}
 }
 async function logout(){
   if(busy)return;
@@ -617,6 +623,7 @@ async function refresh(){
   try{const id=S.user?.id;const data=await api.read();if(run!==epoch)return;if(profile?.role==='counselor'&&data.profile?.role!=='counselor')throw Object.assign(Error('상담사 권한을 확인하지 못했습니다.'),{status:403});hydrate(data);if(id)S.user=byId(id);mobileSurvey.reset();S.err='';if(profile.role==='company_manager')loadManagerProgress();if(profile.role==='admin')void loadPublicIntakeLinks()}catch(e){if(run!==epoch)return;if(profile?.role==='counselor'){if(counselorPermissionError(e))return;counselorLoadError=true}if(profile?.role==='company_manager'){
     // Access check failed (suspended, revoked, unreachable): drop the session and company data and show the login screen now.
     // reset() advances epoch, so the finally below no longer runs for this request.
+    if(e.code==='MANAGER_NOT_CONFIGURED')managerEntryAvailable=false;
     api.clear();reset();managerCompanies=[];busy=false;S.err=e.message;render();return;
   }S.err=e.message}finally{if(run===epoch){busy=false;render()}}
 }
@@ -884,7 +891,7 @@ function render(){
   $('.proto-note').textContent=profile?'세컨플래닝 · '+({counselor:'상담사',admin:'관리자',participant:'내담자',company_manager:'고객사 담당자'}[profile.role]):'계정으로 로그인해 주세요.';
   let html;
   if(restoring)html='<div class="narrow"><p role="status">로그인 세션을 확인하고 있습니다.</p></div>';
-  else if(!profile)html=(postEntry&&postTestGate?'<div class="narrow noprint"><p id="post-entry-hint" role="status">사후진단 안내 링크로 접속했습니다. 기존 아이디와 비밀번호로 로그인하면 사후진단으로 이동합니다.</p></div>':'')+loginView();
+  else if(!profile)html=(postEntry&&postTestGate?'<div class="narrow noprint"><p id="post-entry-hint" role="status">사후진단 안내 링크로 접속했습니다. 기존 아이디와 비밀번호로 로그인하면 사후진단으로 이동합니다.</p></div>':'')+loginView(managerEntryAvailable);
   else if(mustChangePassword)html=passwordChangeView(profile?.role==='company_manager');
   else if(profile.role==='company_manager')html=`<div class="wrap" style="padding-top:26px"><section class="card sec" id="company-manager-dashboard" aria-label="고객사 진단 현황">${managerDashboardView({companies:managerCompanies,...managerProgress})}</section></div>`;
   else if(profile.role==='admin'&&S.view==='admin-report'&&reportHTML)html=adminReportToolbar()+reportHTML;
@@ -1238,6 +1245,9 @@ reset();render();
 (async()=>{
   try{const data=await api.restore();if(data){openAccount(data);await restoreCompany()}else clearStoredCompany()}
   catch(error){clearStoredCompany();api.clear();reset();S.err=error?.code==='COUNSELOR_ACCESS_REVOKED'?'상담사 접근권한이 종료되었습니다. 관리자에게 문의하거나 다시 로그인해 주세요.':'세션을 확인하지 못했습니다. 다시 로그인해 주세요.'}
-  finally{restoring=false;render()}
+  finally{
+    if(isManagerEntry&&!profile)managerEntryAvailable=await api.companyManagerLoginAvailable();
+    restoring=false;render();
+  }
   await enterPostFromLink();
 })();

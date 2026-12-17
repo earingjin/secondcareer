@@ -13,16 +13,17 @@ const detailOK=c=>rowOK(c)&&['pm_email','pm_phone','updated_at'].every(k=>typeof
 const initial=()=>({data:null,working:false,message:'',query:{search:'',status:'all',page:1,pageSize:20},search:'',status:'all',form:null,detail:null,linkage:null,firstProject:null,creationUnconfirmed:false});
 export function createAdminCompanies({api,canUse,onOpenDashboard}){
   let state=initial(),container=null,generation=0,initialLoadStarted=false;
-  const managers=createAdminCompanyManagers({api,canUse});
+  const canManageCompanyManagers=()=>canUse()&&api.companyManagerAdminAvailable();
+  const managers=createAdminCompanyManagers({api,canUse:canManageCompanyManagers});
   const projects=createAdminProjects({api,canUse});
   const statusLabel=s=>s==='active'?'활성':'비활성';
   function draw(){
     if(!container)return;
     managers.unmount();
-    const s=state,off=s.working?'disabled':'';
+    const s=state,off=s.working?'disabled':'',showManagers=canManageCompanyManagers();
     const fields=group=>group.map(([key,label,type,max])=>`<div class="field"><label for="company-${key}">${label} *</label><input class="in" id="company-${key}" data-company-field="${key}" type="${type}" ${max?`maxlength="${max}"`:''} required value="${esc(s.form[key])}" ${off}></div>`).join('');
     container.innerHTML=`<h2 tabindex="-1">${s.detail?'고객사 설정':'고객사 관리'}</h2>
-      <div data-company-list-view ${s.form?'hidden':''}><p class="hintline" data-company-separation>고객사를 선택해 진단 현황을 보거나, 설정에서 사업 기간과 담당자 정보를 관리할 수 있습니다. 내담자가 입력한 기업명이 같아도 공식 고객사로 자동 분류되지 않습니다.</p>
+      <div data-company-list-view ${s.form?'hidden':''}><p class="hintline" data-company-separation>고객사를 선택해 진단 현황을 보거나, 설정에서 사업 기간과 담당 PM 정보를 관리할 수 있습니다. 내담자가 입력한 기업명이 같아도 공식 고객사로 자동 분류되지 않습니다.</p>
       <form data-company-search><div class="admin-form-toolbar"><label for="company-search">고객사명 검색 <input class="in" id="company-search" maxlength="200" value="${esc(s.search)}" ${off}></label><label for="company-status">운영 상태 <select class="in" id="company-status" ${off}>${[['all','전체'],['active','활성'],['inactive','비활성']].map(([v,l])=>`<option value="${v}" ${v===s.status?'selected':''}>${l}</option>`).join('')}</select></label><div class="acts"><button class="btn ghost" ${off}>고객사 목록 조회</button><button class="btn" type="button" data-company-action="new" ${off}>고객사 등록</button></div></div></form>
       ${s.data?`<div class="scroll admin-table-scroll" tabindex="0" role="region" aria-label="고객사 목록"><table class="t" data-company-list><thead><tr><th>고객사명</th><th>진행 기간</th><th>담당 PM</th><th>운영 상태</th><th>등록일</th><th>업무</th></tr></thead><tbody>${s.data.companies.map(c=>`<tr data-company-id="${esc(c.id)}">
         <td><button class="admin-company-name" type="button" data-company-action="dashboard" data-id="${esc(c.id)}" ${off}>${esc(c.name)}</button></td><td>${esc(c.start_date)} ~ ${esc(c.end_date)}</td><td>${esc(c.pm_name)}</td><td>${statusLabel(c.status)}</td><td>${esc(c.created_at.slice(0,10))}</td>
@@ -43,11 +44,11 @@ export function createAdminCompanies({api,canUse,onOpenDashboard}){
         <div class="acts admin-settings-actions"><button class="btn" ${s.creationUnconfirmed?'disabled':off}>${s.detail?'고객사 정보 저장':'고객사 저장'}</button></div>
       </form>`:''}
       ${s.detail?`<section class="admin-settings-group" data-project-host></section>
-      <section class="admin-settings-group" data-company-manager-host></section>
-      <section class="admin-settings-group"><h3>운영 상태 변경</h3><p class="hintline" data-company-status-note>${s.detail.status==='active'?'업무 종료는 비활성화로 처리하며 분류·진단 결과·통계와 이력은 보존됩니다. 실행 전에 연결 데이터와 접수·담당자 권한 영향을 서버에서 확인해 안내합니다.':'같은 고객사의 새 계약은 재활성화한 뒤 새 프로젝트로 등록해 주세요. 재활성화하면 기존 담당자 접근도 다시 열립니다.'}</p><button class="btn ghost" type="button" data-company-action="status" ${off}>${s.detail.status==='active'?'고객사 비활성화':'고객사 재활성화'}</button></section>`:''}`;
+      ${showManagers?'<section class="admin-settings-group" data-company-manager-host></section>':''}
+      <section class="admin-settings-group"><h3>운영 상태 변경</h3><p class="hintline" data-company-status-note>${s.detail.status==='active'?'업무 종료는 비활성화로 처리하며 분류·진단 결과·통계와 이력은 보존됩니다. 실행 전에 연결 데이터와 접수 영향을 서버에서 확인해 안내합니다.':'같은 고객사의 새 계약은 재활성화한 뒤 새 프로젝트로 등록해 주세요.'}</p><button class="btn ghost" type="button" data-company-action="status" ${off}>${s.detail.status==='active'?'고객사 비활성화':'고객사 재활성화'}</button></section>`:''}`;
     if(s.detail){
       projects.mount(container.querySelector('[data-project-host]'),s.detail,s.working);
-      managers.mount(container.querySelector('[data-company-manager-host]'),s.detail.id);
+      if(showManagers)managers.mount(container.querySelector('[data-company-manager-host]'),s.detail.id);
     }else projects.reset();
   }
   function checkList(data,q){
@@ -127,7 +128,7 @@ export function createAdminCompanies({api,canUse,onOpenDashboard}){
         // 6-C6: a deactivation (business end) and a reactivation show the server's impact counts first and send the
         // confirmed impact. The reactivation counts also tell which existing links accept again (nothing is changed in bulk).
         const off=body.status==='inactive';let reopenEnded=0;
-        const d=await confirmImpact({kind:off?'company':'company-reactivate',name,load:()=>api.companyImpact(id),
+        const d=await confirmImpact({kind:off?'company':'company-reactivate',name,includeCompanyManagers:canManageCompanyManagers(),load:()=>api.companyImpact(id),
           execute:key=>api.saveCompany(id,{...body,confirmedImpact:key}),question:off?'고객사를 비활성화(업무 종료)하시겠습니까?':'고객사를 재활성화하시겠습니까?',
           onConfirmed:i=>{reopenEnded=i.reopenEndedLinks||0}});
         if(!current(run))return;

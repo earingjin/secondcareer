@@ -1,6 +1,6 @@
 import {authenticate, APIError, failure, headers, readBody, respond, secretDigest} from '../_shared/registration-http.ts';
 import {participantAccessError} from '../_shared/participant-access.ts';
-import {managerContext} from '../_shared/company-manager-access.ts';
+import {isManagerEnabled, managerContext} from '../_shared/company-manager-access.ts';
 
 export async function handleAccount(req: Request) {
   if (req.method === 'OPTIONS') return new Response(null, {status:204, headers});
@@ -9,7 +9,7 @@ export async function handleAccount(req: Request) {
     const {user, profile, admin} = await authenticate(req,['admin','counselor','participant','company_manager']);
     if(profile.role==='company_manager'){
       if(req.method!=='GET'||new URL(req.url).search)throw new APIError('FORBIDDEN',403);
-      return respond(await managerContext({user,profile,admin}));
+      return respond({...await managerContext({user,profile,admin}), companyManagerEnabled:true});
     }
     const accessError=participantAccessError(user);
     if(accessError==='ACCOUNT_STATE_INVALID')throw new APIError(accessError,403);
@@ -70,7 +70,7 @@ export async function handleAccount(req: Request) {
     if (profile.role === 'counselor') query = query.eq('user_id', user.id);
     const {data:counselors, error} = await query;
     if (error) throw new APIError('COUNSELOR_QUERY_FAILED', 503);
-    return respond({profile, mustChangePassword, registrationAvailable:false, organizationName:org.name, assessmentUrl:org.assessment_url || null, counselors:(counselors || []).map(c => ({id:c.user_id, name:c.display_name || c.user_id}))});
+    return respond({profile, mustChangePassword, ...(profile.role==='admin' && {companyManagerEnabled:isManagerEnabled()}), registrationAvailable:false, organizationName:org.name, assessmentUrl:org.assessment_url || null, counselors:(counselors || []).map(c => ({id:c.user_id, name:c.display_name || c.user_id}))});
   } catch (error) { return failure(error); }
 }
 Deno.serve(handleAccount);

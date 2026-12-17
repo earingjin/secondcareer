@@ -12,7 +12,7 @@
 | STEP 3 관리자 운영 | **조건부 종료**(사용자 승인). 미검증 2건은 STEP 7 필수 검증 |
 | STEP 4 사후진단·권한 | 구현·실제 테스트 환경 검증 완료(합성 데이터), `main` 병합(PR #18). **조건부 종료 승인**(2026-12-15). 미검증은 STEP 7 |
 | STEP 5 통합 분석 | **조건부 종료**(`a383eaa` 코드 검수 반영, 2026-12-15). 5-A~5-G 로컬 검증 완료, `secondcareer-admin-aggregate` v17 배포(ChatGPT 보고). 실제 인증 API·수치·권한·대량·인쇄 검증은 STEP 7 |
-| STEP 6 보고서·일괄등록·UX | 진행 중. **6-A 조건부 종료**(미검증은 STEP 7), **6-B 보류**. 6-C1~C5 로컬 검증 완료, **C-03 DB 적용·검증 완료(`20261215094208`)**, 계정 관리 Edge v23·상담사 관리 Edge v21 배포(사용자 전달). 6-D1-1·6-D1-2 로컬 구현·Chromium 검증(`6b73066`, 잔여 `5f5d3d7`, 수정 Edge 배포 필요). 6-C6 로컬 구현·검증(`34527f1` 정책 반영, `98ceff6`) 후 **고객사 담당자 기능은 운영 활성화 제외(보류, 2026-12-16)**, C-06 SQL·담당자 관련 배포 보류. 6-C6 잔여 안전성 보완과 6-D1-2 ID 집합 지문 대조는 로컬 구현·검증(기준 `98ceff6`, 미커밋). 6-D/E 고객사 기준 통일·6-D1-3 그룹/기간 비교 로컬 반영(구현 현황 참조). 승인 후 변경 Edge·프런트 연계와 실제 DB 검증 필요 |
+| STEP 6 보고서·일괄등록·UX | 진행 중. **6-A 조건부 종료**(미검증은 STEP 7), **6-B 보류**. 6-C1~C5 로컬 검증 완료, **C-03 DB 적용·검증 완료(`20261215094208`)**, 계정 관리 Edge v23·상담사 관리 Edge v21 배포(사용자 전달). 6-D1-1·6-D1-2 로컬 구현·Chromium 검증(`6b73066`, 잔여 `5f5d3d7`, 수정 Edge 배포 필요). 6-C6 로컬 구현·검증(`34527f1` 정책 반영, `98ceff6`) 후 **고객사 담당자 기능은 운영 활성화 제외(보류, 2026-12-16)**, C-06 SQL·담당자 관련 배포 보류. 6-C6 잔여 안전성 보완과 6-D1-2 ID 집합 지문 대조는 로컬 구현·검증(기준 `98ceff6`, 미커밋). 6-D/E 고객사 기준 통일·6-D1-3 그룹/기간 비교·보류된 고객사 담당자 화면 차단 로컬 반영(구현 현황 참조). 승인 후 변경 Edge·프런트 연계와 실제 DB 검증 필요 |
 | STEP 7 통합 검증 | 대기. 아래 필수 검증 목록 수행 |
 | STEP 8 운영 반영 | 대기. STEP 7 통과와 별도 승인 후 |
 
@@ -124,7 +124,7 @@ STEP 8 전에 완료하거나 사용자 승인으로 처리 방식을 확정한�
 - 미확정 정책: `requirements.md`·`decisions.md` 미결정 항목.
 
 ## 3. 다음 작업과 승인 대기
-1. 6-C6: 사용자 전달 배포는 `secondcareer-admin-aggregate` v22, `secondcareer-admin-companies` v20, `secondcareer-admin-projects` v15, `secondcareer-admin-public-intake-links` v17이다(개발 에이전트의 실제 배포·DB 확인 전). `secondcareer-login` 보완 배포 여부와 실제 DB 연계는 승인 절차에서 확인한다. 6-D/E 계약 전환에는 새 SQL·데이터 이관이 필요하지 않으며, 승인 후 `secondcareer-admin-progress`·`-directory`·`-aggregate`·`secondcareer-assessment`·`secondcareer-admin-report`(공용 개인 보고서 변경 포함)와 호환 프런트를 함께 반영하고 검증한다. 담당자 기능 재개 시 C-06 SQL(`database-design.md` C-06 순서)·담당자 Edge 배포를 각각 승인받고 확정 정책(`requirements.md` 10.4)을 구현한다. 의뢰부서 추가 확인(`decisions.md` 1.9-2) 회신은 STEP 7 비식별화 착수 전까지 받는다.
+1. 6-C6: 사용자 전달 배포는 `secondcareer-admin-aggregate` v22, `secondcareer-admin-companies` v20, `secondcareer-admin-projects` v15, `secondcareer-admin-public-intake-links` v17이다(개발 에이전트의 실제 배포·DB 확인 전). 6-D 담당자 화면 차단의 서버 응답 계약은 승인 후 `secondcareer-login`·`secondcareer-account`를 먼저 반영하고 프런트를 배포한다. 기존 담당자 전용 Edge·C-06 SQL 배포는 보류한다. 실제 환경에서 플래그 비활성, 이전 계정 로그인·토큰 차단, 관리자 기존 업무를 검증한다. 6-D/E 계약 전환에는 새 SQL·데이터 이관이 필요하지 않으며, 승인 후 `secondcareer-admin-progress`·`-directory`·`-aggregate`·`secondcareer-assessment`·`secondcareer-admin-report`(공용 개인 보고서 변경 포함)와 호환 프런트를 함께 반영하고 검증한다. 담당자 기능 재개 시 C-06 SQL(`database-design.md` C-06 순서)·담당자 Edge 배포를 각각 승인받고 확정 정책(`requirements.md` 10.4)을 구현한다. 의뢰부서 추가 확인(`decisions.md` 1.9-2) 회신은 STEP 7 비식별화 착수 전까지 받는다.
 2. 6-C 실제 사용자 통합 검증은 6-D/E 시나리오에 포함. C-03 SQL 검증문 수정·재확인과 다른 미검증은 2절.
 3. 그룹·사용자 지정 기간 비교(6-D1-3, UX-03·05)는 로컬 구현. 배포 승인 후 `secondcareer-admin-aggregate` Edge에 새 계약과 공용 모듈을 먼저 반영하고 호환 프런트를 이어서 배포한다(`step6-workflow.md` 3.2절). 동명 식별·대량 직접 선택(D6-07)은 6-D1-2 잔여로 구현했고 일부 한도 초과 선택 계약 확장은 승인 대기(3.3절).
 4. STEP 4 잔여 검증·보완은 2절·구현 현황. 실제 사후 링크 활성화는 별도 승인.
