@@ -182,7 +182,7 @@ function keepPrompt(s){
 function targetView(s){
   const loaded=!!s.candidates, count=s.candidates?.length??0, target=s.onlySelected?s.selected.size:count;
   const state=loaded
-    ?`<span>후보 ${count}명${s.onlySelected?` · 선택 ${s.selected.size}명`:''}</span><strong data-analysis-target-count>이번 분석 대상: ${target}명</strong>`
+    ?`<span>후보 ${count}명${s.onlySelected?(s.periodHeld?` · 이전 선택 ${s.selected.size}명 · 재확인 필요`:` · 선택 ${s.selected.size}명`):''}</span><strong data-analysis-target-count>이번 분석 대상: ${target}명</strong>`
     :s.needsCandidates
       ?`<span class="hintline" data-analysis-refresh-needed>${s.targetsChanged?'분석 대상이 후보와 달라 후보를 다시 조회해야 합니다. 분석 적용을 누르면 다시 조회합니다.':'조건이 변경되었습니다. 분석 적용을 누르면 새 조건으로 조회합니다.'}</span>`
       :`<span class="hintline">${s.looking?'후보를 조회하고 있습니다.':s.failed?'후보를 불러오지 못했습니다. 분석 적용을 누르면 다시 조회합니다.':'후보 목록은 조회하지 않았습니다. 직접 선택을 고르거나 필터를 적용하면 조회합니다.'}</span>`;
@@ -344,6 +344,8 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
   }
   // The single question after a period change: keep the earlier selection (only people who still match the new condition), clear it,
   // or cancel. The new candidates are already looked up, so the counts shown are the server's; nothing is analysed before the answer.
+  // The question is gone after an answer: focus goes back to 분석 적용, or to the result heading while the analysis runs.
+  const afterAnswer=(running=false)=>workspace()?.querySelector(running?'#analysis-result':'[data-analysis-action="run"]')?.focus({preventScroll:true});
   function offerKeep(s){
     const inside=new Set(s.candidates.map(p=>p.id)), ids=[...s.selected];
     s.keepPrompt={kept:ids.filter(id=>inside.has(id)),total:ids.length};
@@ -417,7 +419,7 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
       const date=(key,label)=>`<label>${label} <input class="in" type="date" value="${esc(f[key]??'')}" data-analysis-field="${key}"></label>`;
       const periods=f.trendPeriods??[], error=periodError(f);
       const advancedOpen=s.advanced;
-      const active=[s.onlySelected&&`내담자 직접 선택 ${s.selected.size}명`,f.comparisonAxis&&`그룹별 비교: ${comparisonAxes.find(([code])=>code===f.comparisonAxis)?.[1]}`,
+      const active=[s.onlySelected&&(s.periodHeld?`이전 선택 ${s.selected.size}명 · 재확인 필요`:`내담자 직접 선택 ${s.selected.size}명`),f.comparisonAxis&&`그룹별 비교: ${comparisonAxes.find(([code])=>code===f.comparisonAxis)?.[1]}`,
         periods.length&&`비교 기간 ${periods.length}개`].filter(Boolean).join(' · ');
       const canOutput=!!s.data&&!s.busy;
       const resultBody=s.busy&&!s.data?`<p class="hintline" data-analysis-loading aria-busy="true">${s.looking?'후보를 조회하고 있습니다.':'통합 분석을 집계하고 있습니다.'}</p>`
@@ -448,7 +450,7 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
           </div>
         </section>
         <section class="admin-settings-group admin-analysis-section" aria-labelledby="analysis-result" ${s.busy?'aria-busy="true"':''}>
-          <div class="admin-section-head"><h3 id="analysis-result">분석 결과</h3>
+          <div class="admin-section-head"><h3 id="analysis-result" tabindex="-1">분석 결과</h3>
             <div class="acts"><button type="button" class="btn ghost" data-analysis-action="print" ${canOutput?'':'disabled'}>통합보고서 9종 인쇄 (PDF 저장)</button><button type="button" class="btn ghost" data-analysis-action="ppt" ${canOutput?'':'disabled'}>통합보고서 PPT 다운로드</button></div>
           </div>
           <p aria-live="polite" data-analysis-output-status></p>
@@ -475,17 +477,17 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
       }
       else if(action==='keep-selection'&&s.keepPrompt){
         const {kept}=s.keepPrompt;s.selected=new Set(kept);s.periodHeld=false;s.keepPrompt=null;s.page=0;
-        if(kept.length)void analyze(s);
-        else{s.message='새 조건에 해당하는 선택 내담자가 없습니다. 직접 선택할 내담자를 고른 뒤 분석 적용을 눌러 주세요.';repaint()}
+        if(kept.length){void analyze(s);afterAnswer(true)}
+        else{s.message='새 조건에 해당하는 선택 내담자가 없습니다. 직접 선택할 내담자를 고른 뒤 분석 적용을 눌러 주세요.';repaint();afterAnswer()}
       }
       else if(action==='clear-selection'&&s.keepPrompt){
         s.selected.clear();s.periodHeld=false;s.keepPrompt=null;s.page=0;
-        s.message='선택을 초기화했습니다. 직접 선택할 내담자를 고른 뒤 분석 적용을 눌러 주세요.';repaint();
+        s.message='선택을 초기화했습니다. 직접 선택할 내담자를 고른 뒤 분석 적용을 눌러 주세요.';repaint();afterAnswer();
       }
       else if(action==='cancel-selection'&&s.keepPrompt){
         // The earlier selection stays; the candidates belong to the new period, so they are dropped and looked up again next time.
         const n=s.selected.size;s.keepPrompt=null;s.candidates=null;s.needsCandidates=true;s.targetsChanged=false;
-        s.message=`분석을 취소했습니다. 기존 선택 ${n}명은 그대로 유지됩니다.`;repaint();
+        s.message=`분석을 취소했습니다. 기존 선택 ${n}명은 그대로 유지됩니다.`;repaint();afterAnswer();
       }
       else if(action==='reset'){
         // Back to the whole scope: drop every condition and selection, cancel any request in flight, and analyse again.

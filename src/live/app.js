@@ -1052,6 +1052,11 @@ $('#app').addEventListener('input',event=>{
   if(event.target.matches('[data-analysis-filter-search]')&&profile?.role==='admin'&&!busy&&!mustChangePassword)adminAnalysis.searchFilter(event.target);
 });
 $('#app').addEventListener('keydown',event=>{
+  // The keep-selection question closes like its 취소 button.
+  if(event.key==='Escape'&&profile?.role==='admin'&&!mustChangePassword){
+    const cancel=event.target.closest?.('[data-analysis-keep-prompt]')?.querySelector('[data-analysis-action="cancel-selection"]');
+    if(cancel){event.preventDefault();adminAnalysis.click(cancel);return}
+  }
   if(event.key!=='Escape'||profile?.role!=='admin'||busy||mustChangePassword)return;
   const picker=event.target.closest('[data-analysis-group]');
   if(!picker?.querySelector('[aria-expanded="true"]'))return;

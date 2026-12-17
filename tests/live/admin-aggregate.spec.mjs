@@ -1305,7 +1305,7 @@ test.describe('admin aggregate screen',()=>{
     await setPeriod('2026-01-01','2026-01-01');
     // The change alone calls nothing, hides the old result and keeps the selection (and the folded summary says so).
     expect(rec.list).toEqual([]);
-    await expect(toggle).toContainText('내담자 직접 선택 2명');await expect(print).toBeDisabled();await expect(prompt).toHaveCount(0);
+    await expect(toggle).toContainText('이전 선택 2명 · 재확인 필요');await expect(print).toBeDisabled();await expect(prompt).toHaveCount(0);
     await box.getByRole('button',{name:'분석 적용'}).click();
     await expect(prompt).toBeVisible();
     await expect(prompt).toContainText('2명 중 1명이 새 조건에 해당합니다');await expect(prompt).toContainText('1명은 새 조건에 해당하지 않아 제외됩니다');
@@ -1378,7 +1378,7 @@ test.describe('admin aggregate screen',()=>{
     await prompt.getByRole('button',{name:'취소'}).click();
     await expect(prompt).toHaveCount(0);
     await expect(box.getByRole('status')).toContainText('기존 선택 2명은 그대로 유지됩니다');
-    await expect(toggle).toContainText('내담자 직접 선택 2명');
+    await expect(toggle).toContainText('이전 선택 2명 · 재확인 필요');
     await expect(box.getByRole('radio',{name:/직접 선택한 내담자만 분석/,includeHidden:true})).toBeChecked();
     await expect(box.locator('[data-analysis-count]')).toHaveCount(0);await expect(print).toBeDisabled();
     expect(analyses()).toEqual([]);
@@ -1387,7 +1387,7 @@ test.describe('admin aggregate screen',()=>{
     await expect(prompt).toContainText('2명 중 1명이 새 조건에 해당합니다');
     // A further condition change while the question is open closes it without an answer; the selection is still kept aside.
     await box.getByLabel('종료일 (한국시간)').fill('2026-01-02');
-    await expect(prompt).toHaveCount(0);await expect(toggle).toContainText('내담자 직접 선택 2명');expect(analyses()).toEqual([]);
+    await expect(prompt).toHaveCount(0);await expect(toggle).toContainText('이전 선택 2명 · 재확인 필요');expect(analyses()).toEqual([]);
     await box.getByRole('button',{name:'분석 적용'}).click();
     await expect(prompt).toContainText('2명 중 2명이 새 조건에 해당합니다');
     await prompt.getByRole('button',{name:'선택 유지 (2명)'}).click();
@@ -1437,7 +1437,7 @@ test.describe('admin aggregate screen',()=>{
     await pick(['테스트 1']);
     await box.getByRole('button',{name:'비교 기간 추가'}).click();
     // A blank period is refused before anything is sent; the selection survives the refused lookup.
-    await expect(toggle).toContainText('내담자 직접 선택 1명');await expect(toggle).toContainText('비교 기간 1개');
+    await expect(toggle).toContainText('이전 선택 1명 · 재확인 필요');await expect(toggle).toContainText('비교 기간 1개');
     const period=box.locator('.admin-trend-period').last();
     await period.getByLabel('시작일',{exact:true}).fill('2026-01-01');await period.getByLabel('종료일',{exact:true}).fill('2026-01-31');
     await box.getByRole('button',{name:'분석 적용'}).click();
@@ -1448,7 +1448,7 @@ test.describe('admin aggregate screen',()=>{
     expect(body).toMatchObject({trendBasis:'pre',trendPeriods:[{startDate:'2026-01-01',endDate:'2026-01-31'}],trendGranularity:'custom',participantIds:[id('테스트 1')]});
     // Removing the period is a period change as well.
     await box.getByRole('button',{name:'비교 기간 1 삭제'}).click();
-    await expect(toggle).toContainText('내담자 직접 선택 1명');await expect(toggle).not.toContainText('비교 기간');
+    await expect(toggle).toContainText('이전 선택 1명 · 재확인 필요');await expect(toggle).not.toContainText('비교 기간');
     await box.getByRole('button',{name:'분석 적용'}).click();
     await expect(prompt).toBeVisible();await prompt.getByRole('button',{name:'선택 초기화'}).click();
     await expect(toggle).toContainText('내담자 직접 선택 0명');
@@ -1461,12 +1461,12 @@ test.describe('admin aggregate screen',()=>{
     h.state.failReadsOf='participants';
     await box.getByRole('button',{name:'분석 적용'}).click();
     await expect(box.getByRole('status')).not.toHaveText('');await expect(prompt).toHaveCount(0);
-    await expect(toggle).toContainText('내담자 직접 선택 2명');await expect(box.locator('[data-analysis-count]')).toHaveCount(0);
+    await expect(toggle).toContainText('이전 선택 2명 · 재확인 필요');await expect(box.locator('[data-analysis-count]')).toHaveCount(0);
     expect(analyses()).toEqual([]);
     h.state.failReadsOf=null;
     await box.getByRole('button',{name:'분석 적용'}).click();
     await expect(prompt).toContainText('2명 중 1명이 새 조건에 해당합니다');
-    await expect(toggle).toContainText('내담자 직접 선택 2명');
+    await expect(toggle).toContainText('이전 선택 2명 · 재확인 필요');
   });
 
   test('6-D1-4 a person who leaves the permitted set after the answer is blocked by the existing target checks and the selection is cleared, not trimmed',async({page})=>{
@@ -1501,7 +1501,7 @@ test.describe('admin aggregate screen',()=>{
     await box.getByLabel('종료일 (한국시간)').fill('2026-01-03');
     gate.release();gate=null;
     await page.waitForTimeout(500);
-    await expect(prompt).toHaveCount(0);await expect(box.locator('[data-analysis-count]')).toHaveCount(0);await expect(toggle).toContainText('내담자 직접 선택 1명');
+    await expect(prompt).toHaveCount(0);await expect(box.locator('[data-analysis-count]')).toHaveCount(0);await expect(toggle).toContainText('이전 선택 1명 · 재확인 필요');
     // Menu change while the lookup is running: coming back starts from the whole scope again, without the old question or selection.
     gate=hold();
     await box.getByRole('button',{name:'분석 적용'}).click();
@@ -1513,6 +1513,28 @@ test.describe('admin aggregate screen',()=>{
     await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 3명');
     await expect(prompt).toHaveCount(0);await expect(toggle).not.toContainText('직접 선택');
     expect(rec.list.filter(r=>!r.candidates&&r.body?.participantIds)).toEqual([]);
+  });
+
+  test('6-D1-4 the keep-selection question: Esc cancels like 취소, focus moves in and back out, and the summary says re-check until answered',async({page})=>{
+    const {box,analyses,pick,setPeriod,prompt,toggle}=await keepFixture(page);
+    await pick(['테스트 1','테스트 2']);
+    await setPeriod('2026-01-01','2026-01-01');
+    await expect(toggle).toContainText('이전 선택 2명 · 재확인 필요');await expect(toggle).not.toContainText('내담자 직접 선택');
+    await expect(box.locator('[data-analysis-refresh-needed]')).toBeVisible();
+    await box.getByRole('button',{name:'분석 적용'}).click();
+    await expect(prompt).toBeVisible();
+    await expect(prompt.getByRole('button',{name:/선택 유지/})).toBeFocused();
+    await expect(toggle).toContainText('이전 선택 2명 · 재확인 필요');
+    await page.keyboard.press('Escape');
+    await expect(prompt).toHaveCount(0);
+    await expect(box.getByRole('status')).toContainText('기존 선택 2명은 그대로 유지됩니다');
+    await expect(box.getByRole('button',{name:'분석 적용'})).toBeFocused();
+    await expect(toggle).toContainText('이전 선택 2명 · 재확인 필요');expect(analyses()).toEqual([]);
+    // After the answer the real count is shown again.
+    await box.getByRole('button',{name:'분석 적용'}).click();
+    await prompt.getByRole('button',{name:/선택 유지/}).click();
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 1명');
+    await expect(toggle).toContainText('내담자 직접 선택 1명');await expect(toggle).not.toContainText('재확인');
   });
 
   test('6-D1-4 the single screen keeps one column without sideways page scrolling on narrow widths',async({page})=>{
