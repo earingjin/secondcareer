@@ -169,6 +169,16 @@ function listing(s){
   return {matches,rows:matches.slice(s.page*pageSize,(s.page+1)*pageSize),hasNext:s.page<last};
 }
 
+function keepPrompt(s){
+  const p=s.keepPrompt;if(!p)return '';
+  const out=p.total-p.kept.length;
+  return `<div class="notice-s" role="alertdialog" aria-labelledby="analysis-keep-title" aria-describedby="analysis-keep-text" data-analysis-keep-prompt>
+    <strong id="analysis-keep-title">분석 기간 조건이 바뀌었습니다</strong>
+    <p id="analysis-keep-text">기존에 직접 선택한 내담자 ${p.total}명 중 ${p.kept.length}명이 새 조건에 해당합니다.${out?` ${out}명은 새 조건에 해당하지 않아 제외됩니다.`:''} 선택을 어떻게 할까요?</p>
+    <div class="acts"><button type="button" class="btn" data-analysis-action="keep-selection">선택 유지 (${p.kept.length}명)</button><button type="button" class="btn ghost" data-analysis-action="clear-selection">선택 초기화</button><button type="button" class="btn ghost" data-analysis-action="cancel-selection">취소</button></div>
+  </div>`;
+}
+
 function targetView(s){
   const loaded=!!s.candidates, count=s.candidates?.length??0, target=s.onlySelected?s.selected.size:count;
   const state=loaded
@@ -239,8 +249,13 @@ function resultView(s){
 export function createAdminAnalysis({api,repaint,clearPrint,print,download,workspace=()=>document.querySelector('[data-analysis-workspace]')}){
   let state=null,closeTimer=0;
   const stopClose=()=>{clearTimeout(closeTimer);closeTimer=0};
-  function invalidate(s){s.run++;s.data=null;s.busy=false;s.looking=false;s.failed=false;s.message='';clearPrint()}
-  function invalidateCandidates(s,targetsChanged=false){s.needsCandidates=true;s.targetsChanged=targetsChanged;s.candidates=null;s.selected.clear();s.page=0}
+  function invalidate(s){s.run++;s.data=null;s.busy=false;s.looking=false;s.failed=false;s.message='';s.keepPrompt=null;clearPrint()}
+  // hold: a period change keeps a direct selection aside (periodHeld) until 분석 적용 asks what to do with it; every other change drops it.
+  function invalidateCandidates(s,targetsChanged=false,hold=false){
+    s.needsCandidates=true;s.targetsChanged=targetsChanged;s.candidates=null;s.page=0;
+    s.periodHeld=hold&&s.onlySelected&&s.selected.size>0;
+    if(!s.periodHeld)s.selected.clear();
+  }
   // The candidate response is only trusted when it matches the request, has unique IDs and its fingerprint matches the IDs (6-D1-2).
   async function checkLookup(d,s,filters){
     const namedRows=rows=>Array.isArray(rows)&&rows.every(row=>row&&typeof row.id==='string'&&typeof row.name==='string');
@@ -250,8 +265,8 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
       new Set(d.candidates.map(row=>row.id)).size!==d.candidates.length||!DIGEST.test(d.candidateDigest??'')||
       d.candidateDigest!==await idSetDigest(d.candidates.map(row=>row.id)))throw Error('분석 후보 응답을 확인하지 못했습니다.');
   }
-  async function candidates(s){
-    invalidate(s);s.candidates=null;s.selected.clear();s.page=0;s.busy=true;s.looking=true;const run=s.run;repaint();
+  async function candidates(s,keepSelection=false){
+    invalidate(s);s.candidates=null;if(!keepSelection){s.selected.clear();s.periodHeld=false}s.page=0;s.busy=true;s.looking=true;const run=s.run;repaint();
     try{
       const filters=criteria(s), d=await api.adminAnalysis(filters,s.companyId,true);
       if(state!==s||s.run!==run)return;
@@ -327,15 +342,26 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
     }catch(error){if(state===s&&s.run===run){s.message=error.message;s.failed=true}}
     finally{if(state===s&&s.run===run){s.busy=false;repaint()}}
   }
+  // The single question after a period change: keep the earlier selection (only people who still match the new condition), clear it,
+  // or cancel. The new candidates are already looked up, so the counts shown are the server's; nothing is analysed before the answer.
+  function offerKeep(s){
+    const inside=new Set(s.candidates.map(p=>p.id)), ids=[...s.selected];
+    s.keepPrompt={kept:ids.filter(id=>inside.has(id)),total:ids.length};
+    repaint();workspace()?.querySelector('[data-analysis-action="keep-selection"]')?.focus({preventScroll:true});
+  }
   // 분석 적용: the whole scope runs at once; filters and direct selection look up the candidates (population check) first and
   // then analyse. Direct selection still needs the person to choose from the refreshed list, so it stops after the lookup.
   async function run(s){
     if(s.busy)return;
-    if(!s.candidates||s.needsCandidates){
+    // A selection kept aside by a period change only matters in direct-selection mode; the whole-filter mode drops it as before.
+    if(s.periodHeld&&!s.onlySelected){s.selected.clear();s.periodHeld=false}
+    const hold=s.periodHeld&&s.onlySelected&&s.selected.size>0;
+    if(hold||!s.candidates||s.needsCandidates){
       if(wholeScope(s)&&!s.targetsChanged){await analyze(s);return}
       const changed=s.targetsChanged;
-      await candidates(s);
+      await candidates(s,hold);
       if(state!==s||!s.candidates||s.message)return;
+      if(hold){offerKeep(s);return}
       if(s.onlySelected){s.message=`${changed?'분석 대상이 바뀌어':'조건이 바뀌어'} 후보를 다시 불러왔습니다. 직접 선택할 내담자를 확인한 뒤 분석 적용을 눌러 주세요.`;repaint();return}
     }
     await analyze(s);
@@ -345,7 +371,7 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
     open(companyId){
       if(state&&state.companyId===companyId)return;
       if(state){state.run++;clearPrint()}
-      stopClose();state={companyId,fields:{},companies:[],projects:[],catalog:'idle',candidates:null,needsCandidates:false,page:0,selected:new Set(),onlySelected:false,search:'',openFilter:null,filterSearch:{},advanced:false,run:0,detail:'all',tab:'r1',busy:false,looking:false,failed:false,message:''};
+      stopClose();state={companyId,fields:{},companies:[],projects:[],catalog:'idle',periodHeld:false,keepPrompt:null,candidates:null,needsCandidates:false,page:0,selected:new Set(),onlySelected:false,search:'',openFilter:null,filterSearch:{},advanced:false,run:0,detail:'all',tab:'r1',busy:false,looking:false,failed:false,message:''};
       void run(state);
     },
     reset(){stopClose();if(state)state.run++;state=null;clearPrint()},
@@ -408,6 +434,7 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
           <div class="admin-form-toolbar admin-analysis-period">${select('basis','기간 기준',bases)}${periods.length?'':date('startDate','시작일 (한국시간)')+date('endDate','종료일 (한국시간)')}
             <div class="acts"><button type="button" class="btn" data-analysis-action="run" ${s.busy||!!error?'disabled':''}>분석 적용</button><button type="button" class="btn ghost" data-analysis-action="reset">조건 초기화</button></div></div>
           <p role="status">${esc(s.busy?'조회 중입니다.':error||s.message||'')}</p>
+          ${keepPrompt(s)}
           <div class="admin-analysis-advanced">
             <button type="button" class="btn ghost sm" data-analysis-action="advanced" aria-expanded="${advancedOpen}" aria-controls="analysis-advanced">추가 분석 설정${active?` · ${esc(active)}`:''}</button>
             <div id="analysis-advanced" ${advancedOpen?'':'hidden'}>
@@ -432,7 +459,7 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
     click(button){
       const s=state;if(!s||button.disabled)return;
       const {analysisAction:action,analysisDetail:detail,analysisTab:tab,analysisKey:key}=button.dataset;
-      if(action==='candidates')void candidates(s);
+      if(action==='candidates')void(s.periodHeld?run(s):candidates(s));
       else if(action==='catalog')void loadCatalog(s);
       else if(action==='run')void run(s);
       else if(action==='advanced'){s.advanced=!s.advanced;repaint()}
@@ -441,15 +468,29 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
         if(action==='add-period'&&periods.length<MAX_PERIODS){
           s.fields.trendPeriods=[...periods,{label:'',startDate:periods.length?'':s.fields.startDate??'',endDate:periods.length?'':s.fields.endDate??''}];
         }else if(action==='remove-period')s.fields.trendPeriods=periods.filter((_,i)=>i!==Number(button.dataset.analysisIndex));
-        invalidate(s);invalidateCandidates(s);repaint();
+        invalidate(s);invalidateCandidates(s,false,true);repaint();
         const next=action==='add-period'?workspace()?.querySelector(`[data-analysis-field="startDate"][data-analysis-period="${periods.length}"]`)
           :workspace()?.querySelector('[data-analysis-action="add-period"]');
         next?.focus({preventScroll:true});
       }
+      else if(action==='keep-selection'&&s.keepPrompt){
+        const {kept}=s.keepPrompt;s.selected=new Set(kept);s.periodHeld=false;s.keepPrompt=null;s.page=0;
+        if(kept.length)void analyze(s);
+        else{s.message='새 조건에 해당하는 선택 내담자가 없습니다. 직접 선택할 내담자를 고른 뒤 분석 적용을 눌러 주세요.';repaint()}
+      }
+      else if(action==='clear-selection'&&s.keepPrompt){
+        s.selected.clear();s.periodHeld=false;s.keepPrompt=null;s.page=0;
+        s.message='선택을 초기화했습니다. 직접 선택할 내담자를 고른 뒤 분석 적용을 눌러 주세요.';repaint();
+      }
+      else if(action==='cancel-selection'&&s.keepPrompt){
+        // The earlier selection stays; the candidates belong to the new period, so they are dropped and looked up again next time.
+        const n=s.selected.size;s.keepPrompt=null;s.candidates=null;s.needsCandidates=true;s.targetsChanged=false;
+        s.message=`분석을 취소했습니다. 기존 선택 ${n}명은 그대로 유지됩니다.`;repaint();
+      }
       else if(action==='reset'){
         // Back to the whole scope: drop every condition and selection, cancel any request in flight, and analyse again.
         stopClose();invalidate(s);s.fields={};s.onlySelected=false;s.search='';s.openFilter=null;s.filterSearch={};s.advanced=false;
-        s.candidates=null;s.selected.clear();s.page=0;s.needsCandidates=false;s.targetsChanged=false;void run(s);
+        s.candidates=null;s.selected.clear();s.periodHeld=false;s.page=0;s.needsCandidates=false;s.targetsChanged=false;void run(s);
       }
       else if(action==='filter'&&filterKeys.includes(key)){stopClose();s.openFilter=s.openFilter===key?null:key;repaint();if(s.openFilter)void loadCatalog(s)}
       else if(action==='remove-filter'&&filterKeys.includes(key)){
@@ -482,9 +523,12 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
         if(input.dataset.analysisPeriod!==undefined)s.fields.trendPeriods[Number(input.dataset.analysisPeriod)][key]=input.value;
         else if(input.type==='checkbox'){const list=new Set(s.fields[key]??[]);if(input.checked)list.add(input.value);else list.delete(input.value);s.fields[key]=[...list]}
         else s.fields[key]=input.value;
-        if(key!=='comparisonAxis')invalidateCandidates(s)}
+        // The period inputs keep a direct selection aside; a period name or the comparison axis does not change who is analysed.
+        const isLabel=key==='label';
+        if(key==='basis'||key==='startDate'||key==='endDate')invalidateCandidates(s,false,true);
+        else if(key!=='comparisonAxis'&&!isLabel)invalidateCandidates(s)}
       else if(id){if(input.checked)s.selected.add(id);else s.selected.delete(id);s.onlySelected=true}
-      else{s.onlySelected=input.dataset.analysisSelection==='selected';if(s.onlySelected&&!s.candidates&&!s.busy){void candidates(s);return}}
+      else{s.onlySelected=input.dataset.analysisSelection==='selected';if(s.onlySelected&&!s.candidates&&!s.busy&&!(s.periodHeld&&s.selected.size)){void candidates(s);return}}
       repaint();
       if(key&&filterKeys.includes(key)&&input.type==='checkbox')this.scheduleClose();
     },
