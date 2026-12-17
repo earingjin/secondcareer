@@ -222,8 +222,13 @@ test.describe('admin link screens',()=>{
     await expect(dashboard(page).getByRole('status')).toHaveText('공용 사전진단 링크를 복사했습니다.');
     expect(await page.evaluate(()=>window.copiedLink)).toBe(expected);
     await manage(page);
-    await expect(settings(page)).toContainText('실제 임시 접수 기록이 생성될 수 있습니다.');
     await expect(settings(page)).toContainText('조회 시각 (한국시간)');
+    // The list row copies directly; URL, open link and the open-tab notice belong to the detail screen.
+    await expect(settings(page).locator('[data-intake-url],[data-intake-open]')).toHaveCount(0);
+    await settings(page).getByRole('button',{name:'링크 복사'}).click();
+    await expect(settings(page).getByRole('status')).toContainText('사전진단 링크를 복사했습니다');
+    await settings(page).locator('[data-intake-detail-open]').click();
+    await expect(settings(page)).toContainText('실제 임시 접수 기록이 생성될 수 있습니다.');
     await page.evaluate(()=>window.rejectClipboard=true);
     await settings(page).getByRole('button',{name:'복사',exact:true}).click();
     await expect(settings(page).getByRole('status')).toContainText('직접 복사');
@@ -267,7 +272,7 @@ test.describe('admin link screens',()=>{
     await manage(page);
     // 6-C6: the list opens on "in use" links; this test follows disabled and expiring links, so it shows all.
     await settings(page).locator('[data-intake-filter-status="all"]').click();
-    await expect(settings(page).locator('[data-intake-open]')).toHaveCount(2);
+    await expect(settings(page).locator('[data-intake-copy]')).toHaveCount(2);
     const disabledRow=settings(page).locator(`[data-intake-link="${disabled.id}"]`);
     await expect(disabledRow).toContainText('비활성');
     await expect(disabledRow.locator('[data-intake-copy],[data-intake-open]')).toHaveCount(0);
@@ -276,6 +281,9 @@ test.describe('admin link screens',()=>{
     await page.clock.fastForward(40_000);
     await expect(expiredRow).toContainText('만료');
     await expect(expiredRow.locator('[data-intake-copy],[data-intake-open]')).toHaveCount(0);
+    expect(calls.filter(path=>path===apiPath)).toHaveLength(1);
+    // The URL itself is on the detail screen (still no extra read).
+    await settings(page).locator(`[data-intake-link="${stable.id}"] [data-intake-detail-open]`).click();
     await expect(settings(page).getByLabel('설문 URL',{exact:true})).toHaveValue(`${baseUrl}?entry=pre&linkId=${stable.id}`);
     expect(calls.filter(path=>path===apiPath)).toHaveLength(1);
     options.override=result=>({...result,data:{
@@ -285,6 +293,7 @@ test.describe('admin link screens',()=>{
     await page.locator('#assessment-url').fill(next);
     await page.getByRole('button',{name:'주소 저장'}).click();
     await expect(settings(page).getByLabel('설문 URL',{exact:true})).toHaveValue(`${next}?entry=pre&linkId=${stable.id}`);
+    await settings(page).locator('[data-intake-back]').click();
     await expect(expiredRow).toContainText('만료');
     expect(calls.filter(path=>path===apiPath)).toHaveLength(2);
     expect(calls.filter(path=>path.endsWith('secondcareer-admin-directory'))).toHaveLength(1);
@@ -301,7 +310,7 @@ test.describe('admin link screens',()=>{
     await page.getByRole('link',{name:'진단 링크 관리',exact:true}).click();
     const retry=settings(page).getByRole('button',{name:'다시 조회'});
     options.override=null;await retry.click();
-    await expect(settings(page).getByLabel('설문 URL',{exact:true})).toBeVisible();
+    await expect(settings(page).getByRole('button',{name:'링크 복사'})).toBeVisible();
     options.override=result=>({...result,data:{...result.data,baseUrl:'javascript:alert(1)'}});
     await retry.click();
     await expect(settings(page)).toContainText('불러오지 못했습니다.');
@@ -323,7 +332,7 @@ test.describe('admin link screens',()=>{
     await expect(settings(page).locator('[data-intake-link]')).toContainText('기준 주소 오류');
     await expect(settings(page).locator('[data-intake-copy],[data-intake-open]')).toHaveCount(0);
     h.state.tables.public_intake_links=[];await retry.click();
-    await expect(settings(page)).toContainText('등록된 링크가 없습니다.');
+    await expect(settings(page)).toContainText('등록된 사전진단 링크가 없습니다.');
   });
 
   test('a link gateway 401 leaves a valid admin session and permits a scoped retry',async({page})=>{
@@ -338,13 +347,13 @@ test.describe('admin link screens',()=>{
     options.override=null;
     await page.getByRole('link',{name:'진단 링크 관리',exact:true}).click();
     await settings(page).getByRole('button',{name:'다시 조회'}).click();
-    await expect(settings(page).getByLabel('설문 URL',{exact:true})).toBeVisible();
+    await expect(settings(page).getByRole('button',{name:'링크 복사'})).toBeVisible();
   });
 
   test('a link 401 confirmed by the account endpoint clears an invalid admin session',async({page})=>{
     const h=fixture(fixtureLink());
     const calls=await open(page,h);await login(page);await manage(page);
-    await expect(settings(page).getByLabel('설문 URL',{exact:true})).toBeVisible();
+    await expect(settings(page).getByRole('button',{name:'링크 복사'})).toBeVisible();
     delete h.state.users[ids.admin];
     await settings(page).getByRole('button',{name:'다시 조회'}).click();
     await expect(page.locator('#lg-id')).toBeVisible();
