@@ -218,7 +218,7 @@ test('server compares expiry instants exactly: other zone is the same, another m
   expect(conflict.status).toBe(409);expect(conflict.data).toEqual({error:'LINK_CONFLICT'});
 });
 
-test('activation rechecks expiry and active targets; inactive targets and expired links stay manageable; post links never activate',async()=>{
+test('activation rechecks expiry and active targets; inactive targets and expired links stay manageable; post links activate only when the server is ready',async()=>{
   const h=fixture();
   const token=l=>row(h,l.id).updated_at;
   const expired=seed(h,{expires_at:'2020-01-01T00:00:00Z'});
@@ -243,11 +243,46 @@ test('activation rechecks expiry and active targets; inactive targets and expire
   // Foreign company recorded on a link is never accepted as active for this organization.
   const mixed=seed(h,{company_id:CF});
   expect((await patch(h,{linkId:mixed.id,expectedUpdatedAt:token(mixed),enabled:true})).data).toEqual({error:'INVALID_TARGET'});
+  // Post links: activation follows the server's own readiness (post switch on AND matching secret of 16+ characters).
   const post=seed(h,{phase:'post'});
-  r=await patch(h,{linkId:post.id,expectedUpdatedAt:token(post),enabled:true});
-  expect(r.status).toBe(400);expect(r.data).toEqual({error:'POST_LINK_DISABLED'});expect(row(h,post.id).enabled).toBe(false);
+  const notReady=async()=>{
+    const r=await patch(h,{linkId:post.id,expectedUpdatedAt:token(post),enabled:true});
+    expect(r.status).toBe(503);expect(r.data).toEqual({error:'POST_NOT_CONFIGURED'});expect(row(h,post.id).enabled).toBe(false);
+  };
+  await notReady();                                                   // nothing configured
+  h.state.postLinkEnabled=true;await notReady();                      // switch on, no secret
+  h.state.postMatchPepper='short-secret';await notReady();            // secret too short
+  h.state.postLinkEnabled=false;h.state.postMatchPepper='p'.repeat(24);await notReady();   // secret set, switch off
+  // Renaming and changing the expiry never depend on readiness.
   expect((await patch(h,{linkId:post.id,expectedUpdatedAt:token(post),name:'사후 이름',expiresAt:future()})).status).toBe(200);
+  // Ready: the same checks as for a pre link still apply (expired time, inactive or foreign target) and nothing is written on refusal.
+  h.state.postLinkEnabled=true;
+  const postPast=seed(h,{phase:'post',expires_at:'2020-01-01T00:00:00Z'});
+  expect((await patch(h,{linkId:postPast.id,expectedUpdatedAt:token(postPast),enabled:true})).data).toEqual({error:'INVALID_EXPIRY'});
+  const postDead=seed(h,{phase:'post',company_id:C2,project_id:P2}),postStopped=seed(h,{phase:'post',company_id:C1,project_id:P1b}),postForeign=seed(h,{phase:'post',company_id:CF});
+  for(const l of [postDead,postStopped,postForeign]){
+    expect((await patch(h,{linkId:l.id,expectedUpdatedAt:token(l),enabled:true})).data).toEqual({error:'INVALID_TARGET'});
+    expect(row(h,l.id).enabled).toBe(false);
+  }
+  r=await patch(h,{linkId:post.id,expectedUpdatedAt:token(post),enabled:true});
+  expect(r.status).toBe(200);expect(r.data.link).toMatchObject({phase:'post',enabled:true});expect(row(h,post.id).enabled).toBe(true);
+  // Other post links are not activated by this one (no bulk activation), and a stale token is still a conflict.
+  expect(rows(h).filter(l=>l.phase==='post'&&l.enabled).map(l=>l.id)).toEqual([post.id]);
+  expect((await patch(h,{linkId:post.id,expectedUpdatedAt:'2020-01-01T00:00:00.000000+00:00',enabled:false})).data).toEqual({error:'LINK_CONFLICT'});
+  // Deactivation always works, also when the server is no longer ready.
+  h.state.postLinkEnabled=false;
   expect((await patch(h,{linkId:post.id,expectedUpdatedAt:token(post),enabled:false})).status).toBe(200);
+  // The management read reports readiness without ever returning the secret (separate organization data: the rows above include a foreign-company row on purpose).
+  const h2=fixture();seed(h2,{phase:'post',enabled:true});h2.state.postMatchPepper='p'.repeat(24);
+  for(const [on,expected] of [[false,false],[true,true]]){
+    h2.state.postLinkEnabled=on;const view=await manage(h2);
+    expect(view.status).toBe(200);expect(view.data.postIntakeReady).toBe(expected);expect(JSON.stringify(view.data)).not.toContain('p'.repeat(24));
+    expect(view.data.links.find(l=>l.phase==='post')).toMatchObject({enabled:true});
+  }
+  h2.state.postMatchPepper='';expect((await manage(h2)).data.postIntakeReady).toBe(false);
+  // Authorization is unchanged: a counselor cannot activate a post link.
+  expect((await patch(h,{linkId:post.id,expectedUpdatedAt:token(post),enabled:true},ids.counselor)).status).toBe(403);
+  expect(row(h,post.id).enabled).toBe(false);
 });
 
 test('creation content check compares instants across time-zone notation and microsecond precision',()=>{
@@ -354,29 +389,46 @@ test.describe('link management screen',()=>{
     // The list is reloaded once (no extra dashboard-only read) and the form is ready for another link with the default name.
     await expect(form.getByLabel('링크 이름')).toHaveValue(/^\d{4} 활성 고객사 활성 프로젝트 사전진단$/);
     expect(calls.filter(c=>c.path===apiPath&&c.method==='GET')).toHaveLength(2);
-    // Post links: no company-wide scope. STEP 4: URL, copy and open are offered (the link stays disabled); activation is not.
+    // Post links: no company-wide scope. Like every new link, a post link starts disabled; it can be activated only while
+    // the server reports post intake as ready (switch on and matching secret set).
     await form.getByLabel('링크 이름').fill('사후 공용');
     await form.getByLabel('진단 유형').selectOption('post');
     await expect(form.getByLabel('연결 대상').locator('option')).toHaveText(['프로젝트별 (기본)','공용 (조직 전체)']);
     await form.getByLabel('연결 대상').selectOption('public');
     await form.getByRole('button',{name:'링크 생성'}).click();
     const post=settings(page).locator('[data-intake-link]',{hasText:'사후 공용'});
-    await expect(post).toContainText('활성화 대기 (접수 불가)');
     await expect(post).toContainText('사후진단');
-    await expect(post.locator('[data-intake-toggle]')).toHaveCount(0);
-    await expect(post.locator('[data-post-activation-note]')).toContainText('별도 승인');
+    await expect(post).toContainText('비활성');
     const postId=mutations(calls).at(-1).body.linkId;
     expect(mutations(calls).at(-1).body).toMatchObject({phase:'post',companyId:null,projectId:null});
+    // Server not ready: the link is created disabled, shows no URL, and its activation button is blocked with a reason.
+    expect(row(h,postId)).toMatchObject({enabled:false,phase:'post'});
+    await expect(post.locator('[data-intake-url],[data-intake-copy],[data-intake-open]')).toHaveCount(0);
+    await expect(post.locator('[data-intake-toggle="enable"]')).toBeDisabled();
+    await expect(post.locator('[data-post-activation-note]')).toContainText('서버에서 확인되지 않아');
+    await expect(settings(page)).toContainText('활성화할 수 없고 열어도 접수되지 않습니다');
+    expect(mutations(calls).filter(c=>c.body?.enabled===true)).toHaveLength(0);
+    // Server becomes ready: after a reread the same link can be activated; status, URL, copy and open follow the real state.
+    h.state.postLinkEnabled=true;h.state.postMatchPepper='p'.repeat(24);
+    await settings(page).locator('[data-intake-refresh]').click();
+    await expect(post.locator('[data-intake-toggle="enable"]')).toBeEnabled();
+    await expect(post.locator('[data-post-activation-note]')).toHaveCount(0);
+    const asked=acceptConfirms(page);
+    await post.locator('[data-intake-toggle="enable"]').click();
+    await expect(post).toContainText('접수 가능');
+    expect(mutations(calls).at(-1).body).toMatchObject({linkId:postId,enabled:true});
+    expect(row(h,postId)).toMatchObject({enabled:true,phase:'post'});
     await expect(post.locator('[data-intake-url]')).toHaveValue(`${baseUrl}?entry=post&linkId=${postId}`);
     await expect(post.locator('[data-intake-open]')).toHaveAttribute('href',`${baseUrl}?entry=post&linkId=${postId}`);
-    await expect(settings(page)).toContainText('열어도 접수되지 않습니다');
-    // The post link was never enabled: the server row stays disabled and no enable request exists.
-    expect(row(h,postId)).toMatchObject({enabled:false,phase:'post'});
-    expect(mutations(calls).filter(c=>c.body?.enabled===true)).toHaveLength(0);
-    // Copy works and says that the link is not active yet.
+    await expect(settings(page)).toContainText('본인 확인 입력 화면이 표시되고');
     await post.locator('[data-intake-copy]').click();
-    await expect(settings(page).getByRole('status')).toContainText('아직 활성화되지 않아 접수되지 않습니다');
+    await expect(settings(page).getByRole('status')).toContainText('사후진단 링크를 복사했습니다');
     expect(await page.evaluate(()=>window.copiedLink)).toBe(`${baseUrl}?entry=post&linkId=${postId}`);
+    // Deactivation keeps the existing impact confirmation and removes the URL again.
+    await post.locator('[data-intake-toggle="disable"]').click();
+    await expect(post.locator('[data-intake-url]')).toHaveCount(0);
+    expect(row(h,postId).enabled).toBe(false);
+    expect(asked.length).toBeGreaterThan(0);
   });
 
   test('activation enables copy and open with the unchanged entry URL; deactivation removes them; dashboard keeps public links only',async({page,context})=>{
@@ -757,14 +809,15 @@ test.describe('link management screen',()=>{
     seed(h,{name:'지난 링크',enabled:true,expires_at:'2020-01-01T00:00:00Z',created_at:at(31)});
     const a=seed(h,{name:'A사 링크',enabled:true,company_id:C1,project_id:P1,created_at:at(32)});
     seed(h,{name:'B사 링크',enabled:true,company_id:C2,created_at:at(33)});
-    seed(h,{name:'사후 대기',phase:'post',created_at:at(34)});
+    seed(h,{name:'사후 꺼짐',phase:'post',created_at:at(34)});
     await open(page,h);
     const list=settings(page).locator('[data-manager-list]');
     const count=key=>list.locator(`[data-intake-filter-status="${key}"]`);
     await expect(count('inUse')).toHaveText('사용 중 24');
-    await expect(count('disabled')).toHaveText('비활성 2');
+    // A post link is classified by its own state like any other link (the "activation pending" bucket no longer exists).
+    await expect(count('disabled')).toHaveText('비활성 3');
     await expect(count('expired')).toHaveText('만료 1');
-    await expect(count('pending')).toHaveText('활성화 대기 1');
+    await expect(count('pending')).toHaveCount(0);
     await expect(count('all')).toHaveText('전체 28');
     // Newest first, 20 per page.
     await expect(list.locator('[data-intake-link]')).toHaveCount(20);
@@ -776,10 +829,9 @@ test.describe('link management screen',()=>{
     await expect(list.locator('[data-intake-link]').last()).toContainText('공용 사용 00');
     // Status buttons switch the view and go back to page 1.
     await count('disabled').click();
-    await expect(list.locator('[data-intake-link]')).toHaveCount(2);
-    await expect(list).toContainText('꺼진 공용');await expect(list).toContainText('B사 링크');
+    await expect(list.locator('[data-intake-link]')).toHaveCount(3);
+    await expect(list).toContainText('꺼진 공용');await expect(list).toContainText('B사 링크');await expect(list).toContainText('사후 꺼짐');
     await count('expired').click();await expect(list.locator('[data-intake-link]')).toHaveCount(1);
-    await count('pending').click();await expect(list.locator('[data-intake-link]')).toHaveText(/사후 대기/);
     // Company filter (inactive companies included) and search narrow the counts too.
     await count('all').click();
     const filters=settings(page).locator('[data-intake-filters]');

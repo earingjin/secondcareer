@@ -124,8 +124,8 @@ test('project and link deactivation: separated yearly projects/links, last publi
   expect((await w.h.call(w.h.publicIntakeLinks.handleAdminPublicIntakeLinks,ids.admin,{linkId:w.LP.id,expectedUpdatedAt:off.data.link.updatedAt,enabled:true,confirmedImpact:'0'.repeat(32)},'PATCH',U)).status).toBe(400);
   const on=await w.h.call(w.h.publicIntakeLinks.handleAdminPublicIntakeLinks,ids.admin,{linkId:w.LP.id,expectedUpdatedAt:off.data.link.updatedAt,enabled:true},'PATCH',U);expect(on.status).toBe(200);
   expect((await w.h.call(w.h.publicIntakeLinks.handleAdminPublicIntakeLinks,ids.admin,{linkId:w.LP.id,expectedUpdatedAt:on.data.link.updatedAt,expiresAt:'2020-01-01T00:00:00Z'},'PATCH',U)).data.error).toBe('INVALID_EXPIRY');
-  // Post links still cannot be enabled; impact views are admin only and organization scoped.
-  expect((await w.h.call(w.h.publicIntakeLinks.handleAdminPublicIntakeLinks,ids.admin,{linkId:w.LPOST.id,expectedUpdatedAt:w.LPOST.updatedAt,enabled:true},'PATCH',U)).data.error).toBe('POST_LINK_DISABLED');
+  // A post link is refused while the server is not ready for post intakes (nothing configured in this fixture); impact views are admin only and organization scoped.
+  expect((await w.h.call(w.h.publicIntakeLinks.handleAdminPublicIntakeLinks,ids.admin,{linkId:w.LPOST.id,expectedUpdatedAt:w.LPOST.updatedAt,enabled:true},'PATCH',U)).data.error).toBe('POST_NOT_CONFIGURED');
   expect((await w.h.call(w.h.publicIntakeLinks.handleAdminPublicIntakeLinks,ids.counselor,null,'GET',U+'?view=impact&linkId='+w.LP.id)).status).toBe(403);
   expect((await linkImpact(w,'not-a-link-id')).status).toBe(400);
   expect((await w.h.call(w.h.publicIntakeLinks.handleAdminPublicIntakeLinks,ids.admin,null,'GET',U+'?view=impact&linkId='+randomUUID())).status).toBe(404);

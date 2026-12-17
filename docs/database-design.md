@@ -44,7 +44,7 @@ b01 읽기 전용 대조(사용자 전달): 함수 4종 본문 MD5, SECURITY INV
 - 회사·프로젝트 모두 NULL=공용, 회사만=고객사별, 둘 다=프로젝트별. 복합 FK로 조직·고객사·프로젝트 일치를 강제하며 발급 후 ID·조직·진단 유형·연결 대상을 바꾸지 않는다(대상 변경은 새 링크 발급).
 - `secondcareer_public_intake_v1` 호출·반환 계약을 유지한다(RPC에서 `phase=pre` 검증, 제출 시 서버가 읽은 고객사·프로젝트 ID를 원자적으로 저장). 토큰 해시·만료·임시저장·요청 제한·멱등성·계산·제출 계약은 보존한다. 접수 계약은 `public-assessment-intake.md`.
 - 신규 `public_intakes.expires_at`은 NULL, 기존 유한값은 유지. 지정 고객사·프로젝트가 비활성이면 신규 시작·제출을 차단하고 행을 잠근다. 링크가 유효하면 기존 조회·임시저장·성공 제출 재시도는 유지한다. 사업 종료 후 작성 중 응답의 처리는 미확정이다.
-- 사후 링크는 DB 제약 `public_intake_links_post_disabled`(`CHECK (phase='pre' OR enabled=false)`)로 활성화를 막는다. 해제는 별도 승인 사항이다.
+- 사후 링크는 현재 적용된 DB 제약 `public_intake_links_post_disabled`(`CHECK (phase='pre' OR enabled=false)`)로 활성화가 막혀 있다. 해제 SQL `proposals/b02-post-link-activation.sql`(제약만 제거, 복구 `...rollback.sql`)을 2026-12-17 준비했으며 실제 DB에는 아직 적용하지 않았다.
 
 ## A-04 고객사·최초 프로젝트 등록
 

@@ -4,7 +4,7 @@ const linkIdPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const timestamp=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)&&Number.isFinite(Date.parse(value));
 const seoul=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'medium',timeStyle:'medium'});
 const format=value=>esc(seoul.format(new Date(value)));
-export const statusLabels={unverified:'상태 확인 필요',active:'접수 가능',disabled:'비활성',expired:'만료',stopped:'접수 중지',invalid:'기준 주소 오류',targetInactive:'연결 대상 비활성',post:'활성화 대기 (접수 불가)'};
+export const statusLabels={unverified:'상태 확인 필요',active:'접수 가능',disabled:'비활성',expired:'만료',stopped:'접수 중지',invalid:'기준 주소 오류',targetInactive:'연결 대상 비활성'};
 
 function validBaseUrl(value){
   // A non-null base URL has passed the authenticated API's server-side origin allowlist.
@@ -17,8 +17,10 @@ function validBaseUrl(value){
   }catch{return false}
 }
 
+// Server-provided post readiness. Absent (older server) means not ready; present it must be a boolean.
+const postFlag=data=>data.postIntakeReady===undefined||typeof data.postIntakeReady==='boolean';
 export function validPublicIntakeLinks(data){
-  return !!data&&timestamp(data.serverTime)&&typeof data.intakeEnabled==='boolean'&&
+  return !!data&&timestamp(data.serverTime)&&typeof data.intakeEnabled==='boolean'&&postFlag(data)&&
     (data.baseUrl===null||validBaseUrl(data.baseUrl))&&Array.isArray(data.links)&&
     data.links.every(link=>link&&typeof link.id==='string'&&linkIdPattern.test(link.id)&&
       typeof link.enabled==='boolean'&&(link.expiresAt===null||timestamp(link.expiresAt))&&timestamp(link.createdAt))&&
@@ -28,20 +30,19 @@ export function validPublicIntakeLinks(data){
 export function publicIntakeStatus(data,link,now){
   // After an unclear save or a failed reread nothing may be copied or opened from old state.
   if(data.stale)return 'unverified';
-  // STEP 4: post links can be managed (URL, copy, open) but stay disabled; activation needs a separate approval and
-  // verification. The server refuses to enable them, so this status never becomes 'active'.
-  if(link.phase==='post')return data.baseUrl?'post':'invalid';
   if(!link.enabled)return 'disabled';
   if(link.expiresAt!==null&&Date.parse(link.expiresAt)<=now)return 'expired';
   if(link.companyActive===false||link.projectActive===false)return 'targetInactive';
-  if(!data.intakeEnabled)return 'stopped';
+  // Pre links follow the organization-wide pre switch; post links follow the server's own post readiness flag
+  // (post switch + matching secret). A server that does not report the flag is treated as not ready.
+  if(link.phase==='post'?data.postIntakeReady!==true:!data.intakeEnabled)return 'stopped';
   return data.baseUrl?'active':'invalid';
 }
 
 export function publicIntakeUrl(data,link,now){
   if(!data||!link)return null;
   const status=publicIntakeStatus(data,link,now);
-  if(status!==(link.phase==='post'?'post':'active'))return null;
+  if(status!=='active')return null;
   const url=new URL(data.baseUrl);
   url.searchParams.set('entry',link.phase==='post'?'post':'pre');
   url.searchParams.set('linkId',link.id);
@@ -90,19 +91,19 @@ const linkIdLoose=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 const textOrNull=v=>v===null||(typeof v==='string'&&v.length>0);
 const boolOrNull=v=>v===null||typeof v==='boolean';
 export function validManagedLinks(data){
-  if(!data||!timestamp(data.serverTime)||typeof data.intakeEnabled!=='boolean'||!(data.baseUrl===null||validBaseUrl(data.baseUrl))||
+  if(!data||!timestamp(data.serverTime)||typeof data.intakeEnabled!=='boolean'||!postFlag(data)||!(data.baseUrl===null||validBaseUrl(data.baseUrl))||
      !Array.isArray(data.links)||!Array.isArray(data.companies)||!Array.isArray(data.projects))return false;
   const companies=data.companies.every(c=>c&&linkIdLoose.test(c.id)&&typeof c.name==='string'&&c.name);
   const day=v=>v===undefined||v===null||(typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v));
   const projects=data.projects.every(p=>p&&linkIdLoose.test(p.id)&&linkIdLoose.test(p.companyId)&&typeof p.name==='string'&&p.name&&day(p.startDate)&&day(p.endDate));
   const links=data.links.every(l=>l&&linkIdPattern.test(l.id)&&typeof l.name==='string'&&l.name&&['pre','post'].includes(l.phase)&&
     idOrNull(l.companyId)&&idOrNull(l.projectId)&&(l.projectId===null||l.companyId!==null)&&typeof l.enabled==='boolean'&&
-    (l.phase==='pre'||!l.enabled)&&(l.expiresAt===null||timestamp(l.expiresAt))&&timestamp(l.createdAt)&&exactTime(l.updatedAt)&&
+    (l.expiresAt===null||timestamp(l.expiresAt))&&timestamp(l.createdAt)&&exactTime(l.updatedAt)&&
     textOrNull(l.companyName)&&textOrNull(l.projectName)&&boolOrNull(l.companyActive)&&boolOrNull(l.projectActive)&&day(l.projectEndDate));
   return companies&&projects&&links&&new Set(data.links.map(l=>l.id.toLowerCase())).size===data.links.length;
 }
 export function validManagedLink(link){
   return !!link&&linkIdPattern.test(link.id)&&typeof link.name==='string'&&['pre','post'].includes(link.phase)&&
-    typeof link.enabled==='boolean'&&(link.phase==='pre'||!link.enabled)&&idOrNull(link.companyId)&&idOrNull(link.projectId)&&
+    typeof link.enabled==='boolean'&&idOrNull(link.companyId)&&idOrNull(link.projectId)&&
     (link.expiresAt===null||timestamp(link.expiresAt))&&timestamp(link.createdAt)&&exactTime(link.updatedAt);
 }

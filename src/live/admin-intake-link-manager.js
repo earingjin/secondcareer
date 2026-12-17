@@ -10,12 +10,11 @@ const seoul=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'me
 const when=value=>esc(seoul.format(new Date(value)));
 const control=/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 // Errors that prove the server did not store anything. Anything else may have been applied.
-const DEFINITIVE=['INVALID_REQUEST','INVALID_TARGET','INVALID_EXPIRY','LINK_CONFLICT','POST_LINK_DISABLED','NOT_FOUND','FORBIDDEN','AUTH_UNCONFIRMED','METHOD_NOT_ALLOWED','IMPACT_CHANGED'];
+const DEFINITIVE=['INVALID_REQUEST','INVALID_TARGET','INVALID_EXPIRY','LINK_CONFLICT','POST_NOT_CONFIGURED','NOT_FOUND','FORBIDDEN','AUTH_UNCONFIRMED','METHOD_NOT_ALLOWED','IMPACT_CHANGED'];
 const PAGE_SIZE=20;
 // 6-C6 list filter. A link's own state, independent of the organization-wide intake switch and base URL.
-export const LINK_FILTERS=[['inUse','사용 중'],['disabled','비활성'],['expired','만료'],['pending','활성화 대기'],['all','전체']];
+export const LINK_FILTERS=[['inUse','사용 중'],['disabled','비활성'],['expired','만료'],['all','전체']];
 export function linkCategory(link,now){
-  if(link.phase==='post')return 'pending';
   if(!link.enabled)return 'disabled';
   if(link.expiresAt!==null&&Date.parse(link.expiresAt)<=now)return 'expired';
   if(link.companyActive===false||link.projectActive===false)return 'disabled';
@@ -63,7 +62,7 @@ const errorMessages={
   INVALID_TARGET:'연결된 고객사·프로젝트가 활성 상태가 아니거나 서로 맞지 않습니다.',
   INVALID_EXPIRY:'유효기간이 이미 지났습니다. 무기한이나 오늘 이후 종료일을 지정해 주세요.',
   LINK_CONFLICT:'다른 변경이 먼저 반영되었습니다. 최신 목록을 다시 불러왔으니 확인한 뒤 다시 시도해 주세요.',
-  POST_LINK_DISABLED:'사후진단 링크는 별도 승인과 검증 전까지 활성화할 수 없습니다.',
+  POST_NOT_CONFIGURED:'사후진단 접수 설정이 서버에서 확인되지 않아 활성화하지 않았습니다. 서버 설정을 확인한 뒤 다시 시도해 주세요.',
   NOT_FOUND:'링크를 찾을 수 없습니다. 목록을 다시 조회해 주세요.',
   FORBIDDEN:'링크를 관리할 권한이 없습니다.'
 };
@@ -137,7 +136,7 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
       <p class="hintline">같은 고객사의 새 사업은 새 프로젝트를 등록한 뒤 새 링크를 만들어 주세요. 기존 링크의 연결 대상은 바뀌지 않습니다.</p>
       <div class="row3">
         <div class="field"><label for="intake-new-phase">진단 유형</label>
-          <select class="in" id="intake-new-phase" name="phase" ${off}>${option('pre','사전진단',form.phase)}${option('post','사후진단 (무로그인 · 활성화 대기)',form.phase)}</select></div>
+          <select class="in" id="intake-new-phase" name="phase" ${off}>${option('pre','사전진단',form.phase)}${option('post','사후진단 (무로그인)',form.phase)}</select></div>
         <div class="field"><label for="intake-new-scope">연결 대상</label>
           <select class="in" id="intake-new-scope" name="scope" ${off}>${scopes.map(([v,l])=>option(v,l,form.scope)).join('')}</select></div>
         <div class="field"><label for="intake-new-name">링크 이름</label>
@@ -154,7 +153,7 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
           ${form.endMode==='date'?`<input class="in" type="date" name="endDate" aria-label="종료일" value="${esc(form.endDate)}" ${off}>
           <p class="hintline">선택한 날짜가 끝나는 다음 날 00:00(한국시간)에 만료됩니다.</p>`:''}${endHint()}</div>
       </div>
-      <p class="hintline">${post?'사후진단 링크는 URL 생성·복사·열기와 이름·유효기간 관리만 가능합니다. 활성화는 별도 승인과 검증 뒤에 열리며, 그 전에는 접수되지 않습니다.':'생성된 링크는 비활성 상태입니다. 목록에서 확인한 뒤 활성화해 주세요.'}</p>
+      <p class="hintline">${post?'생성된 사후진단 링크는 비활성 상태입니다. 목록에서 확인한 뒤 활성화해 주세요. 사후진단 접수 설정이 서버에서 확인되지 않으면 활성화할 수 없습니다.':'생성된 링크는 비활성 상태입니다. 목록에서 확인한 뒤 활성화해 주세요.'}</p>
       ${pending?'<p class="hintline">이전 생성 요청의 결과가 확인되지 않았습니다. 같은 요청으로 결과를 다시 확인해 주세요. 목록에 나타나면 자동으로 해제됩니다.</p>':''}
       <button class="btn" ${busy?'disabled':''}>${pending?'동일 요청으로 결과 확인':'링크 생성'}</button>
     </form>`;
@@ -202,25 +201,28 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
   const matches=(link,needle)=>!needle||[link.name,link.companyName,link.projectName].some(v=>typeof v==='string'&&v.toLocaleLowerCase('ko').includes(needle));
   function article(data,link,now,fresh=false){
         const status=publicIntakeStatus(data,link,now),url=publicIntakeUrl(data,link,now),post=link.phase==='post';
+        // A post link can be opened only while the server reports post intake as ready; closing is always possible.
+        const blocked=post&&!link.enabled&&data.postIntakeReady!==true;
         return `<article class="admin-intake-link" data-intake-link="${esc(link.id)}"${fresh?' data-intake-new':''}>
           ${fresh?'<p class="hintline"><b>방금 만든 링크</b> · 목록 필터와 관계없이 여기에 표시합니다.</p>':''}
           <div class="admin-intake-meta"><b class="admin-status-chip ${status==='active'?'':'needs-action'}">${statusLabels[status]}</b>
             <strong>${esc(link.name)}</strong><span>${post?'사후진단':'사전진단'}</span></div>
           <p class="hintline">연결 대상: ${targetLabel(link)} · 유효기간: ${link.expiresAt===null?'무기한':`<time datetime="${esc(link.expiresAt)}">${when(link.expiresAt)}</time> (한국시간)`}</p>
           <p class="hintline">등록 시각 (한국시간) ${when(link.createdAt)} ${url?'':`· 링크 ID ${esc(link.id)}`}</p>
-          ${url?`<label for="intake-url-${esc(link.id)}">${post?'사후진단 URL (접수 불가)':'설문 URL'}</label>
+          ${url?`<label for="intake-url-${esc(link.id)}">${post?'사후진단 URL':'설문 URL'}</label>
           <input type="text" id="intake-url-${esc(link.id)}" class="in admin-intake-url" data-intake-url readonly spellcheck="false" value="${esc(url)}">
           <div class="acts"><button type="button" class="btn ghost sm" data-intake-copy>복사</button>
           <a class="btn ghost sm" data-intake-open href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-describedby="${post?'intake-post-notice':'intake-open-notice'}">설문 새 탭에서 열기</a></div>`:''}
           <div class="acts"><button type="button" class="btn ghost sm" data-intake-edit ${busy?'disabled':''}>이름·유효기간 수정</button>
-          ${post?'<span class="hintline" data-post-activation-note>활성화: 별도 승인·검증 후 가능</span>':`<button type="button" class="btn ghost sm" data-intake-toggle="${link.enabled?'disable':'enable'}" ${busy?'disabled':''}>${link.enabled?'비활성화':'활성화'}</button>`}</div>
+          <button type="button" class="btn ghost sm" data-intake-toggle="${link.enabled?'disable':'enable'}" ${busy||blocked?'disabled':''}>${link.enabled?'비활성화':'활성화'}</button>
+          ${blocked?'<span class="hintline" data-post-activation-note>사후진단 접수 설정이 서버에서 확인되지 않아 활성화할 수 없습니다.</span>':''}</div>
         </article>`;
   }
   function renderList(){
     const el=region('list');if(!el)return;
     const {data,loading}=state();
     if(!data||loading){el.innerHTML='';return}
-    const now=nowOf(data),active=data.links.filter(link=>publicIntakeStatus(data,link,now)==='active');
+    const now=nowOf(data),active=data.links.filter(link=>link.phase==='pre'&&publicIntakeStatus(data,link,now)==='active');
     const notices=[
       !data.links.length?'등록된 링크가 없습니다.':'',
       !data.intakeEnabled?'사전진단 접수가 중지되어 있습니다.':'',
@@ -248,7 +250,7 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
     el.innerHTML=notices.map(text=>`<p class="hintline">${esc(text)}</p>`).join('')+
       `<p class="hintline">조회 시각 (한국시간) ${when(data.serverTime)}</p>`+
       (active.length?'<p class="hintline" id="intake-open-notice">설문을 새 탭에서 열면 실제 임시 접수 기록이 생성될 수 있습니다.</p>':'')+
-      (data.links.some(link=>link.phase==='post')?'<p class="hintline" id="intake-post-notice">사후진단 링크는 아직 활성화되지 않아 열어도 접수되지 않습니다. 열면 링크 확인 화면(본인 확인 입력)만 표시됩니다. 활성화는 별도 승인과 검증 뒤에 가능합니다.</p>':'')+
+      (data.links.some(link=>link.phase==='post')?`<p class="hintline" id="intake-post-notice">${data.postIntakeReady===true?'사후진단 링크를 새 탭에서 열면 본인 확인 입력 화면이 표시되고, 확인 뒤 입력하면 실제 사후 응답 기록이 생성될 수 있습니다.':'사후진단 접수 설정이 서버에서 확인되지 않아 사후진단 링크는 활성화할 수 없고 열어도 접수되지 않습니다.'}</p>`:'')+
       (fresh?article(data,fresh,now,true):'')+(data.links.length?statusBar:'')+page.map(link=>article(data,link,now)).join('')+empty+pager;
   }
 
@@ -450,7 +452,7 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
     try{await navigator.clipboard.writeText(url);copied=true}catch{}
     const fresh=state().data,again=fresh&&find(id);
     if(copyAttempt!==attempt||!canUse()||!again||!publicIntakeUrl(fresh,again,nowOf(fresh)))return;
-    setNote(copied?(again.phase==='post'?'사후진단 링크를 복사했습니다. 아직 활성화되지 않아 접수되지 않습니다.':'사전진단 링크를 복사했습니다.'):'자동 복사에 실패했습니다. URL을 선택해 직접 복사해 주세요.');
+    setNote(copied?(again.phase==='post'?'사후진단 링크를 복사했습니다.':'사전진단 링크를 복사했습니다.'):'자동 복사에 실패했습니다. URL을 선택해 직접 복사해 주세요.');
     if(!copied){
       const field=host?.querySelector(`[data-intake-link="${id}"] [data-intake-url]`);
       field?.focus();field?.select();
@@ -478,7 +480,7 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
     const toggle=target.closest('[data-intake-toggle]');
     if(toggle&&!busy&&canUse()){
       const link=find(toggle.closest('[data-intake-link]')?.dataset.intakeLink);
-      if(!link||link.phase==='post')return;
+      if(!link)return;
       const enable=toggle.dataset.intakeToggle==='enable';
       // Reopening a link of a project whose end date passed needs its own confirmation (6-C6 follow-up).
       if(enable&&typeof link.projectEndDate==='string'&&link.projectEndDate<todayKst()&&

@@ -256,3 +256,36 @@ test.describe('SQL review: active targets, hand-over, audit and activation block
   expect(code).toMatch(/revoke all on function public\.secondcareer_post_link_cleanup_v1\(integer\) from public, anon, authenticated/);
  });
 });
+
+// Post-link activation (B-02): the SQL is reviewed statically only. It is not applied and PostgreSQL was not available.
+test.describe('SQL review: post-link activation (b02, static; not executed)',()=>{
+ const sql=fs.readFileSync('supabase/proposals/b02-post-link-activation.sql','utf8');
+ const rollback=fs.readFileSync('supabase/proposals/b02-post-link-activation.rollback.sql','utf8');
+ const code=s=>s.split('\n').filter(l=>!/^\s*--/.test(l)).join('\n');
+ test('the only change is dropping public_intake_links_post_disabled; no data, other constraint, function or policy is touched',()=>{
+  const c=code(sql);
+  expect(c.match(/alter table public\.public_intake_links drop constraint public_intake_links_post_disabled;/g)).toHaveLength(1);
+  expect(c).not.toMatch(/\b(update|insert|delete|truncate)\b\s/i);
+  expect(c).not.toMatch(/create (or replace )?(function|table|policy|trigger)|drop (function|table|policy|trigger)/i);
+  expect((c.match(/drop constraint/g)||[]).length).toBe(1);
+  expect(c).not.toMatch(/enabled\s*=\s*true/);
+ });
+ test('it runs in one transaction with timeouts, refuses an unexpected schema and re-checks nothing was mass-activated',()=>{
+  const c=code(sql);
+  expect(c).toMatch(/^\s*begin;/m);expect(c).toMatch(/commit;\s*$/);
+  expect(c).toMatch(/lock_timeout/);expect(c).toMatch(/statement_timeout/);
+  expect(c).toContain("to_regclass('public.post_link_sessions') is null");
+  expect(c).toMatch(/conname='public_intake_links_post_disabled'/);
+  expect(sql).toMatch(/select count\(\*\) from public\.public_intake_links where phase='post' and enabled;\s+-- 0/);
+ });
+ test('rollback re-adds the original check only when no post link is enabled, and deletes nothing',()=>{
+  const c=code(rollback);
+  expect(c).toMatch(/exists\(select 1 from public\.public_intake_links where phase='post' and enabled\)/);
+  expect(c).toMatch(/add constraint public_intake_links_post_disabled check \(phase = 'pre' or enabled = false\);/);
+  expect(c).not.toMatch(/\bdelete\b|\btruncate\b|drop table/i);
+ });
+ test('the b01 proposal keeps its own history: the constraint is still created by a03 and b01 never drops it outside the comments',()=>{
+  const b01=code(fs.readFileSync('supabase/proposals/b01-post-identity-link.sql','utf8'));
+  expect(b01).not.toMatch(/drop constraint[^;]*public_intake_links_post_disabled/);
+ });
+});

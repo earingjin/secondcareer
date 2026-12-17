@@ -47,13 +47,17 @@ function checkedLink(row: any) {
       !['pre', 'post'].includes(row.phase) || typeof row.enabled !== 'boolean' ||
       (row.company_id !== null && !uuidPattern.test(row.company_id)) || (row.project_id !== null && !uuidPattern.test(row.project_id)) ||
       (row.project_id !== null && row.company_id === null) ||
-      (row.expires_at !== null && !validDate(row.expires_at)) || !validDate(row.created_at) || !strictTime(row.updated_at) ||
-      (row.phase === 'post' && row.enabled)) throw new APIError('QUERY_FAILED', 503);
+      (row.expires_at !== null && !validDate(row.expires_at)) || !validDate(row.created_at) || !strictTime(row.updated_at)) throw new APIError('QUERY_FAILED', 503);
   return {
     id: row.id, name: row.name, phase: row.phase, companyId: row.company_id, projectId: row.project_id,
     enabled: row.enabled, expiresAt: row.expires_at, createdAt: row.created_at, updatedAt: row.updated_at
   };
 }
+
+// Post-assessment intake readiness, from server configuration only (the secret itself is never returned).
+// It mirrors the public post function: the switch must be on and the matching secret at least 16 characters.
+const postIntakeReady = () => Deno.env.get('SECONDCAREER_POST_LINK_ENABLED') === 'true' &&
+  (Deno.env.get('SECONDCAREER_POST_MATCH_PEPPER') ?? '').length >= 16;
 
 async function config(admin: any, organizationId: string) {
   const {data:organization, error} = await admin.from('organizations').select('assessment_url')
@@ -62,7 +66,8 @@ async function config(admin: any, organizationId: string) {
   return {
     baseUrl: publicBaseUrl(organization.assessment_url),
     serverTime: new Date().toISOString(),
-    intakeEnabled: Deno.env.get('SECONDCAREER_PUBLIC_INTAKE_ENABLED') === 'true'
+    intakeEnabled: Deno.env.get('SECONDCAREER_PUBLIC_INTAKE_ENABLED') === 'true',
+    postIntakeReady: postIntakeReady()
   };
 }
 
@@ -193,7 +198,7 @@ async function create(admin: any, organizationId: string, body: Record<string, u
   }
   futureOrNull(expiresAt);
   await requireActiveTarget(admin, organizationId, companyId, projectId);
-  // Always created disabled, and post-assessment links can never be enabled in this step.
+  // Always created disabled (pre and post); activation is a separate, checked update.
   const {data, error} = await admin.from('public_intake_links').insert({
     id: linkId, organization_id: organizationId, name, phase, company_id: companyId, project_id: projectId,
     enabled: false, expires_at: expiresAt
@@ -232,10 +237,11 @@ async function update(admin: any, organizationId: string, body: Record<string, u
   if (!current) throw new APIError('NOT_FOUND', 404);
   if (current.updated_at !== expected) throw new APIError('LINK_CONFLICT', 409);
   const link = checkedLink(current);
-  if (change.enabled === true && link.phase === 'post') throw new APIError('POST_LINK_DISABLED', 400);
   // An unchanged stored expiry is kept as is (it may be an arbitrary past or future time).
   if ('expires_at' in change && !sameTime(change.expires_at as string | null, link.expiresAt)) futureOrNull(change.expires_at as string | null);
   if (change.enabled === true && !link.enabled) {
+    // A post link opens only while the server is ready to accept post intakes; otherwise nothing is written.
+    if (link.phase === 'post' && !postIntakeReady()) throw new APIError('POST_NOT_CONFIGURED', 503);
     const expiry = 'expires_at' in change ? change.expires_at as string | null : link.expiresAt;
     futureOrNull(expiry);
     await requireActiveTarget(admin, organizationId, link.companyId, link.projectId);

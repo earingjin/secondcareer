@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {serve} from '../tools/serve-static.mjs';
-import {publicIntakeStatus,validPublicIntakeLinks} from '../../src/live/admin-public-intake-links.js';
+import {publicIntakeStatus,validPublicIntakeLinks,validManagedLinks,validManagedLink} from '../../src/live/admin-public-intake-links.js';
 
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
 const apiPath='/functions/v1/secondcareer-admin-public-intake-links';
@@ -61,7 +61,7 @@ test('admin endpoint reads scoped columns only, pages all rows and does not writ
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('no-store');
   expect(validPublicIntakeLinks(response.data)).toBe(true);
-  expect(response.data).toEqual({baseUrl,intakeEnabled:true,serverTime:expect.any(String),links:own
+  expect(response.data).toEqual({baseUrl,intakeEnabled:true,postIntakeReady:false,serverTime:expect.any(String),links:own
     .map(row=>({id:row.id,enabled:row.enabled,expiresAt:row.expires_at,createdAt:row.created_at.replace('Z','.000Z')}))
     .sort((a,b)=>a.id.localeCompare(b.id))});
   for(const expiresAt of [undefined,'','invalid']){
@@ -382,4 +382,33 @@ test.describe('admin link screens',()=>{
     await expect(page.locator('[data-intake-dashboard],[data-intake-settings]')).toHaveCount(0);
     expect(calls.filter(path=>path===apiPath)).toHaveLength(2);
   });
+});
+
+// Post-link activation: status of a post link follows its own state and the server's postIntakeReady flag.
+test('post link status: active, disabled, expired, stopped (server not ready), target inactive, stale and invalid base URL',()=>{
+  const now=Date.parse('2026-06-01T00:00:00Z');
+  const data=(over={})=>({serverTime:'2026-06-01T00:00:00Z',intakeEnabled:false,postIntakeReady:true,baseUrl,links:[],...over});
+  const link=(over={})=>({id:randomUUID(),phase:'post',enabled:true,expiresAt:null,createdAt:'2026-01-01T00:00:00Z',...over});
+  expect(publicIntakeStatus(data(),link(),now)).toBe('active');                                   // independent of the pre switch
+  expect(publicIntakeStatus(data({intakeEnabled:true,postIntakeReady:false}),link(),now)).toBe('stopped');
+  expect(publicIntakeStatus(data({postIntakeReady:undefined}),link(),now)).toBe('stopped');        // older server: not ready
+  expect(publicIntakeStatus(data(),link({enabled:false}),now)).toBe('disabled');
+  expect(publicIntakeStatus(data(),link({expiresAt:'2026-05-31T00:00:00Z'}),now)).toBe('expired');
+  expect(publicIntakeStatus(data(),link({companyActive:false}),now)).toBe('targetInactive');
+  expect(publicIntakeStatus(data(),link({projectActive:false}),now)).toBe('targetInactive');
+  expect(publicIntakeStatus(data({stale:true}),link(),now)).toBe('unverified');
+  expect(publicIntakeStatus(data({baseUrl:null}),link(),now)).toBe('invalid');
+  // Pre links are unchanged: they follow the pre switch only, whatever the post flag says.
+  expect(publicIntakeStatus(data({intakeEnabled:true,postIntakeReady:false}),link({phase:'pre'}),now)).toBe('active');
+  expect(publicIntakeStatus(data({intakeEnabled:false,postIntakeReady:true}),link({phase:'pre'}),now)).toBe('stopped');
+});
+test('management validation accepts enabled post links and a boolean readiness flag only',()=>{
+  const base=()=>({serverTime:'2026-06-01T00:00:00Z',intakeEnabled:true,baseUrl,companies:[],projects:[],links:[]});
+  const managed=(over={})=>({id:randomUUID(),name:'사후',phase:'post',companyId:null,projectId:null,enabled:true,expiresAt:null,
+    createdAt:'2026-01-01T00:00:00Z',updatedAt:'2026-01-01T00:00:00.000001Z',companyName:null,projectName:null,companyActive:null,projectActive:null,...over});
+  expect(validManagedLinks({...base(),postIntakeReady:true,links:[managed()]})).toBe(true);
+  expect(validManagedLinks({...base(),postIntakeReady:false,links:[managed({enabled:false})]})).toBe(true);
+  expect(validManagedLinks({...base(),links:[managed()]})).toBe(true);                       // flag absent: treated as not ready
+  for(const bad of ['true',1,null])expect(validManagedLinks({...base(),postIntakeReady:bad,links:[]})).toBe(false);
+  expect(validManagedLink(managed())).toBe(true);
 });
