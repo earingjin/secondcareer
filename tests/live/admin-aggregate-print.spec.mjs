@@ -43,18 +43,18 @@ function seed(list,{postEnabled=true}={}){
   return h;
 }
 const get=(h,query='')=>h.call(h.aggregate.handleAdminAggregate,ids.admin,undefined,'GET','https://fixture.invalid/'+query);
-// The analysis part of the screen for one tab: everything after the tab bar.
-const screenPart=html=>{const i=html.indexOf('data-agg-tabs');return html.slice(html.indexOf('</div>',i)+6)};
+// The analysis part of the screen for one tab: everything after the tab bar up to the end of the result section.
+const screenPart=html=>{const i=html.indexOf('aria-label="분석 항목"');return html.slice(html.indexOf('</div>',i)+6,html.lastIndexOf('</section>')).trim()};
 const sectionPart=(html,k)=>{const s=html.indexOf(`data-aggp="${k}"`),a=html.indexOf('</h2>',s)+5;return html.slice(a,html.indexOf('</section>',a))};
 
 test('1·2·3·5 print view holds all nine analyses in order, each equal to its screen tab, from any tab',async()=>{
-  const {adminAggregateView,adminAggregatePrintView}=await views();
+  const {tabParts,adminAggregatePrintView}=await views();
   const h=seed(people(11,9,{noSat:[2,5]})),data=(await get(h)).data;
   const printed=adminAggregatePrintView(data,{organizationName:'테스트 기업'});
   expect([...printed.matchAll(/data-aggp="(r\d)"/g)].map(m=>m[1])).toEqual(KEYS);
   expect([...printed.matchAll(/<h2 class="aggp-h">([^<]*)<\/h2>/g)].map(m=>m[1])).toEqual(TITLES);
   for(const k of KEYS){
-    expect(sectionPart(printed,k),k).toBe(screenPart(adminAggregateView({data,tab:k})));
+    expect(sectionPart(printed,k),k).toBe(tabParts(data,k));
     expect(sectionPart(printed,k),k).toContain('data-agg-base');
   }
   // The open tab does not matter: the printed copy only depends on the data.
@@ -135,8 +135,8 @@ test.describe('admin aggregate printing in the browser',()=>{
   }
   async function login(page,id='admin01'){await page.locator('#lg-id').fill(id);await page.locator('#lg-pw').fill('Fixture-password-123!');await page.getByRole('button',{name:'로그인',exact:true}).click();if(id==='admin01')await page.locator('a[href="#admin-aggregate"]').click()}
   const sec=page=>page.locator('#admin-aggregate');
-  const printButton=page=>sec(page).getByRole('button',{name:'통합보고서 9종 전체 인쇄'});
-  const openReport=async page=>{await login(page);await sec(page).getByRole('button',{name:'통합 분석보고서 열기'}).click();await expect(sec(page).locator('[data-agg-tabs]')).toBeVisible()};
+  const printButton=page=>sec(page).getByRole('button',{name:/통합보고서 9종 인쇄/});
+  const openReport=async page=>{await login(page);await expect(sec(page).locator('[data-analysis-tab="r1"]')).toBeVisible()};
   const aggCalls=calls=>calls.filter(c=>c.includes('admin-aggregate')).length;
   // Layout in print media: page count, and every analysis block inside the A4 content width and shorter than a page.
 const mediaBoxes=pdf=>[...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g)].map(m=>[+m[1],+m[2]]);
@@ -166,8 +166,8 @@ const mediaBoxes=pdf=>[...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s
     await expect(printButton(page)).toBeEnabled();
     // Screen markup of each tab, read from the live page before printing.
     const screens={};
-    for(const k of KEYS){await sec(page).locator(`[data-agg-tab="${k}"]`).click();await expect(sec(page).locator(`[data-agg-tab="${k}"]`)).toHaveAttribute('aria-selected','true');screens[k]=screenPart(await sec(page).innerHTML())}
-    await sec(page).locator('[data-agg-tab="r5"]').click();
+    for(const k of KEYS){await sec(page).locator(`[data-analysis-tab="${k}"]`).click();await expect(sec(page).locator(`[data-analysis-tab="${k}"]`)).toHaveAttribute('aria-selected','true');screens[k]=screenPart(await sec(page).innerHTML())}
+    await sec(page).locator('[data-analysis-tab="r5"]').click();
     const storage=await page.evaluate(()=>JSON.stringify([{...localStorage},{...sessionStorage}]));
     await printButton(page).click();
     expect(await page.evaluate(()=>window.printCalls)).toEqual([{container:true,sections:9,printing:true}]);
@@ -195,8 +195,7 @@ const mediaBoxes=pdf=>[...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s
     // After printing: the copy is gone, the tab and company stay, nothing was stored, no new request.
     await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
     await expect(root).toHaveCount(0);expect(await page.evaluate(()=>document.body.classList.contains('agg-printing'))).toBe(false);
-    await expect(sec(page).locator('[data-agg-tab="r5"]')).toHaveAttribute('aria-selected','true');
-    await expect(sec(page).locator('#agg-company')).toHaveValue('');
+    await expect(sec(page).locator('[data-analysis-tab="r5"]')).toHaveAttribute('aria-selected','true');
     expect(await page.evaluate(()=>JSON.stringify([{...localStorage},{...sessionStorage}]))).toBe(storage);
     expect(aggCalls(calls)).toBe(1);
     // Ordinary printing of the admin page afterwards is not switched to the report.
@@ -204,52 +203,72 @@ const mediaBoxes=pdf=>[...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s
     expect(errors).toEqual([]);
   });
 
-  test('4·11 company filter: printing after a company change carries only that company and keeps the choice',async({page})=>{
+  // 6-D1-4: the customer is chosen with the condition list and applied with 분석 적용 (candidate lookup, then analysis).
+  const pickCompany=async(page,id)=>{
+    const picker=sec(page).locator('[data-analysis-group="companyIds"]');
+    await picker.locator('[data-analysis-action="filter"]').click();
+    await picker.locator(`[data-analysis-field="companyIds"][value="${id}"]`).check();
+  };
+  const apply=page=>sec(page).getByRole('button',{name:'분석 적용'}).click();
+
+  test('4·11 company condition: printing after a condition change carries only that company and keeps the screen state',async({page})=>{
     const h=seed(people(11,9,{noSat:[2,5]})),calls=await open(page,h);await openReport(page);
-    await sec(page).locator('[data-agg-tab="r8"]').click();
-    await sec(page).locator('#agg-company').selectOption(companyIds.get('가 기업'));
-    await expect(sec(page).locator('[data-agg-base]')).toContainText('가 기업');
+    await pickCompany(page,companyIds.get('가 기업'));
+    // A condition change hides the old figures and blocks the output until it is applied.
+    await expect(sec(page).locator('[data-agg-base]')).toHaveCount(0);await expect(printButton(page)).toBeDisabled();
+    await apply(page);
     const co=(await get(h,companyQuery('가 기업'))).data;
+    await expect(sec(page).locator('[data-agg-base]')).toContainText('조건 적용 통합 결과');
+    await sec(page).locator('[data-analysis-tab="r8"]').click();
     await printButton(page).click();
     const root=page.locator('#admin-aggregate-print');
-    await expect(root.locator('[data-aggp-meta="선택 고객사"]')).toHaveText('가 기업');
-    await expect(root.locator('[data-aggp="r1"] [data-agg-base]')).toContainText(`[Base: 가 기업 사전·사후 참여자(n=${co.population.n})`);
-    await expect(root.locator('[data-aggp="r8"] [data-agg-base]')).toContainText(`[Base: 가 기업 8번 유효 사전진단 응답자(n=${co.prePopulation.n})`);
-    await expect(root.locator('[data-agg-kpi="n"] b')).toHaveText(`${co.population.n}명`);
-    expect(await root.innerText()).not.toContain('조직 전체');
+    await expect(root.locator('[data-aggp-meta="분석 조건"]')).toContainText('고객사 가 기업');
+    await expect(root.locator('[data-aggp="r1"] [data-agg-kpi="n"] b')).toHaveText(`${co.population.n}명`);
+    await expect(root.locator('[data-aggp="r8"] [data-agg-base]')).toContainText(`8번 유효 사전진단 응답자(n=${co.prePopulation.n})`);
+    expect(await root.innerText()).not.toContain('[Base: 조직 전체');
     await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
-    await expect(sec(page).locator('#agg-company')).toHaveValue(companyIds.get('가 기업'));
-    await expect(sec(page).locator('[data-agg-tab="r8"]')).toHaveAttribute('aria-selected','true');
-    // A company change removes a copy that was not printed yet; the next print uses the new response only.
+    await expect(root).toHaveCount(0);
+    await expect(sec(page).locator('[data-analysis-tab="r8"]')).toHaveAttribute('aria-selected','true');
+    // A condition change removes a copy that was not printed yet; the next print uses the new response only.
     await printButton(page).click();await expect(root).toHaveCount(1);
-    await sec(page).locator('#agg-company').selectOption(companyIds.get('나 기업'));
-    await expect(sec(page).locator('[data-agg-base]')).toContainText('나 기업');await expect(root).toHaveCount(0);
-    await printButton(page).click();await expect(root.locator('[data-aggp-meta="선택 고객사"]')).toHaveText('나 기업');
-    expect(aggCalls(calls)).toBe(3);
+    await pickCompany(page,companyIds.get('나 기업'));
+    await expect(root).toHaveCount(0);await expect(printButton(page)).toBeDisabled();
+    await apply(page);
+    await expect(sec(page).locator('[data-agg-base]')).toContainText('조건 적용 통합 결과');
+    await printButton(page).click();
+    await expect(root.locator('[data-aggp-meta="분석 조건"]')).toContainText('나 기업');
+    // Whole scope (1) + choice list (1) + lookup and analysis for each of two conditions (4).
+    expect(aggCalls(calls)).toBe(6);
   });
 
-  test('8 printing is blocked while loading, after a failed read and when the selection no longer matches the data',async({page})=>{
+  test('8 printing is blocked while loading, after a failed read and after a condition change',async({page})=>{
     let gate=null,fail=false,openGate;
     const h=seed(people(11,9));
+    gate=new Promise(r=>{openGate=r});
     await open(page,h,{aggregate:async run=>{if(fail)return {status:500,data:{error:'FIXTURE'}};if(gate)await gate;return run()}});
     await login(page);
-    await expect(printButton(page)).toBeDisabled();
-    gate=new Promise(r=>{openGate=r});
-    await sec(page).getByRole('button',{name:'통합 분석보고서 열기'}).click();
-    await expect(sec(page).locator('#admin-aggregate-status')).toHaveText('통합 분석을 집계하고 있습니다.');
+    // The first whole-scope analysis is still running: loading is shown and nothing can be printed.
+    await expect(sec(page).locator('[data-analysis-loading]')).toHaveText('통합 분석을 집계하고 있습니다.');
     await expect(printButton(page)).toBeDisabled();
     gate=null;openGate();
     await expect(sec(page).locator('[data-agg-base]')).toBeVisible();await expect(printButton(page)).toBeEnabled();
-    // Selection changed without a matching response (stale state): refused with a message.
-    await page.evaluate(id=>{document.querySelector('#agg-company').value=id},companyIds.get('가 기업'));
-    await printButton(page).click();
-    expect(await page.evaluate(()=>window.printCalls.length)).toBe(0);await expect(page.locator('#admin-aggregate-print')).toHaveCount(0);
-    await expect(sec(page).locator('#admin-aggregate-status')).toContainText('인쇄할 수 없습니다');
-    // A failed reload drops the old figures: nothing left to print.
-    fail=true;await sec(page).getByRole('button',{name:'통합 분석 다시 불러오기'}).click();
-    await expect(sec(page).locator('#admin-aggregate-status')).not.toHaveText('');
+    // A condition change drops the figures: nothing stale is printed.
+    await sec(page).getByLabel('시작일 (한국시간)').fill('2026-01-01');
     await expect(sec(page).locator('[data-agg-base]')).toHaveCount(0);await expect(printButton(page)).toBeDisabled();
     expect(await page.evaluate(()=>window.printCalls.length)).toBe(0);await expect(page.locator('#admin-aggregate-print')).toHaveCount(0);
+    // The old check (selection no longer matches the shown data) now reads: even a hand-forced click on the stale button prints nothing,
+    // because the shown data was dropped together with the condition change.
+    await page.evaluate(()=>{for(const b of document.querySelectorAll('#admin-aggregate [data-analysis-action="print"]'))b.removeAttribute('disabled')});
+    await printButton(page).click();
+    expect(await page.evaluate(()=>window.printCalls.length)).toBe(0);await expect(page.locator('#admin-aggregate-print')).toHaveCount(0);
+    // 조건 초기화 analyses the whole scope again; a failed read drops the figures and offers a retry.
+    fail=true;await sec(page).getByRole('button',{name:'조건 초기화'}).click();
+    await expect(sec(page).locator('[role="status"]')).not.toHaveText('');
+    await expect(sec(page).locator('[data-analysis-failed]')).toBeVisible();
+    await expect(sec(page).locator('[data-agg-base]')).toHaveCount(0);await expect(printButton(page)).toBeDisabled();
+    expect(await page.evaluate(()=>window.printCalls.length)).toBe(0);await expect(page.locator('#admin-aggregate-print')).toHaveCount(0);
+    fail=false;await sec(page).getByRole('button',{name:'다시 조회'}).click();
+    await expect(sec(page).locator('[data-agg-base]')).toBeVisible();await expect(printButton(page)).toBeEnabled();
   });
 
   test('7 closed post intake prints submitted figures in all nine sections',async({page})=>{
@@ -270,7 +289,7 @@ const mediaBoxes=pdf=>[...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s
     await expect(page.locator('#admin-aggregate-print')).toHaveCount(0);expect(await page.evaluate(()=>document.body.classList.contains('agg-printing'))).toBe(false);
     const before=aggCalls(calls);
     await login(page,'consult01');await expect(page.getByRole('heading',{name:'상담사 페이지'})).toBeVisible();
-    await expect(page.locator('[data-admin-aggregate]')).toHaveCount(0);await expect(page.locator('#admin-aggregate-print')).toHaveCount(0);
+    await expect(page.locator('[data-analysis-workspace]')).toHaveCount(0);await expect(page.locator('#admin-aggregate-print')).toHaveCount(0);
     expect(aggCalls(calls)).toBe(before);
   });
 });

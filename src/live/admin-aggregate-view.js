@@ -1,12 +1,12 @@
-import {esc,namedChoices} from './fields.js';
+import {esc} from './fields.js';
 import {AREA_COUNT,ITEM_COUNT,SCALE_MIN,SCALE_MAX} from '../js/02-eval-config.js';
 
 // REQ-A-006..015 admin aggregate report. Every figure comes from the server
 // (secondcareer-admin-aggregate); this module only checks the response and renders it.
+// 6-D1-4: the screen itself is admin-analysis-view.js; this module keeps the response checks and the shared renderers (tabParts, breakdown, print).
 // Screen names follow the legacy report (RTABS). Implemented: r1..r9 (aggregate counts only for r9).
 // REQ-A-016: adminAggregatePrintView prints all nine with the same renderers (styles: css/admin-aggregate-print.css).
 export const AGGREGATE_TABS=[['r1','1. 사전사후 결과',true],['r2','2. 사전사후 상세',true],['r3','3. 만족도',true],['r4','4. 만족도_심리적 안정감',true],['r5','5. 만족도_호소문제의 변화',true],['r6','6. 만족도_컨설팅 기대 및 효과',true],['r7','7. 만족도_전반적인 만족도(개선요인)',true],['r8','8. 첫회기 컨설팅에 대한 기대',true],['r9','9. 만족도_기타의견',true]];
-const IMPLEMENTED=AGGREGATE_TABS.filter(t=>t[2]).map(t=>t[0]);
 const num=Number.isFinite,count=v=>Number.isInteger(v)&&v>=0;
 const isPermutation=(list,size)=>list.length===size&&[...list].sort((x,y)=>x-y).every((v,i)=>v===i+1);
 const validRow=r=>r&&typeof r.name==='string'&&[r.pre,r.post,r.diff,r.rate].every(num)&&Number.isInteger(r.rank);
@@ -66,9 +66,6 @@ function validReport(d){
   if(N===0)return r4===null&&r5===null&&r6===null;
   return !!r4&&r4.n===N&&validStability(r4,N)&&!!r5&&r5.n===N&&validChoices(r5,N,{rankBy:'pre',change:true})&&!!r6&&r6.n===N&&validChoices(r6.q5,N,{single:true,rankBy:'pre'})&&validChoices(r6.q6,N,{rankBy:'post'})&&validSatItem(r6.fit,N);
 }
-export const validCompanyOptions=options=>Array.isArray(options)&&
-  options.every(c=>c&&typeof c.id==='string'&&c.id.trim()&&typeof c.name==='string'&&c.name.trim()&&['active','inactive'].includes(c.status))&&
-  new Set(options.map(c=>c.id)).size===options.length;
 export function validCompanyAggregate(d,id){return !!d&&d.scope==='company'&&d.companyId===id&&typeof d.companyName==='string'&&!!d.companyName.trim()&&validReport(d)}
 
 // Display helpers from the legacy report (arrow, sgn, legend2, gbars, hbrow); no calculation.
@@ -212,21 +209,6 @@ export function tabParts(data,key){
   const partial=detail&&data.post.available&&p.satN>p.detailN?`<p class="hintline" data-agg-detail-base>만족도 응답 ${p.satN}명 중 사전 기대·만족도 선택 응답이 완전한 ${p.detailN}명을 이 화면의 기준으로 합니다(나머지 ${p.satN-p.detailN}명 제외).</p>`:'';
   const excluded=key==='r8'&&data.prePopulation.excludedInvalid?`<p class="hintline" data-agg-excluded>사전진단을 제출했지만 진단 또는 첫 회기 기대 응답이 유효하지 않아 제외한 참여자 ${data.prePopulation.excludedInvalid}명</p>`:key!=='r8'&&data.post.available&&p.excludedInvalid?`<p class="hintline" data-agg-excluded>두 진단을 모두 제출했지만 응답이 완전하지 않아 제외한 참여자 ${p.excludedInvalid}명</p>`:'';
   return base+body+partial+excluded;
-}
-export function adminAggregateView({data,loading=false,message='',tab='r1',companyOptions,companyId=null}, {showAnalysis=false}={}){
-  const active=IMPLEMENTED.includes(tab)?tab:'r1';
-  const choices=companyOptions&&namedChoices(companyOptions.map(c=>({...c,name:c.name+(c.status==='inactive'?' (비활성)':'')}))
-    .sort((a,b)=>a.name.localeCompare(b.name,'ko')||a.id.localeCompare(b.id)));
-  const select=choices?`<label class="hintline" for="agg-company">고객사</label><select class="in" id="agg-company" data-aggregate-company ${loading?'disabled':''}><option value="">전체</option>${choices.map(c=>`<option value="${esc(c.id)}" ${companyId===c.id?'selected':''}>${esc(c.label)}</option>`).join('')}</select>`:'';
-  const print=`<button class="btn" data-admin-aggregate="print" ${data&&!loading?'':'disabled'} title="${data&&!loading?'1~9번 분석 전체를 인쇄하거나 PDF로 저장합니다':'통합 분석을 불러온 뒤 인쇄할 수 있습니다'}">통합보고서 9종 전체 인쇄</button>`;
-  const ppt=`<button class="btn ghost" data-admin-aggregate="ppt" ${data&&!loading?'':'disabled'} title="${data&&!loading?'같은 보고서를 편집 가능한 PPT 파일로 내려받습니다':'통합 분석을 불러온 뒤 내려받을 수 있습니다'}">통합보고서 PPT 다운로드</button>`;
-  const head=`<div class="filters" style="justify-content:space-between"><h2>통합 분석보고서</h2><div class="acts">${select}<button class="btn ghost" data-admin-aggregate="load" ${loading?'disabled aria-busy="true"':''}>${data?'통합 분석 다시 불러오기':'통합 분석보고서 열기'}</button>${print}${ppt}${showAnalysis?'<button type="button" class="btn ghost" data-analysis-open>조건별 통합 분석</button>':''}</div></div>`;
-  const status=`<p role="status" class="hintline" id="admin-aggregate-status">${esc(loading?'통합 분석을 집계하고 있습니다.':message)}</p>`;
-  const intro='<p class="hintline">관리자 소속 조직의 사전·사후 최종 제출자를 기준으로 집계하며, 8번은 사전진단 최종 제출자 중 진단과 첫 회기 기대 응답이 유효한 인원(8번 유효 사전진단)을 기준으로 합니다. 개인별 응답은 화면에 내려오지 않습니다. 통합보고서 9종 전체 인쇄는 현재 불러온 집계 결과로 1~9번 분석을 모두 출력합니다.</p>';
-  if(!data)return head+status+intro;
-  const tabs=`<div class="filters" role="tablist" aria-label="통합 분석 화면" data-agg-tabs>${AGGREGATE_TABS.map(([k,l,on])=>on?`<button class="btn ${k===active?'':'ghost '}sm" role="tab" aria-selected="${k===active}" data-agg-tab="${k}">${esc(l)}</button>`:`<button class="btn ghost sm" role="tab" aria-selected="false" disabled data-agg-tab="${k}" title="구현 예정">${esc(l)} · 구현 예정</button>`).join('')}</div>`;
-  const companyInfo=data.scope==='company'?`<p class="hintline" data-aggregate-company-info>고객사: ${esc(data.companyName)} · 사전 제출 ${data.prePopulation.n+(data.prePopulation.excludedInvalid||0)}명 · 8번 유효 사전진단 ${data.prePopulation.n}명${data.post.available?` · 사전·사후 참여 ${data.population.n}명`:''} · 집계 시각 ${generatedLabel(data)}</p>`:'';
-  return head+status+companyInfo+intro+tabs+tabParts(data,active);
 }
 // REQ-A-016: the whole report for printing or saving as PDF. It takes the same checked server
 // response the screen shows and renders all nine analyses with the screen renderers, whatever tab

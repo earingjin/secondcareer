@@ -184,11 +184,11 @@ test('company dashboard keeps the selected ID across tabs and switches without m
     for(const [id,label] of tabs){
       const button=page.locator(`[data-company-dashboard-tab="${id}"]`);await button.click();
       await expect(button).toHaveAttribute('aria-pressed','true');await expect(page.locator('.admin-company-view').getByRole('heading',{name:label,exact:true})).toHaveCount(1);
-      await expect(page.getByRole('heading',{name:company.name,exact:true})).toBeVisible();await expect(page.locator('#app')).not.toContainText(company.id);
+      await expect(page.getByRole('heading',{name:company.name,exact:true,level:2})).toBeVisible();await expect(page.locator('#app')).not.toContainText(company.id);
       await expect(page.locator('#app')).not.toContainText(other.name);await expect(page.locator('#app')).not.toContainText(other.id);
       if(id==='progress')await expect(page.locator('section[aria-live="polite"] [data-kpi="total"] b')).toHaveText('0');
       else if(id==='operations')await expect(page.locator('section[aria-live="polite"] [data-dir-kpi="participants"] b')).toHaveText('0');
-      else {await expect(page.locator('[data-agg-tab="r8"]')).toBeVisible();await expect(page.locator('[data-aggregate-company]')).toHaveCount(0);await page.locator('[data-agg-tab="r8"]').click();await expect(page.locator('[data-agg-base]')).toContainText(company.name)}
+      else {await expect(page.locator('[data-analysis-tab="r8"]')).toBeVisible();await expect(page.locator('[data-aggregate-company]')).toHaveCount(0);await page.locator('[data-analysis-tab="r8"]').click();await expect(page.locator('[data-agg-base]')).toContainText(company.name)}
       for(const selector of ['#admin-progress','#admin-directory','#admin-aggregate','#live-registration'])await expect(page.locator(selector)).toHaveCount(0);
     }
   };
@@ -204,15 +204,15 @@ test('company aggregate rejects stale and mismatched responses and prints the se
   await openCompanies(page);
   const select=async c=>sec(page).locator(`[data-company-id="${c.id}"]`).getByRole('button',{name:c.name,exact:true}).click();
   await select(a);await page.locator('[data-company-dashboard-tab="aggregate"]').click();await entered;
-  await expect(page.locator('[data-admin-aggregate="print"]')).toBeDisabled();await page.locator('[data-company-dashboard-back]').click();
-  await select(b);await page.locator('[data-company-dashboard-tab="aggregate"]').click();await page.locator('[data-agg-tab="r8"]').click();await expect(page.locator('[data-agg-base]')).toContainText(b.name);
+  await expect(page.locator('[data-analysis-action="print"]')).toBeDisabled();await page.locator('[data-company-dashboard-back]').click();
+  await select(b);await page.locator('[data-company-dashboard-tab="aggregate"]').click();await page.locator('[data-analysis-tab="r8"]').click();await expect(page.locator('[data-agg-base]')).toContainText(b.name);
   release();await expect(page.locator('[data-agg-base]')).toContainText(b.name);
   expect(calls.some(c=>c.path.endsWith('admin-aggregate')&&c.query.includes('companyId='+b.id))).toBe(true);
-  await page.evaluate(()=>{window.print=()=>{}});await page.locator('[data-admin-aggregate="print"]').click();
+  await page.evaluate(()=>{window.print=()=>{}});await page.locator('[data-analysis-action="print"]').click();
   await expect(page.locator('#admin-aggregate-print')).toContainText(b.name);await expect(page.locator('#admin-aggregate-print [data-aggp]')).toHaveCount(9);
   options.aggregateResponse=async(u,r)=>({...r,data:{...r.data,companyId:a.id}});
-  await page.locator('[data-admin-aggregate="load"]').click();await expect(page.locator('[role="status"]').filter({hasText:'응답을 확인하지 못했습니다'})).toBeVisible();
-  await expect(page.locator('[data-admin-aggregate="print"]')).toBeDisabled();await expect(page.locator('#admin-aggregate-print')).toHaveCount(0);
+  await page.getByRole('button',{name:'분석 적용'}).click();await expect(page.locator('[role="status"]').filter({hasText:'응답을 확인하지 못했습니다'})).toBeVisible();
+  await expect(page.locator('[data-analysis-action="print"]')).toBeDisabled();await expect(page.locator('#admin-aggregate-print')).toHaveCount(0);
 });
 
 test('company progress discards delayed, failed and mismatched responses across company changes',async({page})=>{

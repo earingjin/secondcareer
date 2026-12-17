@@ -20,7 +20,7 @@ import {createIntakeLinkManager} from './admin-intake-link-manager.js';
 import {createAdminCounselors} from './admin-counselors.js';
 import {createAdminCompanies} from './admin-companies.js';
 import {kstDay} from './admin-directory-view.js';
-import {adminAggregateView,adminAggregatePrintView,validAggregate,validCompanyAggregate,validCompanyOptions} from './admin-aggregate-view.js';
+import {adminAggregatePrintView} from './admin-aggregate-view.js';
 import {createAdminAnalysis} from './admin-analysis-view.js';
 import {managerDashboardView,validManagerProgress} from './company-manager-dashboard.js';
 import {esc,getPath,matchesOfficialCompany,setPath} from './fields.js';
@@ -47,9 +47,6 @@ let progress={data:null,loading:false,message:''},progressRun=0;
 let directory={data:null,loading:false,message:'',filter:{...NO_FILTER}},directoryRun=0;
 let adminReportReturn=null;
 const assignmentRetries=new Map();
-// REQ-A-006/007: loaded only when the administrator opens it.
-let aggregate={data:null,loading:false,message:'',tab:'r1'},aggregateRun=0;
-let companyAggregate={data:null,loading:false,message:'',tab:'r1',companyId:null},companyAggregateRun=0;
 // REQ-A-016: organization name from the server account response (organizations.name), shown on the printed report only when present.
 let organizationName='';
 // STEP 14-D: company manager counts for the selected allowed company. Kept in memory only.
@@ -112,7 +109,7 @@ async function loadCompanyDirectory(){
  catch(error){if(run!==companyDirectoryRun||selectedAdminCompany?.id!==id)return;companyDirectory={...companyDirectory,data:null,loading:false,message:error.message}}
  if(adminScope==='company'&&adminCompanyTab==='operations'&&!adminSub())paintDirectory(true);
 }
-function clearCompanyProgress(){clearCompanyDirectory();companyProgressRun++;companyProgress={data:null,loading:false,message:''};companyAggregateRun++;companyAggregate={data:null,loading:false,message:'',tab:'r1',companyId:null};adminAnalysis.reset()}
+function clearCompanyProgress(){clearCompanyDirectory();companyProgressRun++;companyProgress={data:null,loading:false,message:''};adminAnalysis.reset()}
 async function loadCompanyProgress(){
   if(profile?.role!=='admin'||mustChangePassword||!selectedAdminCompany)return;
   const id=selectedAdminCompany.id,run=++companyProgressRun;companyProgress={data:null,loading:true,message:''};render();
@@ -135,7 +132,7 @@ const survey=createSurvey({save:()=>{},render,nav,toast,getPath,setPath,OPT,LIM,
 const mobileSurvey=createMobileSurvey({getProfile:()=>profile,steps:view.WSTEPS,missing:survey.missing,goStep:survey.goStep,goQ:survey.goQ,nextFrom:survey.nextFrom,render,toast});
 const edits=createCounselorEdit({byId,getDB:()=>records,save:()=>{},nav,render,toast,missing:survey.missing,ansText:view.ansText,getWSTEPS:()=>view.WSTEPS,getCounselors:()=>COUNSELORS,persistEdit, EVAL_VERSION:'',toAssessment:()=>null});
 
-function reset(){compareData=null;compareRecord=null;counselorReturn=null;counselorLoadError=false;clearPublicIntakeLinks();assignmentRetries.clear();adminReportReturn=null;clearCompanyProgress();selectedAdminCompany=null;adminCompanyTab='progress';counselorAccounts.reset();managerCompanies=[];managerProgress={companyId:null,data:null,loading:false,message:''};managerRun++;companyManager.reset();clearAggregatePrint();organizationName='';mobileSurvey.reset();progress={data:null,loading:false,message:''};progressRun++;directory={data:null,loading:false,message:'',filter:{...NO_FILTER}};directoryRun++;aggregate={data:null,loading:false,message:'',tab:'r1'};aggregateRun++;assessmentUrl='';assessmentUrlInput='';assessmentUrlMessage='';epoch++;clearTimeout(postTimer);postSaving=null;postDirty=false;postUpdatedAt=null;postMessage='';postLocked=false;postSubmitting=false;satIssues=[];postAvailable=false;postApproved=false;profile=null;records=[];participants=[];setCounselors({});S.user=null;S.cedit=null;S.res=null;S.mode='participant';S.mode2='pre';S.view='login';S.step=0;S.showMiss={};busy=false;reportHTML='';counselorFilter={name:'',status:'all',company:'all',page:1}}
+function reset(){compareData=null;compareRecord=null;counselorReturn=null;counselorLoadError=false;clearPublicIntakeLinks();assignmentRetries.clear();adminReportReturn=null;clearCompanyProgress();selectedAdminCompany=null;adminCompanyTab='progress';counselorAccounts.reset();managerCompanies=[];managerProgress={companyId:null,data:null,loading:false,message:''};managerRun++;companyManager.reset();clearAggregatePrint();organizationName='';mobileSurvey.reset();progress={data:null,loading:false,message:''};progressRun++;directory={data:null,loading:false,message:'',filter:{...NO_FILTER}};directoryRun++;assessmentUrl='';assessmentUrlInput='';assessmentUrlMessage='';epoch++;clearTimeout(postTimer);postSaving=null;postDirty=false;postUpdatedAt=null;postMessage='';postLocked=false;postSubmitting=false;satIssues=[];postAvailable=false;postApproved=false;profile=null;records=[];participants=[];setCounselors({});S.user=null;S.cedit=null;S.res=null;S.mode='participant';S.mode2='pre';S.view='login';S.step=0;S.showMiss={};busy=false;reportHTML='';counselorFilter={name:'',status:'all',company:'all',page:1}}
 function hydrate(data){
   counselorLoadError=false;
   if(!data.profile||!['participant','counselor','admin','company_manager'].includes(data.profile.role)||!Array.isArray(data.participants)||!Array.isArray(data.assessments))throw Error('권한 또는 조회 응답이 올바르지 않습니다.');
@@ -263,19 +260,24 @@ async function recheckManager(run,message){
 }
 let pptRun=0,pptBusy=false;
 const adminAnalysis=createAdminAnalysis({api,clearPrint:clearAggregatePrint,repaint:paintAnalysis,print:printAnalysis,download:exportPptx});
-function aggregateScreen(state,companyId=null){
-  return adminAnalysis.view(companyId)??adminAggregateView(state,{showAnalysis:true});
-}
+// 6-D1-4: the one 통합 분석보고서 screen. It is empty until the screen is entered (enterAggregate), which starts the first whole-scope analysis.
+function aggregateScreen(companyId=null){return adminAnalysis.view(companyId)??''}
 function paintAnalysis(){
   if(adminScope==='company'){
     const view=$('.admin-company-view');
-    if(view&&adminCompanyTab==='aggregate'&&!adminSub())view.innerHTML=aggregateScreen(companyAggregate,selectedAdminCompany?.id);
-  }else paintAggregate();
+    if(view&&adminCompanyTab==='aggregate'&&!adminSub())view.innerHTML=aggregateScreen(selectedAdminCompany?.id);
+  }else{
+    const el=$('#admin-aggregate');if(!el||adminMenu!=='admin-aggregate')return;
+    el.innerHTML=aggregateScreen(null);
+    if(busy)el.querySelectorAll('button,select').forEach(e=>e.disabled=true);
+  }
 }
+// Entering the menu or the customer tab analyses the whole scope once; leaving drops the request, the result and any printable copy.
+function enterAggregate(companyId=null){if(profile?.role==='admin'&&!mustChangePassword)adminAnalysis.open(companyId)}
 // 6-A3: editable PPTX of the same checked response the print copy uses ("one report, two file formats"). PptxGenJS and the converter
 // load only when a download is requested. pptRun changes whenever the print copy is invalidated (new filters, reload, company change,
 // lost role, logout), so a file that finishes after that is dropped and never downloaded.
-function pptStatus(text){const el=document.querySelector('[data-analysis-output-status]')||document.getElementById('admin-aggregate-status');if(el)el.textContent=text}
+function pptStatus(text){const el=document.querySelector('[data-analysis-output-status]');if(el)el.textContent=text}
 // Valid only while the same signed-in admin (same account, organization, role, no forced password change) still holds the checked result.
 function pptAllowed(who){return !!profile&&profile.role==='admin'&&!mustChangePassword&&profile.user_id===who.user_id&&profile.organization_id===who.organization_id}
 async function exportPptx(data,current=()=>true){
@@ -301,67 +303,10 @@ function printAnalysis(data){
   document.body.appendChild(el);document.body.classList.add('agg-printing');window.addEventListener('afterprint',clearAggregatePrint,{once:true});
   try{window.print()}catch{clearAggregatePrint()}
 }
-function paintAggregate(){
-  const el=$('#admin-aggregate');if(!el)return;
-  el.innerHTML=aggregateScreen(aggregate);
-  if(busy)el.querySelectorAll('button,select').forEach(e=>e.disabled=true);
-}
-async function loadAggregate(companyId=null){
-  if(profile?.role!=='admin'||mustChangePassword)return;
-  const run=++aggregateRun;clearAggregatePrint();
-  aggregate={...aggregate,companyId,data:null,loading:true,message:''};paintAggregate();
-  try{
-    const data=await api.adminAggregate(companyId);if(run!==aggregateRun)return;
-    const valid=companyId?validCompanyAggregate(data,companyId):validAggregate(data)&&validCompanyOptions(data.officialCompanies);
-    if(!valid){
-      throw Error('통합 분석 응답을 확인하지 못했습니다. 다시 불러와 주세요.');
-    }
-    const companyOptions=companyId?aggregate.companyOptions.map(c=>c.id===companyId?{...c,name:data.companyName}:c):data.officialCompanies;
-    aggregate={...aggregate,data,companyOptions,loading:false};
-  }catch(error){if(run===aggregateRun)aggregate={...aggregate,data:null,loading:false,message:error.message}}
-  finally{if(run===aggregateRun)paintAggregate()}
-}
 // REQ-A-016: whole-report printing. The printable copy is built from the loaded, checked response
 // (no new request, no recalculation, nothing stored) outside #app so re-rendering cannot change it,
 // and it is removed after printing, on reload, on company change and on logout.
 function clearAggregatePrint(){pptRun++;document.getElementById('admin-aggregate-print')?.remove();document.body.classList.remove('agg-printing')}
-async function loadCompanyAggregate(){
-  if(profile?.role!=='admin'||!selectedAdminCompany||mustChangePassword)return;
-  const id=selectedAdminCompany.id,run=++companyAggregateRun;clearAggregatePrint();companyAggregate={...companyAggregate,companyId:id,data:null,loading:true,message:''};render();
-  try{const data=await api.adminAggregate(id);if(run!==companyAggregateRun||selectedAdminCompany?.id!==id)return;if(!validCompanyAggregate(data,id))throw Error('선택한 고객사의 통합 분석 응답을 확인하지 못했습니다.');companyAggregate={...companyAggregate,data,loading:false}}
-  catch(error){if(run!==companyAggregateRun||selectedAdminCompany?.id!==id)return;companyAggregate={...companyAggregate,data:null,loading:false,message:error.message}}
-  const view=$('.admin-company-view');
-  if(view&&adminCompanyTab==='aggregate'&&!adminSub())view.innerHTML=aggregateScreen(companyAggregate,id);
-}
-function printCompanyAggregate(){
-  const id=selectedAdminCompany?.id,data=companyAggregate.data;clearAggregatePrint();
-  if(!id||adminCompanyTab!=='aggregate'||companyAggregate.loading||companyAggregate.companyId!==id||!validCompanyAggregate(data,id))return;
-  const el=document.createElement('div');el.id='admin-aggregate-print';el.hidden=true;el.innerHTML=adminAggregatePrintView(data,{organizationName});document.body.appendChild(el);document.body.classList.add('agg-printing');window.addEventListener('afterprint',clearAggregatePrint,{once:true});try{window.print()}catch{clearAggregatePrint()}
-}
-function pptCompanyAggregate(){
-  const id=selectedAdminCompany?.id,data=companyAggregate.data;
-  if(!id||adminCompanyTab!=='aggregate'||companyAggregate.loading||companyAggregate.companyId!==id||!validCompanyAggregate(data,id))return;
-  void exportPptx(data,()=>adminCompanyTab==='aggregate'&&companyAggregate.data===data&&selectedAdminCompany?.id===id&&!companyAggregate.loading);
-}
-function activeAggregate(data){
-  const id=aggregate.companyId??null,select=$('#admin-aggregate [data-aggregate-company]');
-  return !aggregate.loading&&!!select&&(select.value||null)===id&&
-    (id?validCompanyAggregate(data,id):validAggregate(data));
-}
-function pptAggregate(){
-  const data=aggregate.data,status=$('#admin-aggregate-status');
-  if(!activeAggregate(data)){if(status)status.textContent='현재 고객사 선택과 집계 결과를 확인하지 못해 PPT를 만들 수 없습니다. 통합 분석을 다시 불러와 주세요.';return}
-  void exportPptx(data,()=>aggregate.data===data&&activeAggregate(data));
-}
-function printAggregate(){
-  const data=aggregate.data,status=$('#admin-aggregate-status');
-  clearAggregatePrint();
-  if(!activeAggregate(data)){if(status)status.textContent='현재 고객사 선택과 집계 결과를 확인하지 못해 인쇄할 수 없습니다. 통합 분석을 다시 불러와 주세요.';return}
-  const el=document.createElement('div');el.id='admin-aggregate-print';el.hidden=true;el.innerHTML=adminAggregatePrintView(data,{organizationName});
-  document.body.appendChild(el);document.body.classList.add('agg-printing');
-  window.addEventListener('afterprint',clearAggregatePrint,{once:true});
-  try{window.print()}catch{clearAggregatePrint();if(status)status.textContent='인쇄 창을 열 수 없습니다. 다시 시도해 주세요.'}
-}
 // REQ-A-001/002 read-only management lists, painted in place like the progress section.
 function paintDirectory(scoped=false){
   const el=scoped?$('.admin-company-view'):$('#admin-directory');if(!el)return;
@@ -828,6 +773,8 @@ function setupAdminNavigation(){
       if(['pending','unclassified','unassigned','unknown'].includes(directoryPreset))directory.filter.work=directoryPreset;
       directory.editorNotice='';
     }
+    // Moving to another menu or out of a customer workspace drops the analysis request, result and printable copy.
+    if(scopeChanged||(previousMenu==='admin-aggregate'&&id!=='admin-aggregate'))adminAnalysis.reset();
     adminScope='organization';adminMenu=id;
     if(scopeChanged)render();else{
       showAdminMenu();closeMenu();
@@ -835,6 +782,7 @@ function setupAdminNavigation(){
       if(id==='admin-companies'&&previousMenu!==id)companyManager.mount($('#admin-companies'));
       if(id==='admin-directory'&&(directoryPreset||adminWorkParticipant))paintDirectory();
     }
+    if(id==='admin-aggregate')enterAggregate(null);
     const section=document.getElementById(id);
     window.scrollTo({top:0,behavior:'instant'});
     section?.focus({preventScroll:true});
@@ -903,7 +851,7 @@ function render(){
       <div class="admin-company-heading"><h2>${esc(selectedAdminCompany.name)}</h2><span class="admin-status-chip">운영 상태 · ${selectedAdminCompany.status==='active'?'활성':'비활성'}</span></div>
       <nav class="admin-company-tabs" aria-label="고객사 운영 메뉴">${companyTabs.map(([id,label])=>`<button type="button" data-company-dashboard-tab="${id}" aria-pressed="${adminCompanyTab===id}">${label}</button>`).join('')}</nav>
       <section class="admin-company-view" aria-live="polite">
-        ${adminCompanyTab==='progress'?adminCompanyProgressView(companyProgress):adminCompanyTab==='operations'?adminCompanyDirectoryView(companyDirectory):aggregateScreen(companyAggregate,selectedAdminCompany.id)}
+        ${adminCompanyTab==='progress'?adminCompanyProgressView(companyProgress):adminCompanyTab==='operations'?adminCompanyDirectoryView(companyDirectory):aggregateScreen(selectedAdminCompany.id)}
       </section></section></div>`;
   }
   else if(profile.role==='admin')html=`<div class="wrap admin-workspace">
@@ -913,7 +861,7 @@ function render(){
     <section class="card sec noprint" id="admin-companies"></section>
     <section class="card sec noprint" id="admin-counselors"></section>
     <section class="card sec" id="admin-progress" aria-label="진단 진행 현황">${adminProgressView(progress)}</section>
-    <section class="card sec" id="admin-aggregate" aria-label="통합 분석보고서">${aggregateScreen(aggregate)}</section>
+    <section class="card sec" id="admin-aggregate" aria-label="통합 분석보고서">${aggregateScreen(null)}</section>
     <section id="admin-assessment-url">
       <h2>진단 링크 관리</h2>
       <section class="card sec admin-intake-section" data-intake-settings></section>
@@ -1057,7 +1005,7 @@ $('#app').addEventListener('click',event=>{
   if(adminCompanyTab==='aggregate')adminAnalysis.reset();
   adminCompanyTab=button.dataset.companyDashboardTab;
   if(adminCompanyTab==='operations'&&!companyDirectory.data&&!companyDirectory.loading)void loadCompanyDirectory();
-  else if(adminCompanyTab==='aggregate'&&!companyAggregate.data&&!companyAggregate.loading)void loadCompanyAggregate();
+  else if(adminCompanyTab==='aggregate'){enterAggregate(selectedAdminCompany.id);render()}
   else render();
   $('.admin-company-tabs [aria-pressed="true"]')?.focus({preventScroll:true});
 });
@@ -1082,20 +1030,15 @@ $('#app').addEventListener('click',event=>{
   openAdminReport(button.dataset.adminReport,button.dataset.kind);
 });
 $('#app').addEventListener('click',event=>{
-  const button=event.target.closest('[data-analysis-open], [data-analysis-action], [data-analysis-detail], [data-analysis-tab]');
+  const button=event.target.closest('[data-analysis-action], [data-analysis-detail], [data-analysis-tab]');
   if(profile?.role!=='admin'||busy||mustChangePassword)return;
   const workspace=$('[data-analysis-workspace]');
   if(!event.target.closest('[data-analysis-group]'))adminAnalysis.closeFilter(workspace);
   if(!button)return;
-  if(button.hasAttribute('data-analysis-open')){
-    if(adminScope==='company'&&selectedAdminCompany&&adminCompanyTab==='aggregate'){
-      companyAggregateRun++;companyAggregate={...companyAggregate,data:null,loading:false};adminAnalysis.open(selectedAdminCompany.id);
-    }else if(adminScope==='organization'){
-      aggregateRun++;aggregate={...aggregate,data:null,loading:false};adminAnalysis.open(null);
-    }
-  }else if(workspace?.contains(button)){
+  if(workspace?.contains(button)){
     adminAnalysis.click(button);
-    const {analysisAction:action,analysisKey:key}=button.dataset;
+    const {analysisAction:action,analysisKey:key,analysisTab:tab}=button.dataset;
+    if(tab)$(`[data-analysis-tab="${tab}"]`)?.focus({preventScroll:true});
     if(action==='advanced')$('[data-analysis-action="advanced"]')?.focus({preventScroll:true});
     if(key&&(action==='filter'||action==='remove-filter')){
       const picker=$(`[data-analysis-group="${key}"]`);
@@ -1138,35 +1081,6 @@ for(const eventType of ['input','compositionend']){
     if(!event.isComposing&&event.target.matches('[data-analysis-field="label"]')&&canChangeAnalysis())changeAnalysisField(event.target);
   });
 }
-$('#app').addEventListener('click',event=>{
-  const button=event.target.closest('[data-admin-aggregate="load"]');
-  if(button&&adminScope==='company'&&selectedAdminCompany&&adminCompanyTab==='aggregate'){if(!button.disabled&&!busy)void loadCompanyAggregate();return}
-  if(!button||button.disabled||busy||aggregate.loading||profile?.role!=='admin')return;
-  loadAggregate(aggregate.companyId??null);
-});
-$('#app').addEventListener('click',event=>{
-  const button=event.target.closest('[data-admin-aggregate="print"]');
-  if(button&&adminScope==='company'&&selectedAdminCompany&&adminCompanyTab==='aggregate'){if(!button.disabled&&!busy)printCompanyAggregate();return}
-  if(!button||button.disabled||busy||aggregate.loading||!aggregate.data||profile?.role!=='admin'||mustChangePassword)return;
-  printAggregate();
-});
-$('#app').addEventListener('click',event=>{
-  const button=event.target.closest('[data-admin-aggregate="ppt"]');
-  if(button&&adminScope==='company'&&selectedAdminCompany&&adminCompanyTab==='aggregate'){if(!button.disabled&&!busy)pptCompanyAggregate();return}
-  if(!button||button.disabled||busy||aggregate.loading||!aggregate.data||profile?.role!=='admin'||mustChangePassword)return;
-  pptAggregate();
-});
-$('#app').addEventListener('click',event=>{
-  const tab=event.target.closest('[data-agg-tab]');
-  if(tab&&adminScope==='company'&&selectedAdminCompany&&adminCompanyTab==='aggregate'){if(!tab.disabled&&!busy&&!companyAggregate.loading&&validCompanyAggregate(companyAggregate.data,selectedAdminCompany.id)&&/^r[1-9]$/.test(tab.dataset.aggTab)){companyAggregate.tab=tab.dataset.aggTab;render()}return}
-  if(!tab||tab.disabled||busy||aggregate.loading||!aggregate.data||profile?.role!=='admin'||!['r1','r2','r3','r4','r5','r6','r7','r8','r9'].includes(tab.dataset.aggTab))return;
-  aggregate.tab=tab.dataset.aggTab;paintAggregate();$(`#admin-aggregate [data-agg-tab="${aggregate.tab}"]`)?.focus();
-});
-$('#app').addEventListener('change',event=>{
-  const select=event.target.closest('[data-aggregate-company]');
-  if(!select||busy||aggregate.loading||profile?.role!=='admin')return;
-  loadAggregate(select.value||null);
-});
 function updateDirectoryFilter(input){
   const key=input?.dataset.directoryFilter;
   const scoped=adminScope==='company'&&adminCompanyTab==='operations';

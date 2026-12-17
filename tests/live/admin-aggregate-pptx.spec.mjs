@@ -68,10 +68,13 @@ test.describe('admin aggregate PPTX download',()=>{
   }
   async function login(page,id='admin01'){await page.locator('#lg-id').fill(id);await page.locator('#lg-pw').fill('Fixture-password-123!');await page.getByRole('button',{name:'로그인',exact:true}).click();if(id==='admin01')await page.locator('a[href="#admin-aggregate"]').click()}
   const sec=page=>page.locator('#admin-aggregate');
-  const printButton=page=>sec(page).getByRole('button',{name:'통합보고서 9종 전체 인쇄'});
-  const openReport=async page=>{await login(page);await sec(page).getByRole('button',{name:'통합 분석보고서 열기'}).click();await expect(sec(page).locator('[data-agg-tabs]')).toBeVisible()};
+  const printButton=page=>sec(page).getByRole('button',{name:/통합보고서 9종 인쇄/});
+  const openReport=async page=>{await login(page);await expect(sec(page).locator('[data-analysis-tab="r1"]')).toBeVisible()};
   const aggCalls=calls=>calls.filter(c=>c.includes('admin-aggregate')).length;
-  const pptButton=page=>sec(page).getByRole('button',{name:'통합보고서 PPT 다운로드'});
+  // 6-D1-4: a customer condition is chosen in the condition list and applied with 분석 적용 (candidate lookup, then analysis).
+  const pickCompany=async(page,id)=>{const picker=sec(page).locator('[data-analysis-group="companyIds"]');await picker.locator('[data-analysis-action="filter"]').click();await picker.locator(`[data-analysis-field="companyIds"][value="${id}"]`).check()};
+  const applyConditions=page=>sec(page).getByRole('button',{name:'분석 적용'}).click();
+  const pptButton=page=>sec(page).getByRole('button',{name:/PPT 다운로드/});
   async function download(page){
     const [dl]=await Promise.all([page.waitForEvent('download'),pptButton(page).click()]);
     return {name:dl.suggestedFilename(),buffer:fs.readFileSync(await dl.path())};
@@ -81,9 +84,20 @@ test.describe('admin aggregate PPTX download',()=>{
 
   test('1 one report, two formats: the PPTX is an editable A4-landscape deck with the print copy\'s content, in order, with the server figures',async({page})=>{
     const errors=[];page.on('pageerror',e=>errors.push(String(e)));
-    const h=seed(people(11,9,{noSat:[2,5]})),data=(await get(h)).data;await open(page,h);
-    await login(page);await expect(pptButton(page)).toBeDisabled();
-    await sec(page).getByRole('button',{name:'통합 분석보고서 열기'}).click();await expect(pptButton(page)).toBeEnabled();
+    const h=seed(people(11,9,{noSat:[2,5]})),data=(await get(h)).data;
+    // 6-D1-4: the whole-scope analysis starts by itself on entry. The original "disabled until the report is opened" check is kept as
+    // three states: query started (loading shown, no figures), query in progress (PPT and print stay disabled), query done (enabled).
+    let openGate;const gate=new Promise(r=>{openGate=r});
+    await open(page,h,{aggregate:async run=>{await gate;return run()}});
+    await login(page);
+    await expect(sec(page).locator('[data-analysis-loading]')).toBeVisible();
+    await expect(sec(page).locator('[data-agg-tabs]')).toHaveCount(0);
+    await expect(pptButton(page)).toBeDisabled();await expect(printButton(page)).toBeDisabled();
+    await page.waitForTimeout(300);
+    await expect(pptButton(page)).toBeDisabled();
+    openGate();
+    await expect(sec(page).locator('[data-analysis-loading]')).toHaveCount(0);
+    await expect(pptButton(page)).toBeEnabled();
     // The print copy of the same response is the reference design.
     await printButton(page).click();
     const printed=await page.evaluate(()=>{const out=[],root=document.getElementById('admin-aggregate-print'),w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
@@ -127,7 +141,7 @@ test.describe('admin aggregate PPTX download',()=>{
     expect(errors).toEqual([]);
     // Downloading does not print, reload or store anything.
     expect(await page.evaluate(()=>window.printCalls.length)).toBe(1);
-    await expect(sec(page).locator('#admin-aggregate-status')).toHaveText('PPT 파일을 내려받았습니다.');
+    await expect(sec(page).locator('[data-analysis-output-status]')).toHaveText('PPT 파일을 내려받았습니다.');
     expect(await page.evaluate(()=>document.getElementById('admin-aggregate-ppt'))).toBeNull();
   });
 
@@ -137,18 +151,19 @@ test.describe('admin aggregate PPTX download',()=>{
     for(const p of t.participants)if(p.company_name==='가 기업')p.company_id=customerId;
     const data=(await get(h,'?companyId='+customerId)).data;
     await open(page,h);await openReport(page);
-    await sec(page).locator('#agg-company').selectOption(customerId);
-    await expect(sec(page).locator('[data-agg-base]')).toContainText(customer+' 사전·사후 참여자(n='+data.population.n+')');
+    await pickCompany(page,customerId);await applyConditions(page);
+    await expect(sec(page).locator('[data-agg-base]')).toContainText(' 사전·사후 참여자(n='+data.population.n+')');
+    await expect(sec(page).locator('[data-analysis-applied]')).toContainText(customer);
     const summary=await sec(page).locator('[data-agg-base]').innerText();
     await printButton(page).click();
     const print=page.locator('#admin-aggregate-print');
-    await expect(print.locator('[data-aggp-meta="선택 고객사"]')).toHaveText(customer);
+    await expect(print.locator('[data-aggp-meta="분석 조건"]')).toContainText(customer);
     await expect(print.locator('[data-aggp="r1"] [data-agg-base]')).toHaveText(summary);
     const pdf=await page.pdf({preferCSSPageSize:true});
     expect(pdf.subarray(0,5).toString()).toBe('%PDF-');
     await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
     const {buffer}=await download(page),ppt=await readPptx(buffer);
-    expect(ppt.slides[0].texts).toContain(customer);
+    expect(ppt.everything).toContain(customer);
     expect(norm(ppt.text.join(' '))).toContain(norm(summary));
     expect(subsequence(ppt.text,['사전_평균',...data.analyses.r1.areas.map(a=>String(a.pre)),String(data.analyses.r1.total.pre)])).toBe(true);
     expect(ppt.everything).not.toContain('가 기업');
@@ -201,12 +216,12 @@ test.describe('admin aggregate PPTX download',()=>{
     const h=seed(people(11,9,{noSat:[2,5]}));await open(page,h,{pptx:{hold}});await openReport(page);
     let downloads=0;page.on('download',()=>{downloads++});
     await pptButton(page).click();
-    await expect(sec(page).locator('#admin-aggregate-status')).toHaveText('PPT 파일을 만들고 있습니다.');
+    await expect(sec(page).locator('[data-analysis-output-status]')).toHaveText('PPT 파일을 만들고 있습니다.');
     // The result is reloaded while the file is still being prepared: the old result must not be downloaded.
-    await sec(page).getByRole('button',{name:'통합 분석 다시 불러오기'}).click();
-    release();await expect(sec(page).locator('[data-agg-tabs]')).toBeVisible();
+    await sec(page).getByRole('button',{name:'분석 적용'}).click();
+    release();await expect(sec(page).locator('[data-analysis-tab="r1"]')).toBeVisible();
     await page.waitForTimeout(1500);expect(downloads).toBe(0);
-    await expect(sec(page).locator('#admin-aggregate-status')).not.toHaveText('PPT 파일을 내려받았습니다.');
+    await expect(sec(page).locator('[data-analysis-output-status]')).not.toHaveText('PPT 파일을 내려받았습니다.');
     // After the reload the new result downloads normally.
     const {buffer}=await download(page);expect((await readPptx(buffer)).slides.length).toBeGreaterThanOrEqual(9);expect(downloads).toBe(1);
   });
@@ -215,7 +230,7 @@ test.describe('admin aggregate PPTX download',()=>{
     const h=seed(people(11,9));await open(page,h,{pptx:{fail:true}});await openReport(page);
     let downloads=0;page.on('download',()=>{downloads++});
     await pptButton(page).click();
-    await expect(sec(page).locator('#admin-aggregate-status')).toHaveText('PPT 파일을 만들지 못했습니다. 다시 시도해 주세요.');
+    await expect(sec(page).locator('[data-analysis-output-status]')).toHaveText('PPT 파일을 만들지 못했습니다. 다시 시도해 주세요.');
     expect(downloads).toBe(0);await expect(pptButton(page)).toBeEnabled();
     expect(await page.evaluate(()=>document.getElementById('admin-aggregate-ppt'))).toBeNull();
   });
@@ -224,7 +239,7 @@ test.describe('admin aggregate PPTX download',()=>{
     let downloads=0;page.on('download',()=>{downloads++});
     await page.addStyleTag({content:'#admin-aggregate-ppt .aggp-h{height:900px!important}'});
     await pptButton(page).click();
-    await expect(sec(page).locator('#admin-aggregate-status')).toContainText('PPT 슬라이드 한 장보다 커서 PPT 파일을 만들지 않았습니다');
+    await expect(sec(page).locator('[data-analysis-output-status]')).toContainText('PPT 슬라이드 한 장보다 커서 PPT 파일을 만들지 않았습니다');
     await page.waitForTimeout(800);expect(downloads).toBe(0);
     expect(await page.evaluate(()=>document.getElementById('admin-aggregate-ppt'))).toBeNull();
     await expect(pptButton(page)).toBeEnabled();
@@ -244,7 +259,7 @@ test.describe('admin aggregate PPTX download',()=>{
     const h=seed(people(11,9));await open(page,h,{pptx:{hold}});await openReport(page);
     let downloads=0;page.on('download',()=>{downloads++});
     await pptButton(page).click();
-    await expect(sec(page).locator('#admin-aggregate-status')).toHaveText('PPT 파일을 만들고 있습니다.');
+    await expect(sec(page).locator('[data-analysis-output-status]')).toHaveText('PPT 파일을 만들고 있습니다.');
     await page.evaluate(()=>logout());await expect(page.getByRole('heading',{name:'세컨플래닝 로그인'})).toBeVisible();
     release();await page.waitForTimeout(1500);expect(downloads).toBe(0);
     expect(await page.evaluate(()=>document.getElementById('admin-aggregate-ppt'))).toBeNull();

@@ -210,15 +210,18 @@ test.describe('admin aggregate screens 2 and 3',()=>{
   }
   async function login(page){await page.locator('#lg-id').fill('admin01');await page.locator('#lg-pw').fill('Fixture-password-123!');await page.getByRole('button',{name:'로그인',exact:true}).click();await page.locator('a[href="#admin-aggregate"]').click()}
   const sec=page=>page.locator('#admin-aggregate');
-  const open1=async page=>{await login(page);await sec(page).getByRole('button',{name:'통합 분석보고서 열기'}).click();await expect(sec(page).locator('[data-agg-kpi="n"]')).toBeVisible()};
-  const tab=(page,k)=>sec(page).locator(`[data-agg-tab="${k}"]`);
+  const open1=async page=>{await login(page);await expect(sec(page).locator('[data-agg-kpi="n"]')).toBeVisible()};
+  const tab=(page,k)=>sec(page).locator(`[data-analysis-tab="${k}"]`);
+  // 6-D1-4: a customer condition is chosen in the condition list and applied with 분석 적용 (candidate lookup, then analysis).
+  const pickCompany=async(page,id)=>{const picker=sec(page).locator('[data-analysis-group="companyIds"]');await picker.locator('[data-analysis-action="filter"]').click();await picker.locator(`[data-analysis-field="companyIds"][value="${id}"]`).check()};
+  const applyConditions=page=>sec(page).getByRole('button',{name:'분석 적용'}).click();
 
   test('tabs 1-3 are active, 4-9 stay "구현 예정"; tab switch does not reload; base lines name each population',async({page})=>{
     const errors=[];page.on('pageerror',e=>errors.push(String(e)));
     const {h}=seed(DATASETS.varied),calls=await open(page,h);await open1(page);
     const aggCalls=()=>calls.filter(c=>c.includes('admin-aggregate')).length;
     expect(aggCalls()).toBe(1);
-    await expect(sec(page).locator('[data-agg-tab]')).toHaveCount(9);await expect(sec(page).locator('[data-agg-tab]:disabled')).toHaveCount(0);
+    await expect(sec(page).locator('[data-analysis-tab]')).toHaveCount(9);await expect(sec(page).locator('[data-analysis-tab]:disabled')).toHaveCount(0);
     await expect(sec(page).locator('[data-agg-base]')).toHaveText(/\[Base: 조직 전체 사전·사후 참여자\(n=9\), 단위: 명\]/);
     const r=(await get(h,ids.admin)).data.analyses;
     await tab(page,'r2').click();
@@ -235,10 +238,12 @@ test.describe('admin aggregate screens 2 and 3',()=>{
     await expect(sec(page).locator('[data-agg-sat="q1"] .pie-lab')).toHaveText(`종합평균 ${r.r3.q1.avg}점`);
     await expect(sec(page).locator('[data-agg-sat="q1"] .hbrow.tot .hv')).toHaveText(`${r.r3.q1.positive.pct}%${r.r3.q1.positive.count}명`);
     expect(aggCalls()).toBe(1);
-    // Company change reloads once and keeps the selected screen.
-    await sec(page).locator('#agg-company').selectOption(companyIds.get('가 기업'));
-    await expect(sec(page).locator('[data-agg-base]')).toContainText('[Base: 가 기업 사전·사후 참여자(n=5), 만족도 응답 n=');
-    await expect(tab(page,'r3')).toHaveAttribute('aria-selected','true');expect(aggCalls()).toBe(2);
+    // A customer condition: the choice list is read once, nothing is analysed until it is applied; the selected screen is kept.
+    await pickCompany(page,companyIds.get('가 기업'));
+    await expect(sec(page).locator('[data-agg-base]')).toHaveCount(0);expect(aggCalls()).toBe(2);
+    await applyConditions(page);
+    await expect(sec(page).locator('[data-agg-base]')).toContainText('[Base: 조건 적용 통합 결과 사전·사후 참여자(n=5), 만족도 응답 n=');
+    await expect(tab(page,'r3')).toHaveAttribute('aria-selected','true');expect(aggCalls()).toBe(4);
     const text=await sec(page).innerText();
     for(const hidden of ['개인-','응답원문','자유의견원문'])expect(text).not.toContain(hidden);
     await page.locator('a[href="#admin-assessment-url"]').click();await expect(page.getByRole('button',{name:'주소 저장'})).toBeVisible();
@@ -253,7 +258,7 @@ test.describe('admin aggregate screens 2 and 3',()=>{
     await expect(sec(page).locator('.sat2')).toHaveCount(0);
     await page.evaluate(()=>logout());await expect(page.getByRole('heading',{name:'세컨플래닝 로그인'})).toBeVisible();
     const z=seed([],{extras:false});await open(page,z.h);await open1Zero(page);
-    async function open1Zero(p){await login(p);await sec(p).getByRole('button',{name:'통합 분석보고서 열기'}).click();await expect(sec(p).locator('[data-agg-empty]')).toBeVisible()}
+    async function open1Zero(p){await login(p);await expect(sec(p).locator('[data-agg-empty]')).toBeVisible()}
     for(const k of ['r1','r2','r3']){
       await tab(page,k).click();
       await expect(sec(page).locator('[data-agg-empty]')).toHaveText('사전·사후를 모두 완료한 참여자가 아직 없습니다.');
