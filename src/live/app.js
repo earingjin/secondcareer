@@ -782,6 +782,7 @@ function setupAdminNavigation(){
       if(id==='admin-companies'&&previousMenu!==id)companyManager.mount($('#admin-companies'));
       if(id==='admin-directory'&&(directoryPreset||adminWorkParticipant))paintDirectory();
     }
+    if(id==='admin-counselors'&&(scopeChanged||previousMenu!==id))counselorAccounts.enter();
     if(id==='admin-aggregate')enterAggregate(null);
     const section=document.getElementById(id);
     window.scrollTo({top:0,behavior:'instant'});

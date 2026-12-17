@@ -7,12 +7,12 @@ const validStatus=s=>Object.hasOwn(statusLabel,s);
 const date=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
 // D6-06 password state shown per counselor (never the password itself).
 const PASSWORD_STATES=['available','reissue-required','changed','inactive'];
-const passwordLabel={available:'조회 가능','reissue-required':'재발급 필요',changed:'변경 완료(조회 불가)',inactive:'비활성(조회 불가)'};
+const passwordLabel={available:'조회 가능','reissue-required':'임시 비밀번호 미보관',changed:'변경 완료(조회 불가)',inactive:'비활성(조회 불가)'};
 const validPassword=v=>typeof v==='string'&&v.length>=12&&v.length<=128;
 // Session memory only. No password in storage, URL, logs or list responses.
 export function createAdminCounselors({api,canUse,onIssued}){
   let host=null,generation=0,busy=false,data=null,message='',issued=null,pending=null;
-  let filter='current',history=null;
+  let filter='current',history=null,tab='list';
   const statusRetries=new Map(),reissueRetries=new Map();// a kept id means the last outcome is unknown: the same click re-checks the same request
   let form={name:'',loginId:'',phone:'',email:''};
   let editing=null;          // basic-information edit of one existing counselor
@@ -20,12 +20,22 @@ export function createAdminCounselors({api,canUse,onIssued}){
   let reader=null,fileSeq=0; // the running worker job and a counter that makes an older file choice stale as soon as a newer one starts
   let shown=null,revealSeq=0,revealing=null; // D6-06: the one temporary password on screen (memory only), a counter that makes older lookups stale, and the counselor being looked up
   let flight=null,left=null; // flight: the issue request on its way. left: that request when the screen was left before it ended (request id and login id only)
-  function draw(){
-    if(!host)return;
-    const off=busy||pending?'disabled':'';
-    host.innerHTML=`<h2>상담사 계정 관리</h2><div class="admin-form-toolbar"><label>계정 상태 <select class="in" data-counselor-filter ${busy?'disabled':''}>
+  // STEP 3: three tabs over the same state. Only the active panel is rendered; form values, the Excel preview and the issue results live in the
+  // variables above, so switching tabs loses none of them. A switch drops the one shown temporary password and is blocked while a request is running.
+  const TABS=[['list','계정 목록'],['single','개별 등록'],['bulk','엑셀 일괄등록']];
+  function tabsHtml(){
+    return '<nav class="admin-company-tabs" aria-label="상담사 계정 관리 탭">'+TABS.map(([id,label])=>'<button type="button" data-counselor-tab="'+id+'" aria-pressed="'+(tab===id)+'" '+(busy?'disabled':'')+'>'+label+'</button>').join('')+'</nav>';
+  }
+  function unavailableHtml(){
+    return data?(data.registrationAvailable?'<p data-temp-unavailable>임시 비밀번호 보관 설정(서버 키·DB 객체)이 확인되지 않아 상담사 발급과 재발급을 사용할 수 없습니다. 관리자에게 문의해 주세요.</p>':'<p>상담사 계정 발급은 서버 설정과 DB 검증 후 사용할 수 있습니다.</p>'):'';
+  }
+  function panelHtml(){
+    const ok=data?.registrationAvailable&&data.temporaryPasswordAvailable,off=busy||pending?'disabled':'';
+    if(tab==='single')return ok?`<form data-counselor-form class="admin-settings-group"><h3>개별 계정 등록</h3><div class="row3"><div class="field"><label for="counselor-name">상담사 이름</label><input class="in" id="counselor-name" name="name" maxlength="100" required value="${esc(form.name)}" ${off}></div><div class="field"><label for="counselor-login">로그인 아이디</label><input class="in" id="counselor-login" name="loginId" minlength="6" maxlength="32" pattern="[a-zA-Z0-9][a-zA-Z0-9_-]{5,31}" required value="${esc(form.loginId)}" ${off}><p class="hintline">영문·숫자·밑줄·하이픈 6~32자. 영문은 소문자로 저장합니다.</p><button class="btn ghost sm" type="button" data-counselor-genid ${off}>아이디 자동 생성</button></div></div><div class="row3"><div class="field"><label for="counselor-phone">연락처 (선택)</label><input class="in" id="counselor-phone" name="phone" maxlength="40" inputmode="tel" value="${esc(form.phone)}" ${off}></div><div class="field"><label for="counselor-email">이메일 (선택)</label><input class="in" id="counselor-email" name="email" maxlength="254" inputmode="email" value="${esc(form.email)}" ${off}><p class="hintline">연락용 실제 이메일입니다. 로그인에는 쓰이지 않습니다.</p></div></div><button class="btn" ${off}>상담사 계정 등록</button></form>${issued&&!issued.reissued?issuedHtml():''}`:unavailableHtml();
+    if(tab==='bulk')return ok?bulkHtml()+resultsHtml():unavailableHtml();
+    return `<div class="admin-form-toolbar"><label>계정 상태 <select class="in" data-counselor-filter ${busy?'disabled':''}>
       ${Object.entries({current:'현재 계정',...statusLabel}).map(([key,label])=>`<option value="${key}" ${key===filter?'selected':''}>${label}</option>`).join('')}
-      </select></label><button class="btn ghost" type="button" data-counselor-load ${busy?'disabled':''}>상담사 목록 조회</button></div><p role="status">${esc(message)}</p>
+      </select></label><button class="btn ghost" type="button" data-counselor-load ${busy?'disabled':''}>새로고침</button></div>
       ${data?`<div class="scroll admin-table-scroll" tabindex="0" role="region" aria-label="상담사 계정 목록"><table class="t admin-counselor-table"><thead><tr><th>상담사 이름</th><th>로그인 아이디</th><th>연락처</th><th>이메일</th><th>계정 상태</th><th>임시 비밀번호</th><th>관리</th></tr></thead><tbody>${data.counselors.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.loginId||'연결 확인 필요')}</td><td>${esc(c.phone||'-')}</td><td>${esc(c.email||'-')}</td><td>${statusLabel[c.status]}</td><td>${passwordCell(c)}</td><td><div class="acts admin-counselor-actions">
         ${data.registrationAvailable&&c.status!=='deleted'?`<button class="btn ghost sm" type="button" data-counselor-edit data-id="${esc(c.id)}" ${busy?'disabled':''}>정보 수정</button>`:''}
         <button class="btn ghost sm" type="button" data-counselor-history="${esc(c.id)}" ${busy?'disabled':''}>변경 이력</button>
@@ -34,10 +44,16 @@ export function createAdminCounselors({api,canUse,onIssued}){
         <button class="btn ghost sm" type="button" data-counselor-status="deleted" data-id="${esc(c.id)}" ${busy?'disabled':''}>삭제</button>`:''}</div></td></tr>`).join('')||'<tr><td colspan="7">조건에 맞는 상담사가 없습니다.</td></tr>'}</tbody></table></div>`:''}
       ${history?`<section><h3>${esc(history.name)} · 최근 변경 이력 (최대 50건)</h3><ul>${history.rows.map(row=>`<li>${esc(new Date(row.changed_at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}))} · ${statusLabel[row.before_status]} → ${statusLabel[row.after_status]}</li>`).join('')||'<li>변경 이력이 없습니다.</li>'}</ul></section>`:''}
       ${editing?editHtml():''}
-      ${data?.registrationAvailable&&data.temporaryPasswordAvailable?`<form data-counselor-form class="admin-settings-group"><h3>개별 계정 등록</h3><div class="row3"><div class="field"><label for="counselor-name">상담사 이름</label><input class="in" id="counselor-name" name="name" maxlength="100" required value="${esc(form.name)}" ${off}></div><div class="field"><label for="counselor-login">로그인 아이디</label><input class="in" id="counselor-login" name="loginId" minlength="6" maxlength="32" pattern="[a-zA-Z0-9][a-zA-Z0-9_-]{5,31}" required value="${esc(form.loginId)}" ${off}><p class="hintline">영문·숫자·밑줄·하이픈 6~32자. 영문은 소문자로 저장합니다.</p><button class="btn ghost sm" type="button" data-counselor-genid ${off}>아이디 자동 생성</button></div></div><div class="row3"><div class="field"><label for="counselor-phone">연락처 (선택)</label><input class="in" id="counselor-phone" name="phone" maxlength="40" inputmode="tel" value="${esc(form.phone)}" ${off}></div><div class="field"><label for="counselor-email">이메일 (선택)</label><input class="in" id="counselor-email" name="email" maxlength="254" inputmode="email" value="${esc(form.email)}" ${off}><p class="hintline">연락용 실제 이메일입니다. 로그인에는 쓰이지 않습니다.</p></div></div><button class="btn" ${off}>상담사 계정 등록</button></form>${bulkHtml()}`:data?(data.registrationAvailable?'<p data-temp-unavailable>임시 비밀번호 보관 설정(서버 키·DB 객체)이 확인되지 않아 상담사 발급과 재발급을 사용할 수 없습니다. 관리자에게 문의해 주세요.</p>':'<p>상담사 계정 발급은 서버 설정과 DB 검증 후 사용할 수 있습니다.</p>'):''}
+      ${issued?.reissued?issuedHtml():''}`;
+  }
+  function issuedHtml(){
+    return `<section data-counselor-issued><h3>${issued.reissued?'임시 비밀번호 재발급 완료':'상담사 계정 발급 완료'}</h3><p>${esc(issued.name)} · 로그인 아이디: ${esc(issued.loginId)}</p><p>${issued.passwordState==='available'?'임시 비밀번호는 발급 결과에 표시하지 않습니다. 필요할 때 아래 버튼으로 조회하세요. 상담사가 직접 비밀번호를 변경하면 더 이상 조회할 수 없습니다.':'임시 비밀번호를 보관하지 못했습니다(임시 비밀번호 미보관). 상담사에게 전달할 비밀번호가 필요하면 상담사 목록에서 임시 비밀번호를 재발급해 주세요.'}</p>${issued.reissued?'<p>이전 비밀번호와 기존 로그인 세션은 더 이상 사용할 수 없습니다.</p>':'<p>내담자 관리의 관리 창에서 신규 상담사를 배정할 수 있습니다.</p>'}${issued.passwordState==='available'?`<button class="btn ghost" type="button" data-temp-show data-id="${esc(issued.id)}" ${busy||revealing?'disabled':''}>임시 비밀번호 조회</button> `:''}<button class="btn ghost" type="button" data-counselor-hide>닫기</button></section>`;
+  }
+  function draw(){
+    if(!host)return;
+    host.innerHTML=`<h2>상담사 계정 관리</h2>${tabsHtml()}<p role="status">${esc(message)}</p>
       ${left?leftHtml():pending?`<p class="hintline">처리 결과 확인 전 다시 발급하지 마세요. 확인용 요청 ID: ${esc(pending)}</p>`:''}
-      ${resultsHtml()}
-      ${issued?`<section data-counselor-issued><h3>${issued.reissued?'임시 비밀번호 재발급 완료':'상담사 계정 발급 완료'}</h3><p>${esc(issued.name)} · 로그인 아이디: ${esc(issued.loginId)}</p><p>${issued.passwordState==='available'?'임시 비밀번호는 발급 결과에 표시하지 않습니다. 필요할 때 아래 버튼으로 조회하세요. 상담사가 직접 비밀번호를 변경하면 더 이상 조회할 수 없습니다.':'임시 비밀번호를 보관하지 못했습니다. 상담사 목록에서 임시 비밀번호를 재발급해 주세요.'}</p>${issued.reissued?'<p>이전 비밀번호와 기존 로그인 세션은 더 이상 사용할 수 없습니다.</p>':'<p>내담자 관리의 관리 창에서 신규 상담사를 배정할 수 있습니다.</p>'}${issued.passwordState==='available'?`<button class="btn ghost" type="button" data-temp-show data-id="${esc(issued.id)}" ${busy||revealing?'disabled':''}>임시 비밀번호 조회</button> `:''}<button class="btn ghost" type="button" data-counselor-hide>닫기</button></section>`:''}
+      <div data-counselor-panel="${tab}">${panelHtml()}</div>
       ${shownHtml()}`;
   }
   function passwordCell(c){
@@ -108,8 +124,8 @@ export function createAdminCounselors({api,canUse,onIssued}){
   function resultsHtml(){
     if(!results.length)return '';
     return '<div data-bulk-results class="admin-settings-group"><h3>일괄 발급 결과</h3><div class="scroll admin-table-scroll"><table class="t"><thead><tr><th>상담사 이름</th><th>로그인 아이디</th><th>임시 비밀번호</th></tr></thead><tbody>'
-      +results.map(r=>'<tr><td>'+esc(r.name)+'</td><td>'+esc(r.loginId)+'</td><td>'+esc(passwordLabel[r.passwordState]||'재발급 필요')+(r.passwordState==='available'?' <button class="btn ghost sm" type="button" data-temp-show data-id="'+esc(r.id)+'" '+(busy||revealing?'disabled':'')+'>조회</button>':'')+'</td></tr>').join('')
-      +'</tbody></table></div><p>임시 비밀번호는 결과에 표시하지 않습니다. 조회 버튼을 누른 한 명만 화면에 표시하며, 안전한 경로로 전달하세요. 상담사가 직접 비밀번호를 변경하면 더 이상 조회할 수 없습니다. 파일로 내보내거나 저장하지 않습니다. 보관하지 못한 계정은 상담사 목록에서 임시 비밀번호를 재발급하세요.</p><button class="btn ghost" type="button" data-bulk-hide>결과 닫기</button></div>';
+      +results.map(r=>'<tr><td>'+esc(r.name)+'</td><td>'+esc(r.loginId)+'</td><td>'+esc(passwordLabel[r.passwordState]||'임시 비밀번호 미보관')+(r.passwordState==='available'?' <button class="btn ghost sm" type="button" data-temp-show data-id="'+esc(r.id)+'" '+(busy||revealing?'disabled':'')+'>조회</button>':'')+'</td></tr>').join('')
+      +'</tbody></table></div><p>임시 비밀번호는 결과에 표시하지 않습니다. 조회 버튼을 누른 한 명만 화면에 표시하며, 안전한 경로로 전달하세요. 상담사가 직접 비밀번호를 변경하면 더 이상 조회할 수 없습니다. 파일로 내보내거나 저장하지 않습니다. 보관하지 못한 계정(임시 비밀번호 미보관)은 상담사에게 전달할 비밀번호가 필요할 때 상담사 목록에서 임시 비밀번호를 재발급하세요.</p><button class="btn ghost" type="button" data-bulk-hide>결과 닫기</button></div>';
   }
   const existing=()=>existingOf(data?.counselors||[]);
   function recheck(){if(bulk?.rows)checkRows(bulk.rows,existing())}
@@ -388,6 +404,8 @@ export function createAdminCounselors({api,canUse,onIssued}){
     }
   }
   function click(e){
+    const tabBtn=e.target.closest('[data-counselor-tab]');
+    if(tabBtn){const next=tabBtn.dataset.counselorTab;if(!busy&&TABS.some(t=>t[0]===next)&&next!==tab){tab=next;dropShown();draw();host.querySelector('[data-counselor-tab="'+next+'"]')?.focus()}return}
     if(e.target.closest('[data-counselor-load]'))load();
     if(e.target.closest('[data-counselor-genid]')){form.loginId=generateLoginId();draw();return}
     const startBtn=e.target.closest('[data-counselor-edit]');if(startBtn)startEdit(startBtn.dataset.id);
@@ -427,7 +445,9 @@ export function createAdminCounselors({api,canUse,onIssued}){
     if(host){host.removeEventListener('submit',submit);host.removeEventListener('input',input);host.removeEventListener('click',click);host.removeEventListener('change',change);host.innerHTML=''}host=null;busy=false}
   return {
     mount(el){if(!el||!canUse())return;host=el;host.addEventListener('submit',submit);host.addEventListener('input',input);host.addEventListener('click',click);host.addEventListener('change',change);draw()},
+    // A real menu entry (not a re-render): loads the list once. load() already ignores the call while busy or not allowed, and a later unmount makes its answer stale.
+    enter(){if(host){tab='list';draw();load()}},
     unmount,
-    reset(){unmount();data=null;issued=null;pending=null;left=null;flight=null;message='';filter='current';history=null;statusRetries.clear();reissueRetries.clear();form={name:'',loginId:'',phone:'',email:''}}
+    reset(){unmount();data=null;issued=null;pending=null;left=null;flight=null;message='';filter='current';tab='list';history=null;statusRetries.clear();reissueRetries.clear();form={name:'',loginId:'',phone:'',email:''}}
   };
 }

@@ -35,7 +35,8 @@ const HEAD=['이름','연락처','이메일'];
 const bulk=page=>page.locator('[data-counselor-bulk]');
 async function pick(page,buffer,name){await bulk(page).locator('[data-bulk-file]').setInputFiles(file(buffer,name))}
 const rowOf=(page,line)=>bulk(page).locator('[data-bulk-row]').nth(line);
-async function open(page){await page.getByRole('button',{name:'상담사 목록 조회',exact:true}).click();await expect(bulk(page)).toBeVisible()}
+const tabTo=(page,name)=>page.getByRole('button',{name,exact:true}).click();   // STEP 3: the list loads on menu entry; the forms live in their own tabs
+async function open(page){await tabTo(page,'엑셀 일괄등록');await expect(bulk(page)).toBeVisible()}
 const accept=page=>page.on('dialog',d=>d.accept());
 const detailsOf=(h,name)=>{const p=h.state.tables.user_profiles.find(x=>x.display_name===name);return p&&h.state.tables.counselor_details.find(d=>d.user_id===p.user_id)};
 
@@ -69,7 +70,7 @@ test('excel: 정상 파일을 읽어 미리보기·개인정보 저장·일회�
   expect(detailsOf(h,'김합성')).toMatchObject({phone:'01012345678',contact_email:'kim@example.invalid'});
   expect(detailsOf(h,'이이름')).toBeUndefined();
   expect(detailsOf(h,'박공통')).toMatchObject({phone:'01022223333'});
-  await expect(page.locator('#admin-counselors tbody').first()).toContainText('01012345678');
+  await tabTo(page,'계정 목록');await expect(page.locator('#admin-counselors tbody').first()).toContainText('01012345678');await tabTo(page,'엑셀 일괄등록');
   // The workbook is read locally: no request body carries it, and the looked-up passwords stay out of storage.
   expect(sent.some(b=>b.includes('Aa1!'))).toBe(false);
   expect(sent.some(b=>b.includes('PK\u0003\u0004')||b.includes('sheet1.xml'))).toBe(false);
@@ -196,8 +197,9 @@ test('excel: 취소하면 발급하지 않고, 서버 설정이 꺼져 있으면
   expect(calls.filter(c=>c.body?.requestId)).toHaveLength(0);
   await page.getByRole('button',{name:'로그아웃',exact:true}).first().click();
   h.state.counselorEnabled=false;await login(page);
-  await page.getByRole('button',{name:'상담사 목록 조회',exact:true}).click();
+  await tabTo(page,'개별 등록');
   await expect(page.locator('#admin-counselors')).toContainText('서버 설정과 DB 검증 후');
+  await tabTo(page,'엑셀 일괄등록');await expect(page.locator('#admin-counselors')).toContainText('서버 설정과 DB 검증 후');
   await expect(page.locator('[data-counselor-bulk]')).toHaveCount(0);
   await expect(page.locator('[data-counselor-edit]')).toHaveCount(0);
 });
@@ -221,7 +223,7 @@ test('excel: 로그아웃하면 비밀번호·개인정보가 사라진다',asyn
 });
 
 test('개별 등록은 연락처·이메일(선택)을 함께 저장하고 아이디 자동 생성을 지원한다',async({page})=>{
-  const {h,calls}=await setup(page);accept(page);await login(page);await open(page);
+  const {h,calls}=await setup(page);accept(page);await login(page);await tabTo(page,'개별 등록');
   await page.getByLabel('상담사 이름',{exact:true}).fill('개별등록');
   await page.getByRole('button',{name:'아이디 자동 생성'}).click();
   const login_=await page.getByLabel('로그인 아이디',{exact:true}).inputValue();expect(login_).toMatch(/^c[a-z0-9]{11}$/);
@@ -230,7 +232,8 @@ test('개별 등록은 연락처·이메일(선택)을 함께 저장하고 아�
   await expect(page.locator('[data-counselor-issued]')).toBeVisible();
   expect(detailsOf(h,'개별등록')).toMatchObject({phone:'01055556666',contact_email:'solo@example.invalid'});
   expect(calls.find(c=>c.body?.requestId).body).toMatchObject({phone:'01055556666',email:'solo@example.invalid'});
-  await expect(page.locator('#admin-counselors tbody')).toContainText('solo@example.invalid');
+  await tabTo(page,'계정 목록');await expect(page.locator('#admin-counselors tbody')).toContainText('solo@example.invalid');
+  await tabTo(page,'개별 등록');
   await page.getByLabel('상담사 이름',{exact:true}).fill('입력오류');await page.getByLabel('로그인 아이디',{exact:true}).fill('typo_user');await page.getByLabel('이메일 (선택)').fill('not-an-email');
   const before=calls.filter(c=>c.body?.requestId).length;
   await page.getByRole('button',{name:'상담사 계정 등록',exact:true}).click();
@@ -239,9 +242,10 @@ test('개별 등록은 연락처·이메일(선택)을 함께 저장하고 아�
 });
 
 test('기본정보 수정: 이름·연락처·이메일을 고치고, 동시 변경은 충돌로 알린다',async({page})=>{
-  const {h}=await setup(page);accept(page);await login(page);await open(page);
+  const {h}=await setup(page);accept(page);await login(page);await tabTo(page,'개별 등록');
   await page.getByLabel('상담사 이름',{exact:true}).fill('수정대상');await page.getByLabel('로그인 아이디',{exact:true}).fill('edit_target');
   await page.getByRole('button',{name:'상담사 계정 등록',exact:true}).click();await expect(page.locator('[data-counselor-issued]')).toBeVisible();
+  await tabTo(page,'계정 목록');
   const row=page.locator('#admin-counselors tbody tr',{hasText:'edit_target'});
   await row.getByRole('button',{name:'정보 수정'}).click();
   await page.getByLabel('이름',{exact:true}).fill('수정완료');await page.getByLabel('연락처',{exact:true}).fill('02-123-4567');await page.getByLabel('이메일',{exact:true}).fill('Edit@Example.invalid');
@@ -403,15 +407,15 @@ test('발급 중 화면을 벗어나면 추가 발급을 멈추고, 늦게 온 �
   // until acknowledged no new issue request is possible
   await open(page);
   await expect(page.locator('[data-bulk-file]')).toBeDisabled();
-  await expect(page.getByRole('button',{name:'상담사 계정 등록',exact:true})).toBeDisabled();
-  await expect(page.locator('#admin-counselors tbody').first()).toContainText(attempts[0].loginId);   // the account is in the list
+  await tabTo(page,'개별 등록');await expect(page.getByRole('button',{name:'상담사 계정 등록',exact:true})).toBeDisabled();
+  await tabTo(page,'계정 목록');await page.getByRole('button',{name:'새로고침',exact:true}).click();await expect(page.locator('#admin-counselors tbody').first()).toContainText(attempts[0].loginId);   // the account is in the list
   await left.getByRole('button',{name:'확인했습니다'}).click();
   await expect(left).toHaveCount(0);
-  await expect(page.getByRole('button',{name:'상담사 계정 등록',exact:true})).toBeEnabled();
+  await tabTo(page,'개별 등록');await expect(page.getByRole('button',{name:'상담사 계정 등록',exact:true})).toBeEnabled();
 });
 
 test('발급 중 화면을 벗어났는데 응답이 확정 거절이면 차단을 풀고, 응답이 끝내 없으면 확인 전까지 막는다',async({page})=>{
-  const {h}=await setup(page);accept(page);await login(page);await open(page);
+  const {h}=await setup(page);accept(page);await login(page);await tabTo(page,'개별 등록');
   const fill=async(name,id)=>{await page.getByLabel('상담사 이름',{exact:true}).fill(name);await page.getByLabel('로그인 아이디',{exact:true}).fill(id);await page.getByRole('button',{name:'상담사 계정 등록',exact:true}).click()};
   let release;const gate=new Promise(r=>{release=r});let n=0;
   await page.route('**/secondcareer-admin-counselors',async route=>{
@@ -427,7 +431,7 @@ test('발급 중 화면을 벗어났는데 응답이 확정 거절이면 차단�
   release();
   await expect(page.locator('[data-counselor-left]')).toHaveCount(0);   // definitely refused: nothing was created, the block is lifted
   expect(h.state.created).toHaveLength(0);
-  await open(page);await expect(page.getByRole('button',{name:'상담사 계정 등록',exact:true})).toBeEnabled();
+  await tabTo(page,'개별 등록');await expect(page.getByRole('button',{name:'상담사 계정 등록',exact:true})).toBeEnabled();
   // the second request loses its answer: unclear, so the screen stays blocked until the administrator confirms
   await fill('불명확','unclear_user');
   await expect.poll(()=>n).toBe(2);
@@ -435,5 +439,71 @@ test('발급 중 화면을 벗어났는데 응답이 확정 거절이면 차단�
   await page.evaluate(()=>window.nav('admin'));
   // The request had already ended unclear before leaving: the existing request-id block stays until the page is reloaded.
   await expect(page.locator('#admin-counselors')).toContainText('처리 결과 확인 전 다시 발급하지 마세요');
-  await open(page);await expect(page.getByRole('button',{name:'상담사 계정 등록',exact:true})).toBeDisabled();
+  await tabTo(page,'개별 등록');await expect(page.getByRole('button',{name:'상담사 계정 등록',exact:true})).toBeDisabled();
+});
+
+// STEP 3: list / single registration / Excel registration are separate tabs over one state.
+const listGets=calls=>calls.filter(c=>c.path.endsWith('/secondcareer-admin-counselors')&&!c.body);
+const tabOn=(page,name)=>expect(page.getByRole('button',{name,exact:true})).toHaveAttribute('aria-pressed','true');
+test('tabs: the list is the default and loads on entry; each tab shows only its own function; switching never reloads',async({page})=>{
+  const {calls}=await setup(page);await login(page);
+  const sec=page.locator('#admin-counselors');
+  await tabOn(page,'계정 목록');await expect(sec.locator('tbody')).toContainText('consult01');
+  expect(listGets(calls)).toHaveLength(1);
+  await expect(sec.locator('[data-counselor-form]')).toHaveCount(0);await expect(sec.locator('[data-counselor-bulk]')).toHaveCount(0);
+  await expect(sec.getByRole('button',{name:'새로고침',exact:true})).toBeVisible();
+  await tabTo(page,'개별 등록');await tabOn(page,'개별 등록');
+  await expect(sec.locator('[data-counselor-form]')).toBeVisible();await expect(sec.locator('table')).toHaveCount(0);await expect(sec.locator('[data-counselor-bulk]')).toHaveCount(0);
+  await tabTo(page,'엑셀 일괄등록');await tabOn(page,'엑셀 일괄등록');
+  await expect(sec.locator('[data-counselor-bulk]')).toBeVisible();await expect(sec.locator('[data-counselor-form]')).toHaveCount(0);await expect(sec.locator('table')).toHaveCount(0);
+  await tabTo(page,'계정 목록');await expect(sec.locator('tbody')).toContainText('consult01');
+  expect(listGets(calls)).toHaveLength(1);
+  await page.locator('a[href="#admin-assessment-url"]').click();await page.locator('a[href="#admin-counselors"]').click();
+  await tabOn(page,'계정 목록');await expect.poll(()=>listGets(calls).length).toBe(2);   // a new menu entry opens on the list and loads it again
+});
+
+test('tabs: typed values and the Excel preview survive a tab switch; a shown temporary password does not',async({page})=>{
+  await setup(page);accept(page);await login(page);
+  const sec=page.locator('#admin-counselors');
+  await tabTo(page,'개별 등록');
+  await page.getByLabel('상담사 이름',{exact:true}).fill('작성중');await page.getByLabel('로그인 아이디',{exact:true}).fill('typing_user');
+  await tabTo(page,'엑셀 일괄등록');
+  await pick(page,await buildXlsx([{name:'s',rows:[HEAD,['미리보기일','01011112222',null],['미리보기이',null,null]]}]));
+  await expect(bulk(page).locator('[data-bulk-row]')).toHaveCount(2);
+  await tabTo(page,'계정 목록');await tabTo(page,'개별 등록');
+  await expect(page.getByLabel('상담사 이름',{exact:true})).toHaveValue('작성중');await expect(page.getByLabel('로그인 아이디',{exact:true})).toHaveValue('typing_user');
+  await tabTo(page,'엑셀 일괄등록');await expect(bulk(page).locator('[data-bulk-row]')).toHaveCount(2);
+  // issue one row, look its password up, then leave the tab: the password is gone from the page
+  await bulk(page).locator('[data-bulk-row]').nth(1).locator('[data-bulk-include]').uncheck();
+  await bulk(page).locator('[data-bulk-run]').click();
+  await expect(page.locator('[data-bulk-results]')).toBeVisible();
+  await page.locator('[data-bulk-results] [data-temp-show]').first().click();
+  await expect(page.locator('[data-temp-password] code')).toBeVisible();
+  const password=await page.locator('[data-temp-password] code').innerText();
+  await tabTo(page,'계정 목록');
+  await expect(page.locator('[data-temp-password]')).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.outerHTML)).not.toContain(password);
+  await tabTo(page,'엑셀 일괄등록');await expect(page.locator('[data-temp-password]')).toHaveCount(0);await expect(page.locator('[data-bulk-results]')).toBeVisible();   // the result list stays, the password does not
+  await expect(sec).not.toContainText(password);
+});
+
+test('tabs: while a registration request is running the tabs are locked, so nothing is sent twice and the result is kept',async({page})=>{
+  const {h}=await setup(page);accept(page);await login(page);
+  await tabTo(page,'개별 등록');
+  let release;const gate=new Promise(r=>{release=r}),attempts=[];
+  await page.route('**/secondcareer-admin-counselors',async route=>{
+    const b=route.request().postDataJSON();
+    if(b?.requestId){attempts.push(b);await gate}
+    return route.fallback();
+  });
+  await page.getByLabel('상담사 이름',{exact:true}).fill('처리중');await page.getByLabel('로그인 아이디',{exact:true}).fill('busy_user');
+  await page.getByRole('button',{name:'상담사 계정 등록',exact:true}).click();
+  await expect.poll(()=>attempts.length).toBe(1);
+  for(const name of ['계정 목록','개별 등록','엑셀 일괄등록'])await expect(page.getByRole('button',{name,exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'상담사 계정 등록',exact:true})).toBeDisabled();
+  release();
+  await expect(page.locator('[data-counselor-issued]')).toBeVisible();
+  expect(attempts).toHaveLength(1);expect(h.state.created).toHaveLength(1);
+  await tabTo(page,'계정 목록');await expect(page.locator('#admin-counselors tbody')).toContainText('busy_user');
+  expect(attempts).toHaveLength(1);
 });

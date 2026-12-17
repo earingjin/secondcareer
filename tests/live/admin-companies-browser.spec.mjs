@@ -40,6 +40,7 @@ async function open(page,h,options={}){
       if(options.hold)await options.hold;
       r=options.companyStatus?{status:options.companyStatus,data:{error:options.companyStatus===403?'FORBIDDEN':'COMPANY_QUERY_FAILED'}}:await h.call(h.companies.handleAdminCompanies,token,body,req.method(),url);
     }
+    else if(u.pathname.endsWith('/secondcareer-admin-counselors'))r=await h.call(h.counselors.handleAdminCounselors,token,body,req.method(),url);   // the counselor menu now loads its list on entry
     else if(u.pathname.endsWith('/secondcareer-admin-projects'))r=await h.call(h.projects.handleAdminProjects,token,body,req.method(),url);
     else if(u.pathname.endsWith('/secondcareer-assessment'))r=await h.call(h.assessment,token,body,req.method(),url);
     else if(u.pathname==='/auth/v1/logout')return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':'*'}});

@@ -32,7 +32,8 @@ const mk=async(h,name,loginId)=>(await h.call(handler(h),ids.admin,{name,loginId
 const section=page=>page.locator('#admin-counselors');
 const rowOf=(page,text)=>section(page).locator('tbody tr').filter({hasText:text});
 const panel=page=>page.locator('[data-temp-password]');
-async function open(page){await section(page).getByRole('button',{name:'상담사 목록 조회',exact:true}).click();await expect(section(page).locator('tbody')).toBeVisible()}
+const tabTo=(page,name)=>page.getByRole('button',{name,exact:true}).click();   // STEP 3: registration forms live in their own tabs
+async function open(page){await section(page).getByRole('button',{name:'새로고침',exact:true}).click();await expect(section(page).locator('tbody')).toBeVisible()}
 const reveals=calls=>calls.filter(c=>c.body?.action==='temp-password');
 
 test('states are listed without any password; lookup is by click, one counselor at a time, copyable and hideable',async({page,context})=>{
@@ -41,7 +42,7 @@ test('states are listed without any password; lookup is by click, one counselor 
   await mk(h,'첫째 상담사','first_counselor');await mk(h,'둘째 상담사','second_counselor');
   await login(page);await open(page);
   await expect(page.locator('code')).toHaveCount(0);
-  await expect(rowOf(page,'consult01')).toContainText('재발급 필요');await expect(rowOf(page,'consult01').locator('[data-temp-show]')).toHaveCount(0);   // existing account: no ciphertext yet
+  await expect(rowOf(page,'consult01')).toContainText('임시 비밀번호 미보관');await expect(rowOf(page,'consult01').locator('[data-temp-show]')).toHaveCount(0);   // existing account: no ciphertext yet
   await expect(rowOf(page,'first_counselor')).toContainText('조회 가능');
   expect(reveals(calls)).toHaveLength(0);
   await rowOf(page,'first_counselor').locator('[data-temp-show]').click();
@@ -72,7 +73,7 @@ test('the password leaves the screen when the context changes: list reload, stat
   await login(page);await open(page);
   const show=async()=>{await rowOf(page,'moving_counselor').locator('[data-temp-show]').click();await expect(panel(page)).toBeVisible();return panel(page).locator('code').innerText()};
   let pw=await show();
-  await section(page).getByRole('button',{name:'상담사 목록 조회',exact:true}).click();
+  await section(page).getByRole('button',{name:'새로고침',exact:true}).click();
   await expect(panel(page)).toHaveCount(0);expect(await page.evaluate(()=>document.documentElement.outerHTML)).not.toContain(pw);
   pw=await show();
   await rowOf(page,'moving_counselor').getByRole('button',{name:'비활성화'}).click();
@@ -103,7 +104,7 @@ test('a lookup that is still on its way when the screen changes never shows its 
     await expect.poll(()=>held).toBe(1);
     // while the lookup runs the lookup buttons are locked
     await expect(rowOf(page,'late_counselor').locator('[data-temp-show]')).toBeDisabled();
-    if(leave==='reload-list')await section(page).getByRole('button',{name:'상담사 목록 조회',exact:true}).click();
+    if(leave==='reload-list')await section(page).getByRole('button',{name:'새로고침',exact:true}).click();
     else if(leave==='navigate')await page.evaluate(()=>window.nav('admin'));
     else await page.getByRole('button',{name:'로그아웃',exact:true}).first().click();
     release();await page.waitForTimeout(500);
@@ -129,21 +130,22 @@ test('after the counselor changed the password the lookup says so and the row cl
   await expect(page.locator('code')).toHaveCount(0);
   // setup missing (no key): list works, issuing and reissue are not offered, the reason is shown
   h.state.vaultKeys.V1=undefined;
-  await section(page).getByRole('button',{name:'상담사 목록 조회',exact:true}).click();
+  await section(page).getByRole('button',{name:'새로고침',exact:true}).click();
   await expect(rowOf(page,'consult01')).toBeVisible();
-  await expect(page.locator('[data-temp-unavailable]')).toContainText('임시 비밀번호 보관 설정');
-  await expect(page.locator('[data-counselor-form]')).toHaveCount(0);await expect(page.locator('[data-counselor-reissue]')).toHaveCount(0);await expect(page.locator('[data-temp-show]')).toHaveCount(0);
+  await tabTo(page,'개별 등록');await expect(page.locator('[data-temp-unavailable]')).toContainText('임시 비밀번호 보관 설정');
+  await expect(page.locator('[data-counselor-form]')).toHaveCount(0);await tabTo(page,'계정 목록');await expect(page.locator('[data-counselor-reissue]')).toHaveCount(0);await expect(page.locator('[data-temp-show]')).toHaveCount(0);
 });
 
 test('issuing shows no password; a failed storage step is reported as "reissue required" and a reissue repairs it',async({page})=>{
   const {h}=await setup(page);h.state.lifecycleEnabled=true;page.on('dialog',d=>d.accept());
   await login(page);await open(page);
   h.state.failTempRpc='secondcareer_store_counselor_temp_password_v1';
+  await tabTo(page,'개별 등록');
   await page.getByLabel('상담사 이름',{exact:true}).fill('보관실패');await page.getByLabel('로그인 아이디',{exact:true}).fill('store_failure');
   await page.getByRole('button',{name:'상담사 계정 등록',exact:true}).click();
   const issued=page.locator('[data-counselor-issued]');await expect(issued).toBeVisible();
   await expect(issued).toContainText('보관하지 못했습니다');await expect(issued.locator('[data-temp-show]')).toHaveCount(0);await expect(page.locator('code')).toHaveCount(0);
-  await expect(rowOf(page,'store_failure')).toContainText('재발급 필요');
+  await tabTo(page,'계정 목록');await expect(rowOf(page,'store_failure')).toContainText('임시 비밀번호 미보관');
   h.state.failTempRpc=null;
   await rowOf(page,'store_failure').getByRole('button',{name:'임시비밀번호 재발급'}).click();
   await expect(page.locator('[data-counselor-issued]')).toContainText('임시 비밀번호 재발급 완료');await expect(page.locator('code')).toHaveCount(0);
@@ -151,6 +153,7 @@ test('issuing shows no password; a failed storage step is reported as "reissue r
   await rowOf(page,'store_failure').locator('[data-temp-show]').click();await expect(panel(page).locator('code')).toBeVisible();
   // an unconfigured server refuses before creating anything and the form stays usable for a correction
   h.state.vaultVersion=undefined;
+  await tabTo(page,'개별 등록');
   await page.getByLabel('상담사 이름',{exact:true}).fill('설정없음');await page.getByLabel('로그인 아이디',{exact:true}).fill('no_setup_user');
   await page.getByRole('button',{name:'상담사 계정 등록',exact:true}).click();
   await expect(section(page).getByRole('status')).toContainText('보관 설정');
