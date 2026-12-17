@@ -67,12 +67,7 @@ async function config(admin: any, organizationId: string) {
     baseUrl: publicBaseUrl(organization.assessment_url),
     serverTime: new Date().toISOString(),
     intakeEnabled: Deno.env.get('SECONDCAREER_PUBLIC_INTAKE_ENABLED') === 'true',
-    postIntakeReady: postIntakeReady(),
-    // Booleans only (diagnostics): never the values.
-    postSwitchConfigured: Deno.env.get('SECONDCAREER_POST_LINK_ENABLED') !== undefined,
-    postSwitchEnabled: Deno.env.get('SECONDCAREER_POST_LINK_ENABLED') === 'true',
-    postPepperConfigured: Deno.env.get('SECONDCAREER_POST_MATCH_PEPPER') !== undefined,
-    postPepperLengthValid: (Deno.env.get('SECONDCAREER_POST_MATCH_PEPPER') ?? '').length >= 16
+    postIntakeReady: postIntakeReady()
   };
 }
 
