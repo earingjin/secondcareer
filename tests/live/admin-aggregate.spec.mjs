@@ -229,10 +229,12 @@ test.describe('admin aggregate screen',()=>{
   }
   // 6-D1-4: the candidate list is no longer read on entry. Choosing the direct-selection mode reads it; going back to the
   // whole-filter mode keeps it, so the next 분석 결과 조회 compares the server's target set with it as before.
-  async function loadCandidates(box){
+  // expected: the candidate line, read while the direct-selection checkbox is on (it is not shown once the box is cleared again).
+  async function loadCandidates(box,expected,options){
     await openAdvanced(box);
     await openAdvanced(box);await box.getByRole('checkbox',{name:/특정 내담자만 분석하기/}).check();
     await expect(box.locator('[data-analysis-target-count]')).toBeVisible({timeout:60_000});
+    if(expected)await expect(box).toContainText(expected,options);
     await box.getByRole('checkbox',{name:/특정 내담자만 분석하기/}).uncheck();
   }
 
@@ -277,7 +279,8 @@ test.describe('admin aggregate screen',()=>{
     await checkFilter(box,'projectIds',project);
     await checkFilter(box,'companyIds',b);
     await expect(box.locator('[data-analysis-project-conflict]')).toContainText('선택한 프로젝트 1개');
-    await expect(box.locator('[data-analysis-refresh-needed]')).toBeVisible();
+    // Whole-filter mode shows no candidate information; the changed condition is told by the hidden result and its hint.
+    await expect(box.locator('[data-analysis-pending]')).toBeVisible();
     await expect(box.getByRole('button',{name:'분석 결과 조회'})).toBeEnabled();
 
     const picker=filterPicker(box,'projectIds'),toggle=picker.locator('[data-analysis-action="filter"]');
@@ -296,7 +299,7 @@ test.describe('admin aggregate screen',()=>{
 
     // One action: the candidate lookup (population check) and then the analysis with the same conditions.
     await box.getByRole('button',{name:'분석 결과 조회'}).click();
-    await expect(box.locator('[data-analysis-target-count]')).toHaveText('이번 분석 대상: 0명');
+    await expect(box.locator('[data-analysis-target-count]')).toHaveCount(0);// whole-filter mode: no candidate line (the count below and the lookup request are the checks)
     await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 0명');
     expect(requests.filter(r=>r.candidates).at(-1)).toEqual({candidates:true,body:{companyIds:[b],projectIds:[project]}});
     expect(requests.at(-1)).toEqual({candidates:false,body:{companyIds:[b],projectIds:[project]}});
@@ -312,7 +315,7 @@ test.describe('admin aggregate screen',()=>{
     await search.press('Escape');
 
     await box.getByRole('button',{name:'분석 결과 조회'}).click();
-    await expect(box.locator('[data-analysis-target-count]')).toHaveText('이번 분석 대상: 1명');
+    await expect(box.locator('[data-analysis-target-count]')).toHaveCount(0);
     await expect(box.getByRole('region',{name:'분석 결과'}).locator('[data-analysis-count]')).toContainText('분석 대상 1명');
     await openAdvanced(box);
     await usePeriod(box);await box.getByRole('button',{name:'비교 기간 추가'}).click();
@@ -346,7 +349,7 @@ test.describe('admin aggregate screen',()=>{
     await checkFilter(box,'companyIds',a);
     await checkFilter(box,'projectIds',project);
     await box.getByRole('button',{name:'분석 결과 조회'}).click();
-    await expect(box.locator('[data-analysis-target-count]')).toHaveText('이번 분석 대상: 2명');
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 2명');
     await openAdvanced(box);await box.getByRole('checkbox',{name:/특정 내담자만 분석하기/}).check();
     await box.getByRole('checkbox',{name:/김푸른하늘/}).check();
     await box.getByRole('button',{name:'분석 결과 조회'}).click();
@@ -547,7 +550,7 @@ test.describe('admin aggregate screen',()=>{
     const started=Date.now(), lookup=page.waitForResponse(r=>r.url().includes('view=candidates'));
     
     const box=sec(page).locator('[data-analysis-workspace]');
-    await loadCandidates(box);await expect(box).toContainText('후보 1750명',{timeout:30_000});
+    await loadCandidates(box,'후보 1750명',{timeout:30_000});
     const lookupMs=Date.now()-started;
     const candidateBytes=(await (await lookup).body()).length;
     await openAdvanced(box);await box.getByRole('checkbox',{name:/특정 내담자만 분석하기/}).check();
@@ -590,7 +593,7 @@ test.describe('admin aggregate screen',()=>{
     await login(page);
     
     const box=sec(page).locator('[data-analysis-workspace]'), print=box.getByRole('button',{name:'통합보고서 9종 인쇄'});
-    await loadCandidates(box);await expect(box).toContainText('후보 3명');
+    await loadCandidates(box,'후보 3명');
     // Whole-filter mode: a person registered after the lookup makes the server count 4, not the 3 candidates.
     const extra=structuredClone(t.participants[0]);extra.id=crypto.randomUUID();extra.display_name='나중 등록';t.participants.push(extra);
     requests.length=0;
@@ -643,7 +646,7 @@ test.describe('admin aggregate screen',()=>{
     await login(page);
     
     const box=sec(page).locator('[data-analysis-workspace]'), print=box.getByRole('button',{name:'통합보고서 9종 인쇄'});
-    await loadCandidates(box);await expect(box).toContainText('후보 3명');
+    await loadCandidates(box,'후보 3명');
     await settled(1);const lookup=responses.find(r=>r.candidates).data;
     expect(lookup.candidateDigest).toMatch(/^[0-9a-f]{64}$/);expect(JSON.stringify(lookup)).not.toContain('participantIds');
     const left=t.participants.splice(1,1)[0],joined={...structuredClone(left),id:crypto.randomUUID(),display_name:'나중 등록'};
@@ -677,7 +680,7 @@ test.describe('admin aggregate screen',()=>{
     await login(page);
     
     const box=sec(page).locator('[data-analysis-workspace]'), print=box.getByRole('button',{name:'통합보고서 9종 인쇄'});
-    await loadCandidates(box);await expect(box).toContainText('후보 1700명',{timeout:60_000});
+    await loadCandidates(box,'후보 1700명',{timeout:60_000});
     await openAdvanced(box);await box.getByRole('checkbox',{name:/특정 내담자만 분석하기/}).check();
     await box.getByRole('button',{name:'조건 결과 전체 선택 (1700명)'}).click();
     await expect(box).toContainText('선택 1700명');
@@ -864,7 +867,7 @@ test.describe('admin aggregate screen',()=>{
     const {h}=crowdFixture();await open(page,h);await login(page);
     
     const box=sec(page).locator('[data-analysis-workspace]'), people=box.locator('[data-analysis-person]');
-    await loadCandidates(box);await expect(box).toContainText('후보 130명');
+    await loadCandidates(box,'후보 130명');
     await expect(people).toHaveCount(0);
     await openAdvanced(box);await box.getByRole('checkbox',{name:/특정 내담자만 분석하기/}).check();
     await expect(people).toHaveCount(25);
@@ -1048,7 +1051,8 @@ test.describe('admin aggregate screen',()=>{
     await expect(filterPicker(box,'industries').locator('.admin-analysis-picker-box')).toContainText('금융');
     await expect(box.locator('[data-analysis-summary]')).toHaveCount(0);
     await box.getByRole('button',{name:'분석 결과 조회'}).click();
-    await expect(box).toContainText('후보 129명');
+    await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 129명');
+    await expect(box.locator('[data-analysis-target-count]')).toHaveCount(0);
     await openAdvanced(box);await box.getByRole('checkbox',{name:/특정 내담자만 분석하기/}).check();
     await expect(box).toContainText('후보 129명 · 선택 0명');
     // Page select/clear act on the visible page only; the mode switches to direct selection.
@@ -1077,7 +1081,7 @@ test.describe('admin aggregate screen',()=>{
     // Reset clears filters, mode, selection and search, then reloads the unfiltered candidates.
     await box.getByRole('button',{name:'조건 초기화'}).click();
     await expect(box.locator('.admin-analysis-chip')).toHaveCount(0);
-    await loadCandidates(box);await expect(box).toContainText('후보 130명');
+    await loadCandidates(box,'후보 130명');
     await expect(people).toHaveCount(0);
     await expect(box.getByRole('checkbox',{name:/특정 내담자만 분석하기/})).not.toBeChecked();
     await expect(page.locator('#admin-aggregate-print')).toHaveCount(0);
@@ -1411,7 +1415,7 @@ test.describe('admin aggregate screen',()=>{
     await expect(box.locator('[data-analysis-person]')).toHaveCount(3);
     await setPeriod('2026-01-01','2026-01-02');
     await box.getByRole('button',{name:'분석 결과 조회'}).click();
-    await expect(box.getByRole('status')).toContainText('직접 선택할 내담자를 확인한 뒤 분석 결과 조회을 눌러 주세요');await expect(prompt).toHaveCount(0);
+    await expect(box.getByRole('status')).toContainText('직접 선택할 내담자를 확인한 뒤 분석 결과 조회를 눌러 주세요');await expect(prompt).toHaveCount(0);
     await expect(box.locator('[data-analysis-person]')).toHaveCount(2);
     // Whole-filter mode with an earlier selection: the selection is dropped as before and the whole filter result is analysed.
     await box.getByRole('checkbox',{name:/^테스트 1 선택/}).check();
@@ -1598,13 +1602,18 @@ test.describe('admin aggregate screen',()=>{
     // Group comparison: on with an axis shows in the summary; off clears the axis and the next request carries none.
     await chooseAxis(box,'company');
     await expect(toggle).toContainText('그룹별 비교: 고객사');
+    await box.getByRole('button',{name:'분석 결과 조회'}).click();
+    await expect(box.locator('[data-analysis-summary-table="comparison"]')).toBeVisible();await expect(box).toContainText('비교 기준 · 고객사');
     await box.locator('[data-analysis-toggle="group"]').uncheck();
     await expect(toggle).not.toContainText('그룹별 비교');await expect(box.locator('[data-analysis-field="comparisonAxis"]')).toHaveCount(0);
-    await expect(box.locator('[data-analysis-count]')).toHaveCount(0);
+    // The earlier comparison result disappears with the change and is not shown again by the next query.
+    await expect(box.locator('[data-analysis-count]')).toHaveCount(0);await expect(box.locator('[data-analysis-summary-table="comparison"]')).toHaveCount(0);
+    await expect(box.locator('[data-analysis-pending]')).toBeVisible();
     rec.list.length=0;
     await box.getByRole('button',{name:'분석 결과 조회'}).click();
     await expect(box.locator('[data-analysis-count]')).toContainText('분석 대상 3명');
     expect(rec.list.map(r=>r.body)).toEqual([{}]);
+    await expect(box.locator('[data-analysis-summary-table="comparison"]')).toHaveCount(0);await expect(box).not.toContainText('비교 기준 · ');
     // Switching it on without choosing an axis applies nothing.
     await box.locator('[data-analysis-toggle="group"]').check();await expect(toggle).not.toContainText('그룹별 비교');
     // Period comparison: periods relate to the basic dates (notice, dates hidden); off drops all periods and brings the dates back.

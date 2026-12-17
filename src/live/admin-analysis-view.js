@@ -9,7 +9,7 @@ const basisHints={pre:'사전진단을 제출한 날짜가 기간에 속한 내�
 const industries=[...OPT['reg.industry'].map(x=>[x,x]),['__unclassified','미분류']];
 const options=(entries,values)=>entries.map(([key,label])=>`<option value="${esc(key)}" ${values.includes(key)?'selected':''}>${esc(label)}</option>`).join('');
 const filterKeys=['companyIds','projectIds','projectTypes','industries'];
-const filterLabels={companyIds:'고객사',projectIds:'프로젝트',projectTypes:'프로젝트 유형',industries:'A9 업종'};
+const filterLabels={companyIds:'고객사',projectIds:'프로젝트',projectTypes:'프로젝트 유형',industries:'업종'};
 const summaryKeys=[...filterKeys,'period','participantSelectionCount'];
 const ordered=x=>Array.isArray(x)?[...x].sort():x;
 const MAX_PERIODS=12;
@@ -185,8 +185,8 @@ function targetView(s){
   const state=loaded
     ?`<span>후보 ${count}명${s.onlySelected?(s.periodHeld?` · 이전 선택 ${s.selected.size}명 · 재확인 필요`:` · 선택 ${s.selected.size}명`):''}</span><strong data-analysis-target-count>이번 분석 대상: ${target}명</strong>`
     :s.needsCandidates
-      ?`<span class="hintline" data-analysis-refresh-needed>${s.targetsChanged?'분석 대상이 후보와 달라 후보를 다시 조회해야 합니다. 분석 결과 조회을 누르면 다시 조회합니다.':'조건이 변경되었습니다. 분석 결과 조회을 누르면 새 조건으로 조회합니다.'}</span>`
-      :`<span class="hintline">${s.looking?'후보를 조회하고 있습니다.':s.failed?'후보를 불러오지 못했습니다. 분석 결과 조회을 누르면 다시 조회합니다.':'후보 목록은 아직 조회하지 않았습니다. 분석 결과 조회를 누르면 조회합니다.'}</span>`;
+      ?`<span class="hintline" data-analysis-refresh-needed>${s.targetsChanged?'분석 대상이 후보와 달라 후보를 다시 조회해야 합니다. 분석 결과 조회를 누르면 다시 조회합니다.':'조건이 변경되었습니다. 분석 결과 조회를 누르면 새 조건으로 조회합니다.'}</span>`
+      :`<span class="hintline">${s.looking?'후보를 조회하고 있습니다.':s.failed?'후보를 불러오지 못했습니다. 분석 결과 조회를 누르면 다시 조회합니다.':'후보 목록은 아직 조회하지 않았습니다. 분석 결과 조회를 누르면 조회합니다.'}</span>`;
   const reload=!loaded&&s.onlySelected&&!s.busy&&!s.looking?'<button type="button" class="btn ghost sm" data-analysis-action="candidates">후보 다시 조회</button>':'';
   const heading=`<div class="admin-analysis-target" role="group" aria-label="분석 대상" data-analysis-mode>
     ${state}${reload}</div>
@@ -312,7 +312,7 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
       try{d=await api.adminAnalysis(body,s.companyId)}
       catch(error){
         // A selected person who left the permitted scope is refused as a whole; the candidates are stale, so the next run reloads them.
-        if(error.status===403&&s.onlySelected&&state===s&&s.run===run){invalidateCandidates(s,true);throw Error(`${error.message} 선택한 내담자가 바뀌었을 수 있어 직접 선택을 비웠습니다. 분석 결과 조회을 누르면 후보를 다시 조회합니다.`)}
+        if(error.status===403&&s.onlySelected&&state===s&&s.run===run){invalidateCandidates(s,true);throw Error(`${error.message} 선택한 내담자가 바뀌었을 수 있어 직접 선택을 비웠습니다. 분석 결과 조회를 누르면 후보를 다시 조회합니다.`)}
         throw error;
       }
       if(state!==s||s.run!==run)return;
@@ -330,12 +330,12 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
         // The stored population moved after the lookup. Show nothing from this response, drop the stale candidates and any direct
         // selection (never adjusted silently), and let the next run reload them.
         invalidateCandidates(s,true);
-        throw Error(`서버의 분석 대상 ${d.targetCount}명이 조회한 ${direct?'선택':'후보'} ${expected}명과 달라 결과를 표시하지 않았습니다. 분석 결과 조회을 누르면 후보를 다시 조회합니다.${direct?' 직접 선택은 새 후보 목록에서 다시 선택해 주세요.':''}`);
+        throw Error(`서버의 분석 대상 ${d.targetCount}명이 조회한 ${direct?'선택':'후보'} ${expected}명과 달라 결과를 표시하지 않았습니다. 분석 결과 조회를 누르면 후보를 다시 조회합니다.${direct?' 직접 선택은 새 후보 목록에서 다시 선택해 주세요.':''}`);
       }
       if(verify&&d.targetDigest!==expectedDigest){
         // 6-D1-2: same head count, different people (for example one left the filter and another joined after the lookup).
         invalidateCandidates(s,true);
-        throw Error(`서버의 분석 대상은 ${expected}명으로 같지만 조회한 ${direct?'선택과':'후보와'} 대상자가 달라 결과를 표시하지 않았습니다. 분석 결과 조회을 누르면 후보를 다시 조회합니다.${direct?' 직접 선택은 새 후보 목록에서 다시 선택해 주세요.':''}`);
+        throw Error(`서버의 분석 대상은 ${expected}명으로 같지만 조회한 ${direct?'선택과':'후보와'} 대상자가 달라 결과를 표시하지 않았습니다. 분석 결과 조회를 누르면 후보를 다시 조회합니다.${direct?' 직접 선택은 새 후보 목록에서 다시 선택해 주세요.':''}`);
       }
       s.data=d;s.detail='all';
     }catch(error){if(state===s&&s.run===run){s.message=error.message;s.failed=true}}
@@ -363,7 +363,7 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
       await candidates(s,hold);
       if(state!==s||!s.candidates||s.message)return;
       if(hold){offerKeep(s);return}
-      if(s.onlySelected){s.message=`${changed?'분석 대상이 바뀌어':'조건이 바뀌어'} 후보를 다시 불러왔습니다. 직접 선택할 내담자를 확인한 뒤 분석 결과 조회을 눌러 주세요.`;repaint();return}
+      if(s.onlySelected){s.message=`${changed?'분석 대상이 바뀌어':'조건이 바뀌어'} 후보를 다시 불러왔습니다. 직접 선택할 내담자를 확인한 뒤 분석 결과 조회를 눌러 주세요.`;repaint();return}
     }
     await analyze(s);
   }
@@ -426,7 +426,7 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
       const resultBody=s.busy&&!s.data?`<p class="hintline" data-analysis-loading aria-busy="true">${s.looking?'후보를 조회하고 있습니다.':'통합 분석을 집계하고 있습니다.'}</p>`
         :s.data?resultView(s)
         :s.failed?'<p class="hintline" data-analysis-failed>분석 결과를 불러오지 못했습니다. 안내를 확인한 뒤 다시 조회해 주세요.</p><div class="acts"><button type="button" class="btn" data-analysis-action="run">다시 조회</button></div>'
-        :'<p class="hintline" data-analysis-pending>조건이 바뀌어 이전 결과를 숨겼습니다. 분석 결과 조회을 누르면 새 조건으로 분석합니다.</p>';
+        :'<p class="hintline" data-analysis-pending>조건이 바뀌어 이전 결과를 숨겼습니다. 분석 결과 조회를 누르면 새 조건으로 분석합니다.</p>';
       return `<div data-analysis-workspace>
         <div class="admin-section-head"><h2>통합 분석보고서</h2></div>
         <section class="admin-settings-group admin-analysis-section" aria-labelledby="analysis-criteria">
@@ -448,7 +448,7 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
               <div class="admin-analysis-filters">${filterDropdown(s,'projectTypes',catalog.projectTypes)}${filterDropdown(s,'industries',catalog.industries)}</div>
               <h4>분석 기능</h4>
               <label class="admin-analysis-feature"><input type="checkbox" data-analysis-toggle="selected" ${s.onlySelected?'checked':''}> 특정 내담자만 분석하기</label>
-              ${s.onlySelected||s.candidates||s.needsCandidates?targetView(s):''}
+              ${s.onlySelected||(s.needsCandidates&&s.targetsChanged)?targetView(s):''}
               <label class="admin-analysis-feature"><input type="checkbox" data-analysis-toggle="group" ${groupOn?'checked':''}> 그룹별 통계 비교하기</label>
               ${groupOn?`<div class="admin-form-toolbar">${select('comparisonAxis','비교 기준',[['','비교 안 함'],...comparisonAxes])}</div>`:''}
               <label class="admin-analysis-feature"><input type="checkbox" data-analysis-toggle="period" ${periodOn?'checked':''}> 기간별 통계 비교하기</label>
@@ -487,11 +487,11 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
       else if(action==='keep-selection'&&s.keepPrompt){
         const {kept}=s.keepPrompt;s.selected=new Set(kept);s.periodHeld=false;s.keepPrompt=null;s.page=0;
         if(kept.length){void analyze(s);afterAnswer(true)}
-        else{s.message='새 조건에 해당하는 선택 내담자가 없습니다. 직접 선택할 내담자를 고른 뒤 분석 결과 조회을 눌러 주세요.';repaint();afterAnswer()}
+        else{s.message='새 조건에 해당하는 선택 내담자가 없습니다. 직접 선택할 내담자를 고른 뒤 분석 결과 조회를 눌러 주세요.';repaint();afterAnswer()}
       }
       else if(action==='clear-selection'&&s.keepPrompt){
         s.selected.clear();s.periodHeld=false;s.keepPrompt=null;s.page=0;
-        s.message='선택을 초기화했습니다. 직접 선택할 내담자를 고른 뒤 분석 결과 조회을 눌러 주세요.';repaint();afterAnswer();
+        s.message='선택을 초기화했습니다. 직접 선택할 내담자를 고른 뒤 분석 결과 조회를 눌러 주세요.';repaint();afterAnswer();
       }
       else if(action==='cancel-selection'&&s.keepPrompt){
         // The earlier selection stays; the candidates belong to the new period, so they are dropped and looked up again next time.
