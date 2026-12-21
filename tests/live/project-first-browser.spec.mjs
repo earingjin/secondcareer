@@ -120,3 +120,16 @@ test('unassigned import searches and pages beyond one page of projects',async({p
   await expect(host.locator('[data-project-message]')).toContainText('이 고객사로 가져왔습니다');
   expect(h.state.tables.client_projects.filter(p=>p.company_id===company.id).map(p=>p.name)).toEqual(['찾을 사업']);
 });
+
+test('entering the diagnosis result menu reloads the directory once and keeps the filter',async({page})=>{
+  const h=harness();let calls=0;
+  page.on('request',r=>{if(r.method()==='GET'&&r.url().includes('secondcareer-admin-directory'))calls++});
+  await open(page,h);await login(page);
+  await expect.poll(()=>calls).toBeGreaterThan(0);
+  const before=calls;
+  await page.locator('.admin-sidebar a[href="#admin-directory"]').click();
+  await expect.poll(()=>calls).toBe(before+1);
+  await page.locator('.admin-sidebar a[href="#admin-projects"]').click();
+  await page.locator('.admin-sidebar a[href="#admin-directory"]').click();
+  await expect.poll(()=>calls).toBe(before+2);
+});

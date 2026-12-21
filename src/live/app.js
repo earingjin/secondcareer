@@ -804,6 +804,8 @@ function setupAdminNavigation(){
       if(id==='admin-directory'&&(directoryPreset||adminWorkParticipant))paintDirectory();
     }
     if(id==='admin-counselors'&&(scopeChanged||previousMenu!==id))counselorAccounts.enter();
+    // 진단 결과 관리에 직접 들어올 때 최신 고객사·프로젝트를 반영한다. 조회 중이거나 대시보드가 방금 보여 준 목록으로 바로 들어오는 경우(KPI·작업 행)는 다시 호출하지 않는다.
+    if(id==='admin-directory'&&(scopeChanged||previousMenu!==id)&&!directory.loading&&!directoryPreset&&!adminWorkParticipant)void loadDirectory();
     if(id==='admin-aggregate')enterAggregate(null);
     const section=document.getElementById(id);
     window.scrollTo({top:0,behavior:'instant'});

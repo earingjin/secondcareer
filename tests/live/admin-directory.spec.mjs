@@ -377,6 +377,8 @@ test.describe('admin screen',()=>{
       if(width===1440||mobile)await page.screenshot({path:testInfo.outputPath(`dashboard-${width}.png`)});
       if(mobile)await toggle.click();
       await page.getByRole('link',{name:'진단 결과 관리',exact:true}).click();
+      await expect(page.locator('#admin-directory [data-admin-directory="refresh"]')).not.toHaveAttribute('aria-busy','true'); // 메뉴 진입 시 목록을 다시 조회하므로 조회가 끝난 뒤 측정한다
+      await page.waitForLoadState('networkidle');
       const scroll=page.locator('#admin-directory .admin-table-scroll');
       const dimensions=await scroll.evaluate(el=>({client:el.clientWidth,table:el.scrollWidth,columns:[...el.querySelectorAll('tr')].map(r=>r.cells.length)}));
       expect(dimensions.columns).toEqual([8,8,8,8,8,8]);
