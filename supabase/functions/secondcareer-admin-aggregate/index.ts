@@ -83,7 +83,7 @@ export async function handleAdminAggregate(req: Request) {
       const {candidateRows, appliedFilters} = await loadAnalysisTargets(admin, org, {filters, companyId, includeCandidates:true});
       const companies = [...(await readOfficialCompanies(admin, org, companyId ? [companyId] : undefined)).values()];
       const projects = await readAll(() => {
-        const query = admin.from('client_projects').select('id,name,company_id,status').eq('organization_id',org);
+        const query = admin.from('client_projects').select('id,name,company_id,status').eq('organization_id',org).not('company_id','is',null); // 미배정 프로젝트는 통계 분석 대상이 아니다
         return companyId ? query.eq('company_id',companyId) : query;
       }, 'id');
       // 6-D1-2: candidateDigest fingerprints the candidate ID set; the analysis answers targetDigest built the same way.

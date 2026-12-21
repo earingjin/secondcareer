@@ -135,7 +135,9 @@ export async function projectImpact(admin: any, org: string, project: any) {
   const links = await linksOf(admin, org, 'project_id', project.id);
   let impact: Record<string, unknown>;
   if (project.status === 'inactive') {
-    const {data: company, error} = await admin.from('client_companies').select('id,status').eq('organization_id', org).eq('id', project.company_id).maybeSingle();
+    // An unassigned project (company_id null) has no company, so no company state blocks its reactivation (companyActive true).
+    const {data: company, error} = project.company_id === null ? {data: {id: null, status: 'active'}, error: null}
+      : await admin.from('client_companies').select('id,status').eq('organization_id', org).eq('id', project.company_id).maybeSingle();
     if (error || !company) throw new APIError('QUERY_FAILED', 503);
     const reopen = links.filter(l => linkActive(l, now)).length, projectEnded = ended(project, now);
     impact = {mode: 'reactivate', ...participants, statisticsPreserved: true, companyActive: company.status === 'active',

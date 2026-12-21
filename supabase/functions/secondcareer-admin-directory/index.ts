@@ -74,7 +74,7 @@ export async function handleAdminDirectory(req: Request) {
     const masters = [...mastersById.values()];
     const activeCompanies = new Set(masters.filter(c=>c.status==='active').map(c=>c.id));
     const projects = extended ? await readAll(() => admin.from('client_projects')
-      .select('id,company_id,name,status,project_type,start_date,end_date').eq('organization_id',org),'id') : [];
+      .select('id,company_id,name,status,project_type,start_date,end_date').eq('organization_id',org).not('company_id','is',null),'id') : [];
     const projectsById = new Map(projects.map(p=>[p.id,p]));
     const logins = await loginIds(admin, [...new Set([...counselorRows.map(c => c.user_id), ...participants.map(p => p.auth_user_id).filter(Boolean)])]);
 

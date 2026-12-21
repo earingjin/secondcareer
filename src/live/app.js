@@ -20,6 +20,7 @@ import {validManagedLinks,publicIntakeUrl,publicIntakeView} from './admin-public
 import {createIntakeLinkManager} from './admin-intake-link-manager.js';
 import {createAdminCounselors} from './admin-counselors.js';
 import {createAdminCompanies} from './admin-companies.js';
+import {createAdminProjectCenter} from './admin-project-center.js';
 import {kstDay} from './admin-directory-view.js';
 import {adminAggregatePrintView} from './admin-aggregate-view.js';
 import {createAdminAnalysis} from './admin-analysis-view.js';
@@ -81,7 +82,7 @@ const companyTabs=[['progress','진단 진행 현황'],['operations','진단 결
 let adminScope='organization',adminMenu='admin-dashboard';
 const adminMenuGroups=[
   ['운영 업무',[
-    ['admin-dashboard','운영 대시보드'],['admin-directory','진단 결과 관리'],['admin-companies','고객사·프로젝트 관리'],
+    ['admin-dashboard','운영 대시보드'],['admin-directory','진단 결과 관리'],['admin-companies','고객사·프로젝트 관리'],['admin-projects','프로젝트 관리'],
     ['admin-counselors','상담사 관리'],['admin-assessment-url','진단 링크 관리']
   ]],
   ['통계 및 분석',[
@@ -122,6 +123,7 @@ async function loadCompanyProgress(){
   const view=$('.admin-company-view');
   if(view&&adminCompanyTab==='progress'&&!adminSub())view.innerHTML=adminCompanyProgressView(companyProgress);
 }
+const projectCenter=createAdminProjectCenter({api,canUse:()=>profile?.role==='admin'&&!mustChangePassword});
 const companyManager=createAdminCompanies({api,canUse:()=>profile?.role==='admin'&&!mustChangePassword,onOpenDashboard:company=>{
   if(busy)return;
   clearCompanyProgress();selectedAdminCompany=company;adminScope='company';storeCompany(company.id);adminCompanyTab='progress';
@@ -136,7 +138,7 @@ const survey=createSurvey({save:()=>{},render,nav,toast,getPath,setPath,OPT,LIM,
 const mobileSurvey=createMobileSurvey({getProfile:()=>profile,steps:view.WSTEPS,missing:survey.missing,goStep:survey.goStep,goQ:survey.goQ,nextFrom:survey.nextFrom,render,toast});
 const edits=createCounselorEdit({byId,getDB:()=>records,save:()=>{},nav,render,toast,missing:survey.missing,ansText:view.ansText,getWSTEPS:()=>view.WSTEPS,getCounselors:()=>COUNSELORS,persistEdit, EVAL_VERSION:'',toAssessment:()=>null});
 
-function reset(){closeConfirmModal();closeNoticePreview();compareData=null;compareRecord=null;counselorReturn=null;counselorLoadError=false;clearPublicIntakeLinks();assignmentRetries.clear();adminReportReturn=null;clearCompanyProgress();selectedAdminCompany=null;adminCompanyTab='progress';counselorAccounts.reset();managerCompanies=[];managerProgress={companyId:null,data:null,loading:false,message:''};managerRun++;companyManager.reset();clearAggregatePrint();organizationName='';mobileSurvey.reset();progress={data:null,loading:false,message:''};progressRun++;directory={data:null,loading:false,message:'',filter:{...NO_FILTER}};directoryRun++;assessmentUrl='';assessmentUrlInput='';assessmentUrlMessage='';epoch++;clearTimeout(postTimer);postSaving=null;postDirty=false;postUpdatedAt=null;postMessage='';postLocked=false;postSubmitting=false;satIssues=[];postAvailable=false;postApproved=false;profile=null;records=[];participants=[];setCounselors({});S.user=null;S.cedit=null;S.res=null;S.mode='participant';S.mode2='pre';S.view='login';S.step=0;S.showMiss={};busy=false;reportHTML='';counselorFilter={name:'',status:'all',company:'all',page:1}}
+function reset(){projectCenter.reset();closeConfirmModal();closeNoticePreview();compareData=null;compareRecord=null;counselorReturn=null;counselorLoadError=false;clearPublicIntakeLinks();assignmentRetries.clear();adminReportReturn=null;clearCompanyProgress();selectedAdminCompany=null;adminCompanyTab='progress';counselorAccounts.reset();managerCompanies=[];managerProgress={companyId:null,data:null,loading:false,message:''};managerRun++;companyManager.reset();clearAggregatePrint();organizationName='';mobileSurvey.reset();progress={data:null,loading:false,message:''};progressRun++;directory={data:null,loading:false,message:'',filter:{...NO_FILTER}};directoryRun++;assessmentUrl='';assessmentUrlInput='';assessmentUrlMessage='';epoch++;clearTimeout(postTimer);postSaving=null;postDirty=false;postUpdatedAt=null;postMessage='';postLocked=false;postSubmitting=false;satIssues=[];postAvailable=false;postApproved=false;profile=null;records=[];participants=[];setCounselors({});S.user=null;S.cedit=null;S.res=null;S.mode='participant';S.mode2='pre';S.view='login';S.step=0;S.showMiss={};busy=false;reportHTML='';counselorFilter={name:'',status:'all',company:'all',page:1}}
 function hydrate(data){
   counselorLoadError=false;
   if(!data.profile||!['participant','counselor','admin','company_manager'].includes(data.profile.role)||!Array.isArray(data.participants)||!Array.isArray(data.assessments))throw Error('권한 또는 조회 응답이 올바르지 않습니다.');
@@ -797,6 +799,8 @@ function setupAdminNavigation(){
       showAdminMenu();closeMenu();
       if(id!=='admin-companies'&&previousMenu==='admin-companies')companyManager.unmount();
       if(id==='admin-companies'&&previousMenu!==id)companyManager.mount($('#admin-companies'));
+      if(id!=='admin-projects'&&previousMenu==='admin-projects')projectCenter.reset();
+      if(id==='admin-projects'&&previousMenu!==id)projectCenter.mount($('#admin-projects'));
       if(id==='admin-directory'&&(directoryPreset||adminWorkParticipant))paintDirectory();
     }
     if(id==='admin-counselors'&&(scopeChanged||previousMenu!==id))counselorAccounts.enter();
@@ -850,7 +854,7 @@ function adminReportToolbar(){
 }
 function render(){
   mobileSurvey.capture();mobileSurvey.prepare();
-  companyManager.unmount();counselorAccounts.unmount();
+  companyManager.unmount();counselorAccounts.unmount();projectCenter.unmount();
   if(!profile){mustChangePassword=false;adminScope='organization';adminMenu='admin-dashboard'}
   $('.seg')?.remove();
   $('.proto-note').hidden=profile?.role==='counselor';
@@ -877,6 +881,7 @@ function render(){
     <section id="admin-dashboard" aria-label="운영 대시보드">${adminDashboardView(directory)}</section>
     <section class="card sec" id="admin-directory" aria-label="진단 결과 관리">${adminDirectoryView(directory)}</section>
     <section class="card sec noprint" id="admin-companies"></section>
+    <section class="card sec noprint" id="admin-projects"></section>
     <section class="card sec noprint" id="admin-counselors"></section>
     <section class="card sec" id="admin-progress" aria-label="진단 진행 현황">${adminProgressView(progress)}</section>
     <section class="card sec" id="admin-aggregate" aria-label="통합 분석보고서">${aggregateScreen(null)}</section>
@@ -914,6 +919,7 @@ function render(){
   $('#directory-editor')?.addEventListener('cancel',event=>{event.preventDefault();if(!directory.assignmentBusy)closeDirectoryEditor()});
   if(adminMenu==='admin-directory'&&!adminSub()&&directory.editor)paintDirectoryEditor();
   companyManager.mount($('#admin-companies'));
+  if(adminMenu==='admin-projects'&&adminScope==='organization')projectCenter.mount($('#admin-projects'));
   counselorAccounts.mount($('#admin-counselors'));
   // The shared server report keeps the counselor's edit button; editing is counselor-only.
   if(profile?.role==='admin'&&S.view==='admin-report')$('#app').querySelectorAll('[onclick^="startEdit"]').forEach(e=>e.remove());
