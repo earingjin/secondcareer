@@ -1,5 +1,6 @@
 import {APIError, failure, headers, readBody} from '../_shared/registration-http.ts';
 import {authenticateAdmin} from '../_shared/admin-access.ts';
+import {projectImpact, confirmedImpact} from '../_shared/business-impact.ts';
 
 // REQ-A-001: independent project metadata within the authenticated organization.
 const cors = {...headers, 'Access-Control-Allow-Methods':'GET, POST, PATCH, OPTIONS'};
@@ -43,8 +44,11 @@ export async function handleAdminProjects(req: Request) {
   if (req.method === 'OPTIONS') return new Response(null, {status:204, headers:cors});
   if (!['GET','POST','PATCH'].includes(req.method)) return reply({error:'METHOD_NOT_ALLOWED'}, 405);
   try {
-    const {profile, admin, params} = await authenticateAdmin(req, ['id','companyId','search','status','page','pageSize']);
+    const {profile, admin, params} = await authenticateAdmin(req, ['id','companyId','search','status','page','pageSize','view']);
     const org = profile.organization_id, id = params.get('id'), companyId = params.get('companyId');
+    // 6-C6: ?id=&view=impact (GET only) returns the counts shown before a deactivation.
+    const impactView = params.has('view');
+    if (impactView && (params.get('view') !== 'impact' || req.method !== 'GET' || !params.has('id'))) throw new APIError('INVALID_REQUEST');
 
     if (req.method === 'GET' && !params.has('id')) {
       if (!companyId || !UUID.test(companyId)) throw new APIError('INVALID_REQUEST');
@@ -80,18 +84,32 @@ export async function handleAdminProjects(req: Request) {
       return reply({project:data}, 201);
     }
 
-    if (!id || !UUID.test(id) || params.size !== 1) throw new APIError('INVALID_REQUEST');
+    if (!id || !UUID.test(id) || params.size !== (impactView ? 2 : 1)) throw new APIError('INVALID_REQUEST');
     const {data:previous, error:readError} = await admin.from('client_projects').select(DETAIL)
       .eq('organization_id', org).eq('id', id).maybeSingle();
     dbError(readError);
     if (!previous) throw new APIError('FORBIDDEN', 403);
+    if (req.method === 'GET' && impactView) {
+      if (!['active','inactive'].includes(previous.status)) throw new APIError('PROJECT_QUERY_FAILED', 503);
+      return reply({projectId:previous.id, companyId:previous.company_id, status:previous.status, updatedAt:previous.updated_at,
+        endDate:previous.end_date, ...await projectImpact(admin, org, previous)});
+    }
     if (req.method === 'GET') return reply({project:previous});
 
-    const body = await readBody(req), keys = Object.keys(body).filter(k => k !== 'expectedUpdatedAt');
+    const body = await readBody(req), keys = Object.keys(body).filter(k => k !== 'expectedUpdatedAt' && k !== 'confirmedImpact');
     if (!keys.length || keys.some(k => ![...FIELDS,'status'].includes(k as any)) || !timestamp(body.expectedUpdatedAt) ||
         ('status' in body && !['active','inactive'].includes(body.status)) ||
         ('project_type' in body && body.project_type !== previous.project_type && !initialTypes.includes(body.project_type))) {
       throw new APIError('INVALID_REQUEST');
+    }
+    // 6-C6: same confirmation rule as the company deactivation/reactivation (see secondcareer-admin-companies).
+    const confirmed = confirmedImpact(body);
+    if (confirmed !== null) {
+      if (!['active','inactive'].includes(body.status)) throw new APIError('INVALID_REQUEST');
+      if (body.status === previous.status) throw new APIError('PROJECT_CONFLICT', 409);
+      const fresh = await projectImpact(admin, org, previous);
+      if (fresh.impactKey !== confirmed) return reply({error:'IMPACT_CHANGED', projectId:previous.id, companyId:previous.company_id,
+        status:previous.status, updatedAt:previous.updated_at, endDate:previous.end_date, ...fresh}, 409);
     }
     const canonical = clean({...previous, ...body});
     if (body.status === 'active' && previous.status === 'inactive' &&

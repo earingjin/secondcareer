@@ -14,7 +14,7 @@ async function setup(page,{officialCompanies,edge=false}={}){
   else if(u.pathname.endsWith('/secondcareer-assessment')){
    if(u.searchParams.has('compare'))return r.fulfill({status:500,contentType:'application/json',body:'{"error":"FAIL"}'});
    if(u.searchParams.has('id')){calls.push(u.search);if(state.reportStatus!==200)return r.fulfill({status:state.reportStatus,contentType:'application/json',body:'{"error":"FORBIDDEN"}'});data={html:`<div id="server-report">${u.searchParams.get('kind')}</div>`}}
-   else {if(state.fail||state.readStatus!==200)return r.fulfill({status:state.fail?500:state.readStatus,contentType:'application/json',body:'{"error":"FAIL"}'});const participants=Array.from({length:state.count},(_,i)=>({id:'p'+i,display_name:'테스트'+String(i).padStart(2,'0'),company_name:state.oneCompany?'기업B':i%2?'기업A':'기업B',counselor_user_id:'c',anonymous_intake:i===0,...state.officialCompanies?.[i]}));data={profile:{role:'counselor'},participants,counselors:{},assessments:participants.filter((p,i)=>i!==24).map((p,i)=>({id:'a'+i,participant_id:p.id,phase:'pre',status:'submitted',submitted_at:edge&&i===1?'2026-11-30T15:30:00Z':`2026-11-${String(i+1).padStart(2,'0')}T00:00:00Z`,answers:{}})),postAssessments:[{participant_id:"p1",status:"submitted",submitted_at:edge?"2026-12-31T16:00:00Z":"2026-11-20T00:00:00Z"}],postApprovals:[]}}
+   else {if(state.fail||state.readStatus!==200)return r.fulfill({status:state.fail?500:state.readStatus,contentType:'application/json',body:'{"error":"FAIL"}'});const participants=Array.from({length:state.count},(_,i)=>({id:'p'+i,display_name:'테스트'+String(i).padStart(2,'0'),company_id:state.oneCompany||i%2===0?'b':'a',official_company_name:state.oneCompany||i%2===0?'기업B':'기업A',counselor_user_id:'c',anonymous_intake:i===0,...state.officialCompanies?.[i]}));data={profile:{role:'counselor'},participants,counselors:{},assessments:participants.filter((p,i)=>i!==24).map((p,i)=>({id:'a'+i,participant_id:p.id,phase:'pre',status:'submitted',submitted_at:edge&&i===1?'2026-11-30T15:30:00Z':`2026-11-${String(i+1).padStart(2,'0')}T00:00:00Z`,answers:{}})),postAssessments:[{participant_id:"p1",status:"submitted",submitted_at:edge?"2026-12-31T16:00:00Z":"2026-11-20T00:00:00Z"}],postApprovals:[]}}
   }else throw Error('unexpected endpoint '+u.pathname);
   return r.fulfill({status:200,contentType:'application/json',body:JSON.stringify(data)});
  });
@@ -34,16 +34,16 @@ test('제출일은 UTC가 아닌 한국시간 날짜로 표시한다(자정 경�
  await expect(row.locator('[data-label="사전진단 · 제출일"] .counselor-date')).toHaveText('2026-12-01');
  await expect(row.locator('.counselor-date').last()).toHaveText('2027-01-01');
 });
-test('공식 고객사 ID 필터는 같은 이름의 고객사를 구분하고 재조회 시 변경과 미분류를 반영한다',async({page})=>{
+test('고객사 ID 필터는 같은 이름의 고객사를 구분하고 재조회 시 변경과 미분류를 반영한다',async({page})=>{
  const a='40000000-0000-4000-8000-000000000001',b='40000000-0000-4000-8000-000000000002';
  const linked=id=>({company_id:id,official_company_name:'같은 고객사'});
  const unclassified={company_id:null,official_company_name:null};
  const {state}=await setup(page,{officialCompanies:[linked(a),linked(b),unclassified]});
- const official=page.getByLabel('공식 고객사',{exact:true}),rows=page.locator('#plist tbody tr[data-participant]');
+ const official=page.getByLabel('고객사',{exact:true}),rows=page.locator('#plist tbody tr[data-participant]');
  await official.selectOption(a);
  await expect(rows).toHaveCount(1);
- await expect(rows.first().locator('[data-label="입력 소속기업"]')).toHaveText('기업B');
- await expect(rows.first().locator('[data-label="공식 고객사"]')).toHaveText('같은 고객사');
+ await expect(rows.first().locator('[data-label="입력 소속기업"]')).toHaveCount(0);
+ await expect(rows.first().locator('[data-label="고객사"]')).toHaveText('같은 고객사');
  await official.selectOption(b);
  await expect(rows.first()).toHaveAttribute('data-participant','p1');
  await official.selectOption('unclassified');
@@ -53,7 +53,7 @@ test('공식 고객사 ID 필터는 같은 이름의 고객사를 구분하고 �
  state.officialCompanies[1]=unclassified;
  await page.getByRole('button',{name:'새로 조회'}).click();
  await expect(rows).toHaveCount(2);
- await expect(rows.locator('[data-label="공식 고객사"]')).toHaveText(['미분류','미분류']);
+ await expect(rows.locator('[data-label="고객사"]')).toHaveText(['미분류','미분류']);
  await official.selectOption(b);
  await expect(rows).toHaveCount(1);
  await expect(rows.first()).toHaveAttribute('data-participant','p0');

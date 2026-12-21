@@ -61,7 +61,5 @@ export async function phaseStates(admin: any, ids: string[], phase: 'pre' | 'pos
   return states;
 }
 
-// Registered company label (participants.company_name). Blank means "not specified".
-export const companyOf = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : null;
 // Named companies in Korean order; "not specified" last.
-export const byCompany = (a: {name: string | null}, b: {name: string | null}) => a.name === null ? 1 : b.name === null ? -1 : a.name.localeCompare(b.name, 'ko');
+export const byCompany = (a: {name: string | null}, b: {name: string | null}) => Number(a.name === null) - Number(b.name === null) || (a.name ?? '').localeCompare(b.name ?? '', 'ko');

@@ -1,5 +1,6 @@
 import {authenticateAdmin, readAll} from '../_shared/admin-access.ts';
 import {APIError, failure, headers, readBody, respond} from '../_shared/registration-http.ts';
+import {intakeLinkImpact, confirmedImpact} from '../_shared/business-impact.ts';
 
 const methods = 'GET, POST, PATCH, OPTIONS';
 const linkIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -46,13 +47,17 @@ function checkedLink(row: any) {
       !['pre', 'post'].includes(row.phase) || typeof row.enabled !== 'boolean' ||
       (row.company_id !== null && !uuidPattern.test(row.company_id)) || (row.project_id !== null && !uuidPattern.test(row.project_id)) ||
       (row.project_id !== null && row.company_id === null) ||
-      (row.expires_at !== null && !validDate(row.expires_at)) || !validDate(row.created_at) || !strictTime(row.updated_at) ||
-      (row.phase === 'post' && row.enabled)) throw new APIError('QUERY_FAILED', 503);
+      (row.expires_at !== null && !validDate(row.expires_at)) || !validDate(row.created_at) || !strictTime(row.updated_at)) throw new APIError('QUERY_FAILED', 503);
   return {
     id: row.id, name: row.name, phase: row.phase, companyId: row.company_id, projectId: row.project_id,
     enabled: row.enabled, expiresAt: row.expires_at, createdAt: row.created_at, updatedAt: row.updated_at
   };
 }
+
+// Post-assessment intake readiness, from server configuration only (the secret itself is never returned).
+// It mirrors the public post function: the switch must be on and the matching secret at least 16 characters.
+const postIntakeReady = () => Deno.env.get('SECONDCAREER_POST_LINK_ENABLED') === 'true' &&
+  (Deno.env.get('SECONDCAREER_POST_MATCH_PEPPER') ?? '').length >= 16;
 
 async function config(admin: any, organizationId: string) {
   const {data:organization, error} = await admin.from('organizations').select('assessment_url')
@@ -61,7 +66,8 @@ async function config(admin: any, organizationId: string) {
   return {
     baseUrl: publicBaseUrl(organization.assessment_url),
     serverTime: new Date().toISOString(),
-    intakeEnabled: Deno.env.get('SECONDCAREER_PUBLIC_INTAKE_ENABLED') === 'true'
+    intakeEnabled: Deno.env.get('SECONDCAREER_PUBLIC_INTAKE_ENABLED') === 'true',
+    postIntakeReady: postIntakeReady()
   };
 }
 
@@ -84,7 +90,7 @@ async function managementList(admin: any, organizationId: string) {
   const rows = await readAll(() => admin.from('public_intake_links').select(columns).eq('organization_id', organizationId), 'id');
   const companyRows = await readAll(() => admin.from('client_companies').select('id,name,status')
     .eq('organization_id', organizationId), 'id');
-  const projectRows = await readAll(() => admin.from('client_projects').select('id,company_id,name,status')
+  const projectRows = await readAll(() => admin.from('client_projects').select('id,company_id,name,status,start_date,end_date')
     .eq('organization_id', organizationId), 'id');
   const companies = new Map<string, any>(companyRows.map(c => [c.id, c]));
   const projects = new Map<string, any>(projectRows.map(p => [p.id, p]));
@@ -98,7 +104,9 @@ async function managementList(admin: any, organizationId: string) {
     return {
       ...link,
       companyName: company?.name ?? null, companyActive: company ? company.status === 'active' : null,
-      projectName: project?.name ?? null, projectActive: project ? project.status === 'active' : null
+      projectName: project?.name ?? null, projectActive: project ? project.status === 'active' : null,
+      // 6-C6 follow-up: lets the screen find links of a project whose end date passed (kept open or reopened by a reactivation).
+      projectEndDate: project ? projectDate(project.end_date) : null
     };
   });
   const activeCompanies = companyRows.filter(c => c.status === 'active' && typeof c.name === 'string' && c.name);
@@ -106,9 +114,19 @@ async function managementList(admin: any, organizationId: string) {
   return {
     ...base, links,
     companies: activeCompanies.map(c => ({id:c.id, name:c.name})),
+    // 6-C6: the project period lets the screen offer the end date as the default validity and the start year in the name.
     projects: projectRows.filter(p => p.status === 'active' && activeIds.has(p.company_id) && typeof p.name === 'string' && p.name)
-      .map(p => ({id:p.id, companyId:p.company_id, name:p.name}))
+      .map(p => ({id:p.id, companyId:p.company_id, name:p.name, startDate:projectDate(p.start_date), endDate:projectDate(p.end_date)}))
   };
+}
+const projectDate = (value: unknown) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+
+async function impactView(admin: any, organizationId: string, linkId: string | null) {
+  if (typeof linkId !== 'string' || !linkIdPattern.test(linkId)) throw new APIError('INVALID_REQUEST', 400);
+  const current = await readLink(admin, {id: linkId.toLowerCase(), organization_id: organizationId});
+  if (!current) throw new APIError('NOT_FOUND', 404);
+  const link = checkedLink(current);
+  return {linkId:link.id, phase:link.phase, enabled:link.enabled, updatedAt:link.updatedAt, ...await intakeLinkImpact(admin, organizationId, current)};
 }
 
 function checkedName(value: unknown) {
@@ -180,7 +198,7 @@ async function create(admin: any, organizationId: string, body: Record<string, u
   }
   futureOrNull(expiresAt);
   await requireActiveTarget(admin, organizationId, companyId, projectId);
-  // Always created disabled, and post-assessment links can never be enabled in this step.
+  // Always created disabled (pre and post); activation is a separate, checked update.
   const {data, error} = await admin.from('public_intake_links').insert({
     id: linkId, organization_id: organizationId, name, phase, company_id: companyId, project_id: projectId,
     enabled: false, expires_at: expiresAt
@@ -201,7 +219,7 @@ async function update(admin: any, organizationId: string, body: Record<string, u
   const keys = Object.keys(body);
   const editable = ['name', 'enabled', 'expiresAt'];
   if (!keys.includes('linkId') || !keys.includes('expectedUpdatedAt') ||
-      keys.some(key => !['linkId', 'expectedUpdatedAt', ...editable].includes(key)) ||
+      keys.some(key => !['linkId', 'expectedUpdatedAt', 'confirmedImpact', ...editable].includes(key)) ||
       !keys.some(key => editable.includes(key))) throw new APIError('INVALID_REQUEST', 400);
   if (typeof body.linkId !== 'string' || !linkIdPattern.test(body.linkId) || !strictTime(body.expectedUpdatedAt)) {
     throw new APIError('INVALID_REQUEST', 400);
@@ -219,13 +237,23 @@ async function update(admin: any, organizationId: string, body: Record<string, u
   if (!current) throw new APIError('NOT_FOUND', 404);
   if (current.updated_at !== expected) throw new APIError('LINK_CONFLICT', 409);
   const link = checkedLink(current);
-  if (change.enabled === true && link.phase === 'post') throw new APIError('POST_LINK_DISABLED', 400);
   // An unchanged stored expiry is kept as is (it may be an arbitrary past or future time).
   if ('expires_at' in change && !sameTime(change.expires_at as string | null, link.expiresAt)) futureOrNull(change.expires_at as string | null);
   if (change.enabled === true && !link.enabled) {
+    // A post link opens only while the server is ready to accept post intakes; otherwise nothing is written.
+    if (link.phase === 'post' && !postIntakeReady()) throw new APIError('POST_NOT_CONFIGURED', 503);
     const expiry = 'expires_at' in change ? change.expires_at as string | null : link.expiresAt;
     futureOrNull(expiry);
     await requireActiveTarget(admin, organizationId, link.companyId, link.projectId);
+  }
+  // 6-C6: a deactivation may carry the impact the administrator confirmed; a changed impact writes nothing.
+  const confirmed = confirmedImpact(body);
+  if (confirmed !== null) {
+    if (change.enabled !== false) throw new APIError('INVALID_REQUEST', 400);
+    const fresh = await intakeLinkImpact(admin, organizationId, current);
+    if (fresh.impactKey !== confirmed) {
+      throw Object.assign(new APIError('IMPACT_CHANGED', 409), {detail:{linkId:link.id, phase:link.phase, enabled:link.enabled, updatedAt:link.updatedAt, ...fresh}});
+    }
   }
   // Only the three editable columns are written. Scope columns are also immutable in the database.
   const {data, error} = await admin.from('public_intake_links').update(change)
@@ -246,19 +274,20 @@ export async function handleAdminPublicIntakeLinks(req: Request) {
   let response: Response;
   try {
     if (!['GET', 'POST', 'PATCH'].includes(req.method)) throw new APIError('METHOD_NOT_ALLOWED', 405);
-    const {profile, admin, params} = await authenticateAdmin(req, req.method === 'GET' ? ['view'] : []);
+    const {profile, admin, params} = await authenticateAdmin(req, req.method === 'GET' ? ['view', 'linkId'] : []);
     const organizationId = profile.organization_id;
     if (req.method === 'GET') {
       const view = params.get('view');
-      if (view !== null && view !== 'management') throw new APIError('INVALID_REQUEST', 400);
-      response = respond(view === 'management' ? await managementList(admin, organizationId) : await legacyList(admin, organizationId));
+      if (view === 'impact' && params.size === 2) response = respond(await impactView(admin, organizationId, params.get('linkId')));
+      else if (params.has('linkId') || (view !== null && view !== 'management')) throw new APIError('INVALID_REQUEST', 400);
+      else response = respond(view === 'management' ? await managementList(admin, organizationId) : await legacyList(admin, organizationId));
     } else {
       const body = await readBody(req);
       const result = req.method === 'POST' ? await create(admin, organizationId, body) : await update(admin, organizationId, body);
       response = respond({link: result.link}, result.status);
     }
   } catch (error) {
-    response = failure(error);
+    response = (error as any)?.detail ? respond({error:(error as any).code, ...(error as any).detail}, (error as any).status) : failure(error);
   }
   response.headers.set('Access-Control-Allow-Methods', methods);
   if (response.status === 405) response.headers.set('Allow', methods);

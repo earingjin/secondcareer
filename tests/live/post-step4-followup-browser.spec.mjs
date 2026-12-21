@@ -62,8 +62,12 @@ test.describe('counselor: no-login post link guidance',()=>{
   // A login participant keeps the existing approval flow only when the server sent approvals (login flag off here): link guidance only.
   const login1=row(page,'사후없음');await expect(login1.locator('[data-copy-post-link]')).toBeVisible();await expect(login1.locator('[data-approve-post],[data-copy-post-notice]')).toHaveCount(0);
   await anon.locator('[data-copy-post-link]').click();
-  await expect(page.locator('#copy-notice-status')).toContainText('복사했습니다');
+  const dialog=page.getByRole('dialog',{name:'사후진단 안내문 미리보기'});await expect(dialog).toBeVisible();
+  expect(await page.evaluate(()=>window.__copied)).toHaveLength(0);
+  await dialog.getByRole('button',{name:'안내문 복사'}).click();
+  await expect(dialog.locator('[data-notice-preview-status]')).toContainText('복사했습니다');
   const text=(await page.evaluate(()=>window.__copied)).at(-1);
+  expect(text).toBe(await dialog.locator('[data-notice-preview-text]').textContent());await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
   expect(text).toContain(`${BASE}?entry=post&linkId=${LINK}`);expect(text).toContain('로그인은 필요하지 않습니다');expect(text).toContain('이름·휴대전화번호·생년월일');
   expect(text).not.toMatch(/아이디:|비밀번호:|인증번호|문자|이메일 인증/);expect(text).not.toContain('01000000000');
   // Counselor requests never touch the comparison function.
@@ -96,7 +100,7 @@ test.describe('administrator: post status and comparison',()=>{
   await expect(page.locator('#cmp-items tbody tr[data-item="0"]')).toContainText('+4');
   await expect(page.locator('#cmp-sat')).toContainText('만족도 의견');
   expect(calls.filter(c=>c.includes('post-compare')).length).toBe(1);expect(calls.find(c=>c.includes('post-compare'))).toContain('id='+P.both);
-  await page.getByRole('button',{name:'내담자 관리로 돌아가기'}).click();
+  await page.getByRole('button',{name:'진단 결과 관리로 돌아가기'}).click();
   await expect(page.locator('#live-compare')).toHaveCount(0);await expect(page.locator('#dir-name')).toHaveValue('양쪽');
  });
  test('a failed comparison shows the reason on the list and no half-drawn screen',async({page})=>{

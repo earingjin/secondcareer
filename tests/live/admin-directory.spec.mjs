@@ -6,12 +6,14 @@ import {serve} from '../tools/serve-static.mjs';
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
 const C2='10000000-0000-4000-8000-000000000005';
 
-function seed(){
+const A='30000000-0000-4000-8000-000000000011',B='30000000-0000-4000-8000-000000000012';
+function seed({linked=false}={}){
   const h=harness(),t=h.state.tables;t.participants.length=0;
+  if(linked)t.client_companies.push({id:A,name:'가 기업',status:'active',organization_id:ids.org},{id:B,name:'나 기업',status:'inactive',organization_id:ids.org});
   t.user_profiles.push({user_id:C2,organization_id:ids.org,role:'counselor',display_name:'김상담'});h.state.users[C2]={id:C2,app_metadata:{}};
   t.server_login_lookup.push({user_id:C2,login_id:'counsel02',internal_email:'c2@example.invalid'});
   const add=(id,company,counselor,login,pre,org=ids.org)=>{
-    t.participants.push({id,organization_id:org,counselor_user_id:counselor,auth_user_id:login?'u-'+id:null,display_name:'참여-'+id,phone:'01099998888',company_name:company});
+    t.participants.push({id,organization_id:org,counselor_user_id:counselor,auth_user_id:login?'u-'+id:null,display_name:'참여-'+id,phone:'01099998888',company_name:company,company_id:linked?(company==='가 기업'?A:company==='나 기업'?B:null):null});
     if(login)t.server_login_lookup.push({user_id:'u-'+id,login_id:login,internal_email:'secret-'+id+'@example.invalid'});
     if(pre)t.assessments.push({id:'a-'+id,participant_id:id,phase:'pre',status:pre,answers:{reg:{name:'응답원문'}},result:{comment:'결과원문'}});
   };
@@ -40,7 +42,7 @@ test('extended project choices exclude inactive and foreign rows but keep linked
   const r=await get(h,ids.admin,'https://fixture.invalid/?includeAssignments=true');
   expect(r.status).toBe(200);
   expect(r.data.assignmentProjects).toEqual([expect.objectContaining({id:projectId,companyId})]);
-  expect(r.data.participants.find(p=>p.id==='d1')).toMatchObject({companyName:'가 기업',officialCompanyName:'비활성 고객사',projectId:inactive,projectName:'합성 프로젝트'});
+  expect(r.data.participants.find(p=>p.id==='d1')).toMatchObject({officialCompanyName:'비활성 고객사',projectId:inactive,projectName:'합성 프로젝트'});
 });
 
 test('classification endpoint forwards both expected values, rejects invalid shape and preserves conflict mapping',async()=>{
@@ -62,7 +64,7 @@ test('classification endpoint forwards both expected values, rejects invalid sha
   code=null;expect((await issue({...b,companyId:null,projectId:null,expectedCompanyId:companyId,expectedProjectId:projectId})).status).toBe(200);
 });
 
-test('extended directory includes anonymous submissions by organization and keeps input company separate',async()=>{
+test('extended directory includes anonymous submissions by organization and keeps matching input company out of the directory',async()=>{
   const h=seed(),t=h.state.tables;
   const participant=t.participants.find(p=>p.id==='d3');
   participant.counselor_user_id=null;
@@ -70,11 +72,11 @@ test('extended directory includes anonymous submissions by organization and keep
   t.client_companies.push({id:companyId,name:'나 기업',status:'active',organization_id:ids.org});
   const r=await get(h,ids.admin,'https://fixture.invalid/?includeAssignments=true');
   expect(r.status).toBe(200);
-  expect(r.data.participants.find(p=>p.id==='d3')).toMatchObject({loginId:null,companyName:'나 기업',companyId:null,officialCompanyName:null,assignment:'unassigned',submittedAt:'2026-11-23T00:00:00Z',reportAvailable:true});
+  expect(r.data.participants.find(p=>p.id==='d3')).toMatchObject({loginId:null,companyId:null,officialCompanyName:null,assignment:'unassigned',submittedAt:'2026-11-23T00:00:00Z',reportAvailable:true});
   expect(r.data.assignmentCompanies).toEqual([{id:companyId,name:'나 기업'}]);
 });
 
-test('official totals group by ID and count distinct counselors while retaining input-company counts',async()=>{
+test('official totals group by ID and count distinct counselors without exposing input-company counts',async()=>{
   const h=seed(),t=h.state.tables,other='30000000-0000-4000-8000-000000000002';
   t.client_companies.push({id:companyId,name:'동일 고객사',status:'active',organization_id:ids.org},
     {id:other,name:'동일 고객사',status:'inactive',organization_id:ids.org});
@@ -83,7 +85,7 @@ test('official totals group by ID and count distinct counselors while retaining 
   const getTotals=async()=>{
     const r=await get(h,ids.admin,url);
     expect(r.status).toBe(200);
-    expect(r.data.companies).toEqual([{name:'가 기업',total:2,counselors:2},{name:'나 기업',total:2,counselors:1},{name:null,total:1,counselors:0}]);
+    expect(r.data).not.toHaveProperty('companies');
     return r.data.officialCompanies;
   };
   expect(await getTotals()).toEqual([
@@ -116,13 +118,13 @@ test('assignment endpoint authenticates, derives organization, and maps RPC erro
 
 test('company directory isolates IDs, official names and actual counselors with no name-only links',async()=>{
   const h=seed(),a='30000000-0000-4000-8000-000000000001',b='30000000-0000-4000-8000-000000000002',empty='30000000-0000-4000-8000-000000000003';
-  h.state.tables.client_companies.push(...[a,b,empty].map(id=>({id,organization_id:ids.org,name:'공식 고객사'})));
+  h.state.tables.client_companies.push(...[a,b,empty].map(id=>({id,organization_id:ids.org,name:'고객사'})));
   for(const p of h.state.tables.participants)p.company_id=['d1','d4','d5','x1'].includes(p.id)?a:p.id==='d2'?b:null;
   h.state.tables.participants.find(p=>p.id==='d1').company_name='잘못된 기업명';
   const url=id=>'https://fixture.invalid/?companyId='+id;
   const r=await get(h,ids.admin,url(a));expect(r.status).toBe(200);
-  expect(r.data).toMatchObject({scope:'company',companyId:a,companyName:'공식 고객사',totals:{participants:3,counselors:1,unassigned:1,unknownCounselor:1}});
-  expect(r.data.participants.map(p=>p.id).sort()).toEqual(['d1','d4','d5']);expect(r.data.participants.every(p=>p.companyName==='공식 고객사')).toBe(true);
+  expect(r.data).toMatchObject({scope:'company',companyId:a,companyName:'고객사',totals:{participants:3,counselors:1,unassigned:1,unknownCounselor:1}});
+  expect(r.data.participants.map(p=>p.id).sort()).toEqual(['d1','d4','d5']);expect(r.data.participants.every(p=>p.companyId===a&&p.officialCompanyName==='고객사')).toBe(true);
   expect(r.data.counselors.map(c=>c.id)).toEqual([ids.counselor]);expect(JSON.stringify(r.data)).not.toContain(ids.other);
   expect((await get(h,ids.admin,url(b))).data.participants.map(p=>p.id)).toEqual(['d2']);
   expect((await get(h,ids.admin,url(empty))).data).toMatchObject({totals:{participants:0,counselors:0},participants:[],counselors:[]});
@@ -135,18 +137,18 @@ test('company directory isolates IDs, official names and actual counselors with 
 });
 
 test('1·4·5·6 admin gets scoped counselors, companies and participants with server counts',async()=>{
-  const h=seed(),r=await get(h,ids.admin);
+  const h=seed({linked:true}),r=await get(h,ids.admin);
   expect(r.status).toBe(200);expect(r.headers.get('cache-control')).toBe('no-store');
   expect(r.data.organizationName).toBe('테스트 기업');
   expect(r.data.totals).toEqual({participants:5,counselors:2,unassigned:1,unknownCounselor:1});
   expect(r.data.counselors).toEqual([{id:C2,name:'김상담',loginId:'counsel02',assigned:1},{id:ids.counselor,name:'상담사',loginId:'consult01',assigned:2}]);
-  expect(r.data.companies).toEqual([{name:'가 기업',total:2,counselors:2},{name:'나 기업',total:2,counselors:1},{name:null,total:1,counselors:0}]);
+  expect(r.data.officialCompanies).toEqual([{id:A,name:'가 기업',total:2,counselors:2},{id:B,name:'나 기업',total:2,counselors:1},{id:null,name:null,total:1,counselors:0}]);
   expect(r.data.participants).toEqual([
-    {id:'d1',name:'참여-d1',loginId:'part0001',companyName:'가 기업',counselorId:ids.counselor,assignment:'assigned',preStatus:'submitted'},
-    {id:'d2',name:'참여-d2',loginId:'part0002',companyName:'가 기업',counselorId:C2,assignment:'assigned',preStatus:'draft'},
-    {id:'d3',name:'참여-d3',loginId:null,companyName:'나 기업',counselorId:ids.counselor,assignment:'assigned',preStatus:'notStarted'},
-    {id:'d5',name:'참여-d5',loginId:'part0005',companyName:'나 기업',counselorId:null,assignment:'unknown',preStatus:'submitted'},
-    {id:'d4',name:'참여-d4',loginId:'part0004',companyName:null,counselorId:null,assignment:'unassigned',preStatus:'notStarted'}]);
+    {id:'d1',name:'참여-d1',loginId:'part0001',companyId:A,officialCompanyName:'가 기업',counselorId:ids.counselor,assignment:'assigned',preStatus:'submitted'},
+    {id:'d2',name:'참여-d2',loginId:'part0002',companyId:A,officialCompanyName:'가 기업',counselorId:C2,assignment:'assigned',preStatus:'draft'},
+    {id:'d3',name:'참여-d3',loginId:null,companyId:B,officialCompanyName:'나 기업',counselorId:ids.counselor,assignment:'assigned',preStatus:'notStarted'},
+    {id:'d5',name:'참여-d5',loginId:'part0005',companyId:B,officialCompanyName:'나 기업',counselorId:null,assignment:'unknown',preStatus:'submitted'},
+    {id:'d4',name:'참여-d4',loginId:'part0004',companyId:null,officialCompanyName:null,counselorId:null,assignment:'unassigned',preStatus:'notStarted'}]);
 });
 
 test('3 another organization, its counselor and personal details never appear in the response or the reads',async()=>{
@@ -156,7 +158,7 @@ test('3 another organization, its counselor and personal details never appear in
   for(const read of reads.filter(x=>['participants','user_profiles'].includes(x.table)))
     expect(read.filters.some(([k,v,op])=>k==='organization_id'&&v===ids.org&&op==='eq')).toBe(true);
   const columns=table=>new Set(h.state.reads.filter(x=>x.table===table).flatMap(x=>x.columns.split(',')));
-  expect([...columns('participants')].sort()).toEqual(['auth_user_id','company_name','counselor_user_id','display_name','id']);
+  expect([...columns('participants')].sort()).toEqual(['auth_user_id','company_id','counselor_user_id','display_name','id']);
   expect([...columns('server_login_lookup')].sort()).toEqual(['login_id','user_id']);
   expect([...columns('assessments')].sort()).toEqual(['id','participant_id','status']);
   // Login lookups are limited to this organization's counselors and participants.
@@ -180,13 +182,13 @@ test('7 an empty organization returns empty lists and zero counts',async()=>{
   t.user_profiles.splice(0,t.user_profiles.length,...t.user_profiles.filter(p=>p.role==='admin'||p.organization_id!==ids.org));
   const r=await get(h,ids.admin);
   expect(r.status).toBe(200);
-  expect(r.data).toMatchObject({totals:{participants:0,counselors:0,unassigned:0,unknownCounselor:0},counselors:[],companies:[],participants:[]});
+  expect(r.data).toMatchObject({totals:{participants:0,counselors:0,unassigned:0,unknownCounselor:0},counselors:[],officialCompanies:[],participants:[]});
 });
 
 test('9 company and pre-assessment counts agree with the progress API',async()=>{
-  const h=seed(),d=(await get(h,ids.admin)).data,p=(await h.call(h.progress.handleAdminProgress,ids.admin)).data;
+  const h=seed({linked:true}),d=(await get(h,ids.admin)).data,p=(await h.call(h.progress.handleAdminProgress,ids.admin)).data;
   expect(d.totals.participants).toBe(p.total);
-  expect(d.companies.map(c=>[c.name,c.total])).toEqual(p.companies.map(c=>[c.name,c.total]));
+  expect(d.officialCompanies.map(c=>[c.name,c.total])).toEqual(p.officialCompanies.map(c=>[c.name,c.total]));
   for(const state of ['notStarted','draft','submitted'])expect(d.participants.filter(x=>x.preStatus===state).length).toBe(p.pre[state]);
 });
 
@@ -208,17 +210,17 @@ test('paged reads, failed reads and a missing organization row fail closed',asyn
 
 test('directory response check rejects lists and counts that disagree',async()=>{
   const {validDirectory,filterParticipants}=await import('../../src/live/admin-directory-view.js');
-  const h=seed(),ok=(await get(h,ids.admin)).data;
+  const h=seed({linked:true}),ok=(await get(h,ids.admin)).data;
   expect(validDirectory(ok)).toBe(true);
-  const changes=[d=>{d.totals.participants=6},d=>{d.totals.unassigned=0},d=>{d.counselors[0].assigned=5},d=>{d.companies[0].total=3},d=>{d.participants.pop()},
-    d=>{d.participants[0].counselorId='someone-else'},d=>{d.participants[0].preStatus='archived'},d=>{d.companies[1].name='가 기업'},d=>{d.scope='all'},d=>{d.participants[4].counselorId=C2}];
+  const changes=[d=>{d.totals.participants=6},d=>{d.totals.unassigned=0},d=>{d.counselors[0].assigned=5},d=>{d.officialCompanies[0].total=3},d=>{d.participants.pop()},
+    d=>{d.participants[0].counselorId='someone-else'},d=>{d.participants[0].preStatus='archived'},d=>{d.officialCompanies[1].name='가 기업'},d=>{d.scope='all'},d=>{d.participants[4].counselorId=C2}];
   for(const change of changes){const d=structuredClone(ok);change(d);expect(validDirectory(d)).toBe(false)}
-  expect(filterParticipants(ok,{company:'1'}).map(p=>p.name)).toEqual(['참여-d3','참여-d5']);
+  expect(filterParticipants(ok,{company:B}).map(p=>p.name)).toEqual(['참여-d3','참여-d5']);
   expect(filterParticipants(ok,{counselor:'unassigned'}).map(p=>p.name)).toEqual(['참여-d4']);
   expect(filterParticipants(ok,{counselor:ids.counselor,status:'submitted'}).map(p=>p.name)).toEqual(['참여-d1']);
-  expect(filterParticipants(ok,{company:'2'}).map(p=>p.name)).toEqual(['참여-d4']);
-  expect(filterParticipants(ok,{work:'unclassified'})).toEqual([]);
-  expect(filterParticipants(ok,{work:'complete'})).toEqual([]);
+  expect(filterParticipants(ok,{company:'unclassified'}).map(p=>p.name)).toEqual(['참여-d4']);
+  expect(filterParticipants(ok,{work:'unclassified'}).map(p=>p.id)).toEqual(['d4']);
+  expect(filterParticipants(ok,{work:'complete'}).map(p=>p.id)).toEqual(['d1','d2','d3']);
   expect(filterParticipants(ok,{work:'pending'}).map(p=>p.id)).toEqual(['d4']);
 });
 
@@ -260,7 +262,7 @@ test.describe('admin screen',()=>{
 
   function dashboardFixture(){
     const h=seed(),t=h.state.tables;
-    t.client_companies.push({id:companyId,name:'공식 고객사',status:'active',organization_id:ids.org});
+    t.client_companies.push({id:companyId,name:'고객사',status:'active',organization_id:ids.org});
     t.participants.find(p=>p.id==='d1').company_id=companyId;
     t.participants.find(p=>p.id==='d2').company_id=companyId;
     t.assessments.find(a=>a.id==='a-d1').submitted_at='2026-11-23T01:00:00Z';
@@ -273,21 +275,21 @@ test.describe('admin screen',()=>{
   test('dashboard uses the verified directory once, deduplicates work and opens the selected row',async({page})=>{
     const calls=await open(page,dashboardFixture());await login(page,'admin01',null);
     await expect(dashboard(page)).toBeVisible();
-    await expect(page.getByRole('navigation',{name:'운영 업무'}).getByRole('link')).toHaveText(['운영 대시보드','내담자 관리','고객사 관리','상담사 관리','진단 링크 관리']);
+    await expect(page.getByRole('navigation',{name:'운영 업무'}).getByRole('link')).toHaveText(['운영 대시보드','진단 결과 관리','고객사·프로젝트 관리','상담사 관리','진단 링크 관리']);
     await expect(page.getByRole('navigation',{name:'통계 및 분석'}).getByRole('link')).toHaveText(['진단 진행 현황','통합 분석보고서']);
     for(const [key,value] of [['participants','5'],['submitted','3'],['unclassified','3'],['unassigned','2']]){
       await expect(dashboardKpi(page,key)).toHaveText(value);
     }
     const work=dashboard(page).locator('[data-admin-work-row]');
     await expect(work.locator('td:first-child')).toHaveText(['참여-d3','참여-d5','참여-d4']);
-    await expect(work.nth(0).locator('td:nth-child(3) time')).toHaveAttribute('datetime','2026-11-24T02:00:00Z');
-    await expect(work.nth(1).locator('td:nth-child(5)')).toHaveText('담당 확인 필요');
-    await expect(work.nth(2).locator('td:nth-child(3)')).toHaveText('—');
+    await expect(work.nth(0).locator('td:nth-child(2) time')).toHaveAttribute('datetime','2026-11-24T02:00:00Z');
+    await expect(work.nth(1).locator('td:nth-child(4)')).toHaveText('담당 확인 필요');
+    await expect(work.nth(2).locator('td:nth-child(2)')).toHaveText('—');
     await dashboard(page).getByRole('button',{name:'내담자 목록',exact:true}).click();
     await page.locator('#dir-status').selectOption('draft');
     await page.getByRole('link',{name:'운영 대시보드',exact:true}).click();
-    await work.first().getByRole('button',{name:'내담자 관리',exact:true}).click();
-    await expect(page.getByRole('link',{name:'내담자 관리',exact:true})).toHaveAttribute('aria-current','page');
+    await work.first().getByRole('button',{name:'진단 결과 관리',exact:true}).click();
+    await expect(page.getByRole('link',{name:'진단 결과 관리',exact:true})).toHaveAttribute('aria-current','page');
     await expect(page.getByRole('dialog',{name:'참여-d3'})).toBeVisible();
     await expect(page.locator('#dir-status')).toHaveValue('all');
     await page.keyboard.press('Escape');
@@ -311,19 +313,19 @@ test.describe('admin screen',()=>{
     await expect(rows.first().locator('time')).toContainText('오전 11:00');
     await filter('name').fill('  aLeX  ');
     expect(await rowIds()).toEqual(['d3','d1']);
-    await filter('officialCompany').selectOption(companyId);
+    await filter('company').selectOption(companyId);
     expect(await rowIds()).toEqual(['d1']);
-    await filter('company').selectOption({label:'나 기업'});
+    await filter('work').selectOption('unclassified');
     await expect(rows).toHaveCount(0);
     await page.getByRole('button',{name:'조건 초기화'}).click();
     for(const [value,expected] of [['pending',['d3','d5','d4']],['unclassified',['d3','d5','d4']],['unassigned',['d3','d4']],['complete',['d1','d2']],['unknown',['d5']]]){
       await filter('work').selectOption(value);expect(await rowIds()).toEqual(expected);
     }
     await filter('work').selectOption('all');
-    for(const [id,company] of [['d3','나 기업'],['d1','가 기업']]){
+    for(const [id,company] of [['d3','미분류'],['d1','고객사']]){
       await page.locator(`[data-dir-participant="${id}"] [data-directory-manage]`).click();
       const panel=page.getByRole('dialog',{name:'Alex Kim'});
-      await expect(panel.locator('dd').first()).toHaveText(company);
+      await expect(panel.locator('dt').filter({hasText:'현재 고객사'}).locator('+ dd')).toHaveText(company);
       await expect(panel.locator('form').first()).toHaveAttribute('data-participant-id',id);
       await panel.getByRole('button',{name:'닫기'}).click();
     }
@@ -374,10 +376,10 @@ test.describe('admin screen',()=>{
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       if(width===1440||mobile)await page.screenshot({path:testInfo.outputPath(`dashboard-${width}.png`)});
       if(mobile)await toggle.click();
-      await page.getByRole('link',{name:'내담자 관리',exact:true}).click();
+      await page.getByRole('link',{name:'진단 결과 관리',exact:true}).click();
       const scroll=page.locator('#admin-directory .admin-table-scroll');
       const dimensions=await scroll.evaluate(el=>({client:el.clientWidth,table:el.scrollWidth,columns:[...el.querySelectorAll('tr')].map(r=>r.cells.length)}));
-      expect(dimensions.columns).toEqual([9,9,9,9,9,9]);
+      expect(dimensions.columns).toEqual([8,8,8,8,8,8]);
       const row=scroll.locator('[data-dir-participant]').first();
       const rowBox=await row.boundingBox();
       if(!mobile){expect(rowBox.height).toBeGreaterThanOrEqual(56);expect(rowBox.height).toBeLessThanOrEqual(72)}
@@ -408,8 +410,8 @@ test.describe('admin screen',()=>{
     const secondCompany='30000000-0000-4000-8000-000000000002';
     const p=t.participants.find(p=>p.id==='d3');
     p.id='40000000-0000-4000-8000-000000000003';p.counselor_user_id=null;p.company_id=null;
-    t.client_companies.push({id:companyId,name:'공식 고객사',organization_id:ids.org,status:'active'});
-    t.client_companies.push({id:secondCompany,name:'공식 고객사',organization_id:ids.org,status:'active'});
+    t.client_companies.push({id:companyId,name:'고객사',organization_id:ids.org,status:'active'});
+    t.client_companies.push({id:secondCompany,name:'고객사',organization_id:ids.org,status:'active'});
     t.client_projects.push(project(projectId));
     t.assessments.push({id:'a-d3',participant_id:p.id,phase:'pre',status:'submitted',submitted_at:'2026-11-23T00:00:00Z',answers:{},result:{}});
     const original=structuredClone(t.assessments);
@@ -436,7 +438,7 @@ test.describe('admin screen',()=>{
     await row.getByRole('button',{name:'관리',exact:true}).click();
     const panel=page.getByRole('dialog',{name:'참여-d3'});
     const companyOptions=panel.locator('[data-participant-assignment="classification"] select[name="company"] option');
-    await expect(companyOptions).toHaveText(['미분류','공식 고객사 (00000001)','공식 고객사 (00000002)']);
+    await expect(companyOptions).toHaveText(['미분류','고객사 (00000001)','고객사 (00000002)']);
     for(const [kind,id,button] of [['counselor',ids.counselor,'상담사 저장'],['company',companyId,'분류 저장'],['company',companyId,'분류 저장'],['company',secondCompany,'분류 저장'],['counselor',C2,'상담사 저장'],['counselor','','상담사 저장'],['company','','분류 저장']]){
       const classification=kind==='company';
       const form=panel.locator('[data-participant-assignment="'+(classification?'classification':kind)+'"]');
@@ -459,7 +461,7 @@ test.describe('admin screen',()=>{
         if(classification){
           const totals=page.locator('[data-dir-companies] tbody tr');
           await expect(totals.filter({hasText:'미분류'}).locator('td').nth(1)).toHaveText(id?'4':'5');
-          await expect(totals.filter({hasText:'공식 고객사'})).toHaveCount(id?1:0);
+          await expect(totals.filter({hasText:'고객사'})).toHaveCount(id?1:0);
         }
       }
       if(!retry&&kind==='company'&&id===companyId){
@@ -473,10 +475,10 @@ test.describe('admin screen',()=>{
     await panel.getByRole('button',{name:'닫기'}).click();await page.getByRole('link',{name:'운영 대시보드',exact:true}).click();
     await expect(dashboardKpi(page,'unclassified')).toHaveText('5');
     await expect(dashboardKpi(page,'unassigned')).toHaveText('2');
-    await page.getByRole('link',{name:'내담자 관리',exact:true}).click();
+    await page.getByRole('link',{name:'진단 결과 관리',exact:true}).click();
     await page.locator('[data-directory-filter="project"]').selectOption(projectId);
     await expect(row).toHaveCount(0);
-    await page.locator('[data-directory-filter="officialCompany"]').selectOption(secondCompany);
+    await page.locator('[data-directory-filter="company"]').selectOption(secondCompany);
     await expect(page.locator('[data-directory-filter="project"]')).toHaveValue('all');
     await page.locator('[data-directory-reset]').click();
     await page.locator('[data-directory-filter="project"]').selectOption('unclassified');
@@ -490,37 +492,37 @@ test.describe('admin screen',()=>{
     await expect(kpi(page,'unassigned')).toHaveText('1');await expect(kpi(page,'unknown')).toHaveText('1');
     await expect(page.locator('#admin-progress [data-kpi="total"] b')).toHaveText('5');
     await expect(page.locator('[data-dir-scope]')).toContainText('운영 조직: 테스트 기업');
-    const counselors=page.locator('[data-dir-counselors] tbody tr');
+    // REQ-UX-01: the company/counselor status tables now live on the operations dashboard, not in 진단 결과 관리.
+    await expect(page.locator('#admin-directory [data-dir-companies],#admin-directory [data-dir-counselors]')).toHaveCount(0);
+    await page.getByRole('link',{name:'운영 대시보드',exact:true}).click();
+    const counselors=page.locator('#admin-dashboard [data-dir-counselors] tbody tr');
     await expect(counselors).toHaveCount(4);
     await expect(counselors.nth(0)).toHaveText(/김상담\s*counsel02\s*1/);await expect(counselors.nth(1)).toHaveText(/상담사\s*consult01\s*2/);
     await expect(counselors.nth(2)).toHaveText(/담당 상담사 미배정\s*-\s*1/);await expect(counselors.nth(3)).toHaveText(/담당 확인 필요\s*-\s*1/);
-    await expect(page.getByRole('heading',{name:'공식 고객사 현황'})).toBeVisible();
+    await expect(page.locator('#admin-dashboard').getByRole('heading',{name:'고객사 현황'})).toBeVisible();
     await expect(page.locator('[data-dir-companies] tbody tr')).toHaveText([/미분류\s*5\s*2/]);
+    await page.getByRole('link',{name:'진단 결과 관리',exact:true}).click();
     const rows=page.locator('[data-dir-participants] tbody tr[data-dir-participant]');
     await expect(rows).toHaveCount(5);
     const unknown=rows.filter({hasText:'참여-d5'}),unassigned=rows.filter({hasText:'참여-d4'});
-    await expect(unknown).toHaveText(/참여-d5\s*나 기업\s*미분류\s*미분류\s*담당 확인 필요\s*제출 완료/);
-    await expect(unassigned).toHaveText(/참여-d4\s*소속기업 미지정\s*미분류\s*미분류\s*미배정\s*미시작/);
+    await expect(unknown).toHaveText(/참여-d5\s*미분류\s*미분류\s*담당 확인 필요\s*제출 완료/);
+    await expect(unassigned).toHaveText(/참여-d4\s*미분류\s*미분류\s*미배정\s*미시작/);
     await expect(unknown).not.toContainText('part0005');
     await expect(unassigned).not.toContainText('part0004');
-    await page.locator('#dir-company').selectOption({label:'가 기업'});await expect(rows).toHaveCount(2);
+    await page.locator('#dir-company').selectOption('unclassified');await expect(rows).toHaveCount(5);
     await page.locator('#dir-status').selectOption('draft');await expect(rows).toHaveCount(1);await expect(rows.first()).toContainText('참여-d2');
     await page.locator('#dir-company').selectOption('all');await page.locator('#dir-status').selectOption('all');
     await page.locator('#dir-counselor').selectOption('unassigned');await expect(rows).toHaveCount(1);await expect(rows.first()).toContainText('참여-d4');
     await expect(page.locator('[data-dir-count]')).toHaveText('조건에 맞는 내담자 1명 / 등록 내담자 5명');
     const text=await page.locator('#admin-directory').innerText();
     for(const hidden of ['비밀 기업','other001','01099998888','응답원문'])expect(text).not.toContain(hidden);
-    // URL setting and directory refresh remain available through separate menus.
-    await page.locator('a[href="#admin-assessment-url"]').click();
-    await page.getByLabel('진단 접속 주소 (HTTPS)').fill('https://example.invalid/assessment');
-    await page.getByRole('button',{name:'주소 저장'}).click();await expect(page.getByText('진단 접속 주소를 저장했습니다.')).toBeVisible();
-    await page.getByLabel('진단 접속 주소 (HTTPS)').fill('https://example.invalid/unsaved');
+    // The account-based URL settings are hidden (REQ-UX-02); directory refresh keeps the chosen filters.
+    await page.locator('a[href="#admin-assessment-url"]').click();await expect(page.locator('#assessment-url')).toHaveCount(0);
     await page.locator('a[href="#admin-directory"]').click();
     await page.getByRole('button',{name:'관리 목록 다시 불러오기'}).click();
     await expect(kpi(page,'participants')).toHaveText('5');
     await expect(page.locator('#dir-counselor')).toHaveValue('unassigned');
     await page.locator('#dir-counselor').selectOption(ids.counselor);await expect(rows).toHaveCount(2);
-    await page.locator('a[href="#admin-assessment-url"]').click();await expect(page.getByLabel('진단 접속 주소 (HTTPS)')).toHaveValue('https://example.invalid/unsaved');
     expect(errors).toEqual([]);
   });
 
@@ -590,7 +592,7 @@ test.describe('admin screen',()=>{
     await expect(page.locator('#admin-directory-status')).toHaveText('운영 관리 목록을 조회할 권한이 없습니다.');
     await expect(page.locator('#admin-directory [data-dir-kpi]')).toHaveCount(0);
     await expect(page.locator('#admin-progress [data-kpi="total"] b')).toHaveText('5');
-    await page.locator('a[href="#admin-assessment-url"]').click();await expect(page.getByRole('button',{name:'주소 저장'})).toBeVisible();
+    await page.locator('a[href="#admin-assessment-url"]').click();await expect(page.getByRole('heading',{name:'진단 링크 관리'})).toBeVisible();await expect(page.locator('#assessment-url')).toHaveCount(0);await expect(page.getByRole('button',{name:'주소 저장'})).toHaveCount(0);
   });
 
   test('counselor screen does not call the admin directory',async({page})=>{

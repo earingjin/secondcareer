@@ -7,9 +7,9 @@ STEP 4 구현·테스트 환경 검증의 기준 문서다. DB 객체는 [databa
 아래는 모두 사용자·ChatGPT 전달 결과와 검증 스크립트 출력에 근거하며, 이 문서 작업이 DB·배포 환경을 재조회하지 않았다.
 
 - **적용·배포(테스트 환경, 합성 데이터):** `b01-post-identity-link.sql`이 적용됐고 읽기 전용 대조에서 함수 4종 본문 MD5, 제한 정책 2종, 테이블 4종 RLS, 활성화 차단 제약 유지, 활성 사후 링크 0건이 일치했다. service_role 과다 권한은 b01에 회수를 반영했고 4종 최소 권한 재검증을 통과했다. Edge 4종(`secondcareer-public-post` v1 `verify_jwt=false`, `secondcareer-admin-post-compare` v1 `true`, `secondcareer-assessment` v21 `false`, `secondcareer-admin-directory` v13 `false`)이 배포됐고 파일 50개의 Git blob SHA-1이 저장소와 일치한다.
-- **실제 환경 검증(테스트 전용 사후 링크 1개를 한 번 활성화):** 매칭·임시저장·제출 통과, DB 대조로 저장 상태 일치(사후 제출 2·임시저장 1, 중복 없음). 관리자 6/6(비교 값이 제출값·계산 도우미와 일치, 개인정보 없음, 목록은 제출 상태만). 상담사 11/11(비교 요청 거부, 목록에 사후 답안·만족도·링크 관리 데이터 없음, Data API의 사후 응답·이력·링크 세션·요청·이벤트·한도 테이블 읽기 차단, 대조군 사전 응답 테이블도 403). 서비스 결함은 없었고 실패 5건은 검증 스크립트의 세션별 버전 처리 결함이어서 스크립트를 고쳤다. 상담사 계정의 `PASSWORD_CHANGE_REQUIRED`는 정책 동작이며 비밀번호 변경 후 재실행해 통과했다.
+- **실제 환경 검증(테스트 전용 사후 링크 1개를 한 번 활성화):** 매칭·임시저장·제출 통과, DB 대조로 저장 상태 일치(사후 제출 2·임시저장 1, 중복 없음). 관리자 6/6(비교 값이 제출값·계산 도우미와 일치, 개인정보 없음, 목록은 제출 상태만). 상담사 11/11(비교 요청 거부, 목록에 사후 답안·만족도·링크 관리 데이터 없음, Data API의 사후 응답·이력·링크 세션·요청·이벤트·한도 테이블 읽기 차단, 대조군 사전 응답 테이블도 403). 서비스 결함 없음(실패 5건은 검증 스크립트의 세션별 버전 처리 결함으로 수정). 상담사 `PASSWORD_CHANGE_REQUIRED`는 정책 동작이며 비밀번호 변경 후 재실행해 통과했다.
 - **복원:** 활성 사후 링크 0건, 테스트 전용 제약 제거와 원래 제약 복원, 테스트 링크 만료일 NULL, 프로젝트 active, 참여자 16·사전 submitted 16 보존. 시크릿 2종 복원은 **미확인**이다.
-- **운영:** 사후 링크는 비활성이고 활성화 차단 제약을 유지한다. 운영용 활성화는 별도 승인이다. STEP 4는 2026-12-15 사용자 승인으로 조건부 종료됐으며 아래 미검증 항목은 STEP 7 필수 검증이다.
+- **운영:** 활성화 보류는 2026-12-17 해제 결정으로 풀렸다. 사후 링크 활성화는 DB 제약 제거(`b02-post-link-activation.sql`, 미적용)와 서버 준비 상태(환경변수) 확인 뒤 링크별로 관리자 화면에서 수행한다. STEP 4는 2026-12-15 사용자 승인으로 조건부 종료됐으며 아래 미검증 항목은 STEP 7 필수 검증이다.
 
 ## 정책 (확정, `decisions.md` 2026-12-14)
 
@@ -67,7 +67,7 @@ STEP 4 구현·테스트 환경 검증의 기준 문서다. DB 객체는 [databa
 - 대상 활성: 링크 대상과 참여자 현재 소속의 고객사·프로젝트가 활성이어야 한다(`secondcareer_post_targets_active`, `for share`). 매칭·읽기·저장·제출마다 확인하며 비활성이면 접근만 막고 초안은 보존한다.
 - 재매칭·인계(사용자 확정, 2026-12-14): 같은 정보로 다시 매칭하면 최신 임시저장을 이어서 돌려준다. 같은 참여자의 이전 초안 세션은 즉시 끊고 인계를 이력에 남기며 다른 세션의 늦은 저장은 거부된다. `read`는 세션 기준(`seen_at`)을 최신 서버 초안으로 맞추고, 충돌 뒤에는 사용자가 "저장된 응답 불러오기"나 "이 화면의 응답 유지"를 고른 다음에만 저장된다.
 - 감사: 로그인 없는 경로는 행위자 계정이 없어 `assessment_history`를 재사용하지 않고 `post_link_events`가 매칭(이전 초안 유무·끊은 세션 수)·저장·제출(응답 SHA-256)을 같은 트랜잭션에 남긴다. 이름·연락처·응답 원문은 없다. 보관·삭제 기간은 미확정이며 정리 함수 `secondcareer_post_link_cleanup_v1(days>=7)`는 제안만 있고 일정이 없다.
-- 활성화 차단: b01은 DB 제약 `public_intake_links_post_disabled`를 풀지 않는다. 풀기는 파일 끝 "활성화 단계"(별도 승인) 주석이며 Edge 관리자 함수도 활성화를 거부한다.
+- 활성화 차단: b01은 DB 제약 `public_intake_links_post_disabled`를 풀지 않는다(변경 없음). 제약 제거는 별도 파일 `b02-post-link-activation.sql`(복구 `b02-post-link-activation.rollback.sql`)이며 아직 적용하지 않았다. Edge 관리자 함수는 서버 준비 상태가 확인될 때만 활성화를 허용한다(`POST_NOT_CONFIGURED`).
 
 ## 권한 변경 요약
 
@@ -81,9 +81,9 @@ STEP 4 구현·테스트 환경 검증의 기준 문서다. DB 객체는 [databa
 ## 적용·활성화 절차
 
 1. b01 사전 점검(`supabase/checks/readonly-catalog-check.sql`로 `assessments` 유일 제약, `assessment_history.actor_user_id` 등 전제 확인) 후 적용. **(테스트 환경 완료)**
-2. `SECONDCAREER_POST_LINK_ENABLED`·`SECONDCAREER_POST_MATCH_PEPPER` 설정과 Edge 4종·같은 프런트 빌드 배포. **(Edge 4종 테스트 환경 배포 완료, 시크릿은 검증 뒤 복원)** 신규 2종 Edge는 `../secondcareer-assessment/shared/*`를 상대 경로로 가져오므로 CLI 번들 배포를 쓰거나 파일 단위 업로드 시 그 폴더를 포함한다.
+2. `SECONDCAREER_POST_LINK_ENABLED`·`SECONDCAREER_POST_MATCH_PEPPER` 설정과 Edge 4종·같은 프런트 빌드 배포. **(Edge 4종 테스트 환경 배포 완료, 시크릿은 검증 뒤 복원)** (번들 배포 유의는 "구성" 참조)
 3. 합성 데이터 검증(아래). **(일부 완료, 잔여는 STEP 7)**
-4. 운영용 활성화는 별도 승인이다. 순서는 b01 파일 끝 주석(DB 제약 해제 → Edge 관리자 함수의 `POST_LINK_DISABLED` 거부 해제 → 환경변수 설정)이며 그 파일에는 실행 문장이 없다. 관리자 링크 API는 지금도 사후 링크를 비활성으로만 만든다. 복구 시 제약은 활성 사후 링크가 없을 때만 다시 추가한다.
+4. 운영용 활성화 순서(사용자·ChatGPT 수행): ① Edge `secondcareer-admin-public-intake-links` 새 버전 배포 → ② `b02-post-link-activation.sql` 적용(제약만 제거, 데이터 변경 없음) → ③ 프런트 빌드 배포 → ④ 환경변수 `SECONDCAREER_POST_LINK_ENABLED=true`·`SECONDCAREER_POST_MATCH_PEPPER` 설정 → ⑤ 관리자 화면에서 링크별 활성화. 관리자 링크 API는 사후 링크도 비활성으로만 만들고 기존 링크를 일괄 활성화하지 않는다. 복구는 활성 사후 링크를 모두 비활성화한 뒤 `b02-post-link-activation.rollback.sql`로 제약을 다시 추가한다.
 
 복구: 새 함수·테이블·정책을 제거하고 `secondcareer-assessment`·`admin-directory` 이전 버전을 재배포한다(배포 전 원본은 assessment 진입 파일 `fbcd78b`, 나머지·admin-directory v12 `5250bcb`와 일치 확인). 사후 응답 행은 보존한다.
 

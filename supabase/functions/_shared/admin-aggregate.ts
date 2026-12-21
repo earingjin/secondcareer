@@ -1,4 +1,4 @@
-import {loadAnalysisTargets, type AnalysisFilters, type ComparisonAxis} from './admin-analysis-targets.ts';
+import {idSetDigest, loadAnalysisTargets, type AnalysisFilters, type ComparisonAxis} from './admin-analysis-targets.ts';
 import type {TrendGranularity} from './admin-analysis-periods.ts';
 import {AREAS, FACTORS} from '../secondcareer-assessment/js/01-areas.js';
 import {AREA_COUNT, ITEMS_PER_AREA, RAW_MAX, SCALE_MIN, SCALE_MAX} from '../secondcareer-assessment/js/02-eval-config.js';
@@ -220,11 +220,11 @@ export function feedbackAnalysis(pairs: Pair[]) {
 }
 
 export async function loadAggregateReport(admin: any, organizationId: string, {
-  company, companyId, filters, comparisonAxis, trendGranularity,
-}: {company?: string | null; companyId?: string | null; filters?: AnalysisFilters;
+  companyId, filters, comparisonAxis, trendGranularity,
+}: {companyId?: string | null; filters?: AnalysisFilters;
   comparisonAxis?: ComparisonAxis; trendGranularity?: TrendGranularity} = {}) {
-  const {companies, ids, pre, post, appliedFilters, comparison, trend} = await loadAnalysisTargets(admin, organizationId, {
-    company, companyId, filters, includeLegacyCompanies: filters === undefined,
+  const {ids, pre, post, appliedFilters, comparison, trend} = await loadAnalysisTargets(admin, organizationId, {
+    companyId, filters,
     preColumns: PRE_COLUMNS, postColumns: POST_COLUMNS, comparisonAxis, trendGranularity,
   });
   // Every report unit applies the same populations and nine calculations to its own participant IDs.
@@ -244,7 +244,7 @@ export async function loadAggregateReport(admin: any, organizationId: string, {
     return {...report, status, targetCount:memberIds.length};
   }
 
-  return {companies, appliedFilters, targetCount:ids.length, report:summarize(ids),
+  return {appliedFilters, targetCount:ids.length, targetDigest:await idSetDigest(ids), report:summarize(ids),
     comparison:comparison && {...comparison, groups:comparison.groups.map(({ids, ...group}) => ({...group, ...summarizeBreakdown(ids)}))},
     trend:trend && {...trend, buckets:trend.buckets.map(({ids, ...bucket}) => ({...bucket, ...summarizeBreakdown(ids)}))},
   };

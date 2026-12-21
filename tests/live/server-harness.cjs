@@ -10,9 +10,11 @@ function harness(){
   const loginIds={[ids.counselor]:'consult01',[ids.admin]:'admin01',[ids.participant]:'client01',[ids.other]:'other01'};
   const tables={user_profiles:profiles,organizations:[{id:ids.org,name:'테스트 기업'}],server_login_lookup:profiles.map(p=>({user_id:p.user_id,login_id:loginIds[p.user_id],internal_email:users[p.user_id].email})),participant_registration_requests:[],participants:[{id:'existing-participant',auth_user_id:ids.participant,counselor_user_id:ids.counselor,organization_id:ids.org,display_name:'기존참여자',company_name:'테스트기업'}],assessments:[],assessment_history:[]};
   // pageSize caps each read like the Data API row limit; reads/failReadsOf record and fail reads per table.
-  tables.counselor_registration_requests=[];tables.client_companies=[];tables.client_company_counselors=[];tables.company_manager_accounts=[];tables.company_manager_access=[];tables.company_manager_registration_requests=[];tables.participant_company_link_events=[];
-  tables.public_intake_links=[];tables.client_projects=[];tables.counselor_access_events=[];
-  const state={tables,users,sessions:[],created:[],updated:[],enabled:true,lifecycleEnabled:false,postEnabled:false,managerEnabled:false,pageSize:Infinity,reads:[],writes:[],failWritesOf:null,failReadsOf:null,failCreate:false,failComplete:false,failProfile:false,failUpdate:false,companyClock:0};
+  tables.counselor_registration_requests=[];tables.counselor_details=[];tables.client_companies=[];tables.client_company_counselors=[];tables.company_manager_accounts=[];tables.company_manager_access=[];tables.company_manager_registration_requests=[];tables.participant_company_link_events=[];
+  tables.public_intake_links=[];tables.client_projects=[];tables.counselor_access_events=[];tables.counselor_temp_passwords=[];tables.counselor_temp_password_events=[];
+  // 6-C6: intake/session rows read only for impact counts; manager deletion events (c06 SQL, modelled when managerDeleteApplied).
+  tables.public_intakes=[];tables.post_link_sessions=[];tables.company_manager_access_events=[];
+  const state={vaultVersion:'v1',vaultKeys:{V1:Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString('base64'),V2:Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString('base64')},tables,users,sessions:[],created:[],updated:[],enabled:true,lifecycleEnabled:false,postEnabled:false,managerEnabled:false,pageSize:Infinity,reads:[],writes:[],failWritesOf:null,failReadsOf:null,failCreate:false,failComplete:false,failProfile:false,failUpdate:false,companyClock:0};
   // A-05 model: user_profiles column defaults, and counselor tokens as Auth session JWTs
   // (session rows mirror auth.sessions id/user_id/created_at). Bare user-ID tokens passed to
   // call() are mapped to one long-lived session per counselor so existing tests keep working.
@@ -46,6 +48,8 @@ function harness(){
     async function run(single){
       if(name==='user_profiles'&&state.failProfile)return {error:{code:'QUERY_ERROR'},data:null};
       if(name==='user_profiles'&&update&&state.failProfileUpdate)return {error:{code:'QUERY_ERROR'},data:null};
+      if(name==='counselor_temp_passwords'&&state.tempTableMissing)return {error:{code:'PGRST205'},data:null};
+      if(name==='counselor_temp_passwords'&&state.failTempTableRead)return {error:{code:'QUERY_ERROR'},data:null};
       if(!tables[name])return {error:{code:'MISSING_TABLE'},data:null};
       if(name==='counselor_registration_requests'){
         if(insert){
@@ -54,11 +58,37 @@ function harness(){
           tables[name].push({...insert,status:'pending'});return {error:null};
         }
       }
+      if(name==='counselor_details'){
+        // Protocol model of the table: unique user_id, same-organization counselor FK, row limit, failure switches.
+        if(insert){
+          state.writes.push({table:name,operation:'insert'});
+          if(state.failDetailsWrite)return {error:{code:'QUERY_ERROR'},data:null};
+          if(tables[name].some(r=>r.user_id===insert.user_id))return {error:{code:'23505'},data:null};
+          if(!tables.user_profiles.some(p=>p.user_id===insert.user_id&&p.organization_id===insert.organization_id&&p.role==='counselor'))return {error:{code:'23503'},data:null};
+          tables[name].push({created_at:'2026-12-15T00:00:00Z',source_request_id:null,...insert});return {error:null,data:null};
+        }
+        if(update){
+          state.writes.push({table:name,operation:'update',update:{...update}});
+          if(state.failDetailsWrite)return {error:{code:'QUERY_ERROR'},data:null};
+          const rows=tables[name].filter(r=>filters.every(f=>match(r,f)));rows.forEach(r=>Object.assign(r,update));
+          return {error:null,data:rows.map(r=>({user_id:r.user_id}))};
+        }
+        state.reads.push({table:name,columns,filters:filters.map(f=>[...f])});
+        if(state.failReadsOf===name)return {error:{code:'QUERY_ERROR'},data:null};
+        let rows=tables[name].filter(r=>filters.every(f=>match(r,f)));
+        if(order)rows=[...rows].sort((a,b)=>a[order]<b[order]?-1:a[order]>b[order]?1:0);
+        if(range)rows=rows.slice(range[0],range[0]+Math.min(range[1]-range[0]+1,state.pageSize));else rows=rows.slice(0,Math.min(limit,state.pageSize));
+        const data=rows.map(r=>Object.fromEntries(columns.split(',').map(k=>[k,r[k]??null])));
+        return {error:null,data:single?(data[0]||null):data};
+      }
       if(name.startsWith('company_manager_')){
         const operation=insert?'insert':update?'update':deleting?'delete':'select';
         (operation==='select'?state.reads:state.writes).push({table:name,operation,columns,filters:filters.map(f=>[...f])});
         if(operation==='select'?state.failReadsOf===name:state.failWritesOf===name)return {data:null,error:{code:'QUERY_ERROR'}};
         let rows=tables[name].filter(r=>filters.every(f=>match(r,f)));
+        // c06 guards (modelled only when the SQL is "applied"): a deleted account keeps its status and gets no new access.
+        if(state.managerDeleteApplied&&update&&name==='company_manager_accounts'&&'status' in update&&rows.some(r=>r.status==='deleted'&&update.status!=='deleted'))return {data:null,error:{code:'22023',message:'MANAGER_DELETED'}};
+        if(state.managerDeleteApplied&&insert&&name==='company_manager_access'&&tables.company_manager_accounts.some(a=>a.organization_id===insert.organization_id&&a.user_id===insert.manager_user_id&&a.status==='deleted'))return {data:null,error:{code:'22023',message:'MANAGER_DELETED'}};
         if(insert){
           if(name==='company_manager_registration_requests'&&tables[name].some(r=>r.id===insert.id||r.login_id===insert.login_id||r.organization_id===insert.organization_id&&r.email.toLowerCase()===insert.email.toLowerCase()))return {error:{code:'23505'},data:null};
           if(name==='company_manager_access'){
@@ -166,6 +196,29 @@ function harness(){
       return {data:{user:users[id]},error:null};
     }
   }},async rpc(name,args){
+    // 6-C6 model of c06-company-manager-deletion.sql (same order of checks). Missing until managerDeleteApplied.
+    if(name==='secondcareer_delete_company_manager_v1'){
+      if(!state.managerDeleteApplied)return {data:null,error:{code:'PGRST202',message:'function not found'}};
+      const {p_actor,p_org,p_manager,p_expected_status,p_request}=args;
+      if(!p_actor||!p_org||!p_manager||!p_request||!['active','suspended'].includes(p_expected_status))return {data:null,error:{code:'22023',message:'INVALID_REQUEST'}};
+      (state.managerDeleteCalls??=[]).push(args);
+      if(state.failManagerDelete)return {data:null,error:{code:'QUERY_ERROR'}};
+      if(!tables.user_profiles.some(p=>p.user_id===p_actor&&p.organization_id===p_org&&p.role==='admin'))return {data:null,error:{code:'42501'}};
+      const target=tables.company_manager_accounts.find(a=>a.organization_id===p_org&&a.user_id===p_manager);
+      if(!target)return {data:null,error:{code:'42501'}};
+      const prior=tables.company_manager_access_events.find(e=>e.request_id===p_request);
+      if(prior){
+        if(prior.organization_id===p_org&&prior.actor_id===p_actor&&prior.manager_user_id===p_manager&&prior.before_status===p_expected_status)return {data:{requestId:p_request,managerId:p_manager,status:'deleted',changedAt:prior.changed_at},error:null};
+        return {data:null,error:{code:'40001',message:'REQUEST_CONFLICT'}};
+      }
+      if(target.status==='deleted')return {data:null,error:{code:'22023',message:'STATUS_TRANSITION_DENIED'}};
+      if(target.status!==p_expected_status)return {data:null,error:{code:'40001',message:'STATUS_CONFLICT'}};
+      const changed=new Date().toISOString();
+      tables.company_manager_access_events.push({request_id:p_request,organization_id:p_org,manager_user_id:p_manager,actor_id:p_actor,before_status:target.status,after_status:'deleted',changed_at:changed});
+      target.status='deleted';
+      if(state.loseManagerDeleteResponse){state.loseManagerDeleteResponse=false;return {data:null,error:{code:'RESPONSE_LOST'}}}
+      return {data:{requestId:p_request,managerId:p_manager,status:'deleted',changedAt:changed},error:null};
+    }
     // A-05 models. Status changes take the same order of checks as the SQL function.
     if(name==='secondcareer_counselor_session_v1'){
       (state.sessionChecks??=[]).push(args);
@@ -173,6 +226,30 @@ function harness(){
       const found=tables.user_profiles.find(p=>p.user_id===args.p_user&&p.role==='counselor'),p=found&&lifecycleOf(found);
       const s=state.sessions.find(s=>s.id===args.p_session&&s.user_id===args.p_user);
       return {data:!!(p&&p.counselor_status==='active'&&s&&(!p.counselor_sessions_revoked_at||Date.parse(s.created_at)>Date.parse(p.counselor_sessions_revoked_at))),error:null};
+    }
+    if(name==='secondcareer_update_counselor_profile_v1'){
+      // Model of c02-counselor-profile-update.sql: checks, compare and both writes are one step (the model of a transaction, not a PostgreSQL proof).
+      (state.profileCalls??=[]).push(args);
+      if(state.throwProfileRpc)throw Error('transport failure');
+      if(state.missingProfileRpc)return {data:null,error:{code:'PGRST202',message:'function not found'}};
+      if(state.failProfileRpc)return {data:null,error:{code:'QUERY_ERROR'}};
+      const {p_actor,p_org,p_counselor,p_name,p_phone,p_email,p_expected_name,p_expected_phone,p_expected_email}=args;
+      if(!p_actor||!p_org||!p_counselor||typeof p_name!=='string'||!p_name||p_name.length>100||p_name!==p_name.trim()||/[\u0000-\u001f\u007f]/.test(p_name)||typeof p_expected_name!=='string'||
+         (p_phone!==null&&!/^\+?[0-9]{8,15}$/.test(p_phone))||(p_email!==null&&(p_email.length>254||p_email!==p_email.toLowerCase()||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p_email))))return {data:null,error:{code:'22023'}};
+      if(!tables.user_profiles.some(p=>p.user_id===p_actor&&p.organization_id===p_org&&p.role==='admin'))return {data:null,error:{code:'42501'}};
+      const row=tables.user_profiles.find(p=>p.user_id===p_counselor&&p.organization_id===p_org&&p.role==='counselor');
+      if(!row)return {data:null,error:{code:'42501'}};
+      const t=lifecycleOf(row);if(t.counselor_status!=='active'&&t.counselor_status!=='suspended')return {data:null,error:{code:'55000'}};
+      const det=tables.counselor_details.find(d=>d.user_id===p_counselor&&d.organization_id===p_org);
+      const phone=det?.phone??null,mail=det?.contact_email??null;
+      if(row.display_name===p_name&&phone===p_phone&&mail===p_email)return {data:{counselorId:p_counselor,name:row.display_name,phone,email:mail,changed:false},error:null};
+      if(row.display_name!==p_expected_name||phone!==p_expected_phone||mail!==p_expected_email)return {data:null,error:{code:'40001'}};
+      state.writes.push({table:'profile-rpc',operation:'update'});
+      row.display_name=p_name;
+      if(det){det.phone=p_phone;det.contact_email=p_email}
+      else if(p_phone!==null||p_email!==null)tables.counselor_details.push({user_id:p_counselor,organization_id:p_org,phone:p_phone,contact_email:p_email,source_request_id:null,created_at:'2026-12-15T00:00:00Z'});
+      if(state.loseProfileResponse){state.loseProfileResponse=false;return {data:null,error:{code:'RESPONSE_LOST'}}}
+      return {data:{counselorId:p_counselor,name:p_name,phone:p_phone,email:p_email,changed:true},error:null};
     }
     if(name==='secondcareer_change_counselor_status_v1'){
       (state.statusCalls??=[]).push(args);
@@ -192,8 +269,77 @@ function harness(){
       const changed=new Date(Math.max(Date.now(),Date.parse(t.counselor_status_updated_at)+1)).toISOString();
       tables.counselor_access_events.push({request_id:p_request,organization_id:p_org,counselor_id:p_counselor,actor_id:p_actor,before_status:t.counselor_status,after_status:p_status,before_updated_at:p_expected,changed_at:changed});
       Object.assign(row,{counselor_status:p_status,counselor_status_updated_at:changed,counselor_sessions_revoked_at:changed});
+      if(p_status==='deleted'){for(let i=tables.counselor_temp_passwords.length-1;i>=0;i--)if(tables.counselor_temp_passwords[i].counselor_id===p_counselor)tables.counselor_temp_passwords.splice(i,1)}// trigger secondcareer_temp_password_on_delete
       if(state.loseStatusResponse){state.loseStatusResponse=false;return {data:null,error:{code:'RESPONSE_LOST'}}}
       return {data:{requestId:p_request,counselorId:p_counselor,status:p_status,updatedAt:changed},error:null};
+    }
+    // C-03 models (c03-counselor-temp-password.sql): same checks, same lock-order intent, one step each. A model of the SQL, not a PostgreSQL proof.
+    if(['secondcareer_store_counselor_temp_password_v1','secondcareer_read_counselor_temp_password_v1','secondcareer_record_temp_password_view_v1','secondcareer_discard_counselor_temp_password_v1'].includes(name)){
+      (state.tempCalls??=[]).push({name,args:structuredClone(args)});
+      // Setup probes of the Edge function (requireVault) pass null for the identifying arguments; the real function rejects them with 22023 before reading or writing.
+      const probe=args.p_actor===null||args.p_org===null;
+      if(state.missingTempRpc===true||state.missingTempRpc===name)return {data:null,error:{code:'PGRST202',message:'function not found'}};   // true = every function, a name = that one (or an older signature)
+      if(state.deniedTempRpc===name)return {data:null,error:{code:'42501',message:'permission denied for function'}};   // EXECUTE not granted to service_role
+      if(probe){if(state.failTempProbe===name)return {data:null,error:{code:'QUERY_ERROR'}};if(state.throwTempProbe===name)throw Error('transport failure');return {data:null,error:{code:'22023'}}}
+      if(state.throwTempRpc===name)throw Error('transport failure');
+      if(state.failTempRpc===name)return {data:null,error:{code:'QUERY_ERROR'}};
+      const isAdmin=(a,o)=>tables.user_profiles.some(p=>p.user_id===a&&p.organization_id===o&&p.role==='admin');
+      const cn=(c,o)=>{const row=tables.user_profiles.find(p=>p.user_id===c&&p.organization_id===o&&p.role==='counselor');return row&&lifecycleOf(row)};
+      const cur=id=>tables.counselor_temp_passwords.find(r=>r.counselor_id===id);
+      const B64=/^[A-Za-z0-9+/]+={0,2}$/;
+      if(name==='secondcareer_store_counselor_temp_password_v1'){
+        const {p_actor,p_org,p_counselor,p_issue,p_issued_at,p_cipher,p_nonce,p_key_version}=args;
+        if(!p_actor||!p_org||!p_counselor||!p_issue||!p_issued_at||typeof p_cipher!=='string'||!B64.test(p_cipher)||p_cipher.length<24||p_cipher.length>400||typeof p_nonce!=='string'||!/^[A-Za-z0-9+/]{16}$/.test(p_nonce)||!/^v[0-9]{1,3}$/.test(p_key_version||''))return {data:null,error:{code:'22023'}};
+        if(!isAdmin(p_actor,p_org)||!cn(p_counselor,p_org))return {data:null,error:{code:'42501'}};
+        if(cn(p_counselor,p_org).counselor_status!=='active')return {data:null,error:{code:'55000'}};
+        const row=cur(p_counselor),at=Date.parse(p_issued_at);
+        if(row){
+          if(row.state==='active'&&row.issue_id===p_issue)return {data:{counselorId:p_counselor,issueId:p_issue,stored:true,changed:false},error:null};
+          if((row.state==='active'&&at<Date.parse(row.issued_at))||(row.state==='changed'&&at<Date.parse(row.changed_at)))return {data:null,error:{code:'40001'}};
+          Object.assign(row,{state:'active',issue_id:p_issue,issued_at:p_issued_at,cipher:p_cipher,nonce:p_nonce,key_version:p_key_version,changed_at:null});
+        }else tables.counselor_temp_passwords.push({counselor_id:p_counselor,organization_id:p_org,state:'active',issue_id:p_issue,issued_at:p_issued_at,cipher:p_cipher,nonce:p_nonce,key_version:p_key_version,changed_at:null});
+        return {data:{counselorId:p_counselor,issueId:p_issue,stored:true,changed:true},error:null};
+      }
+      if(name==='secondcareer_read_counselor_temp_password_v1'){
+        const {p_actor,p_org,p_counselor}=args;
+        if(!p_actor||!p_org||!p_counselor)return {data:null,error:{code:'22023'}};
+        if(!isAdmin(p_actor,p_org)||!cn(p_counselor,p_org))return {data:null,error:{code:'42501'}};
+        const t=cn(p_counselor,p_org),row=cur(p_counselor),active=row?.state==='active',open=active&&t.counselor_status==='active';
+        return {data:{counselorId:p_counselor,status:t.counselor_status,state:row?row.state:'none',issueId:active?row.issue_id:null,issuedAt:active?row.issued_at:null,
+          cipher:open?row.cipher:null,nonce:open?row.nonce:null,keyVersion:open?row.key_version:null},error:null};
+      }
+      if(name==='secondcareer_record_temp_password_view_v1'){
+        const {p_actor,p_org,p_counselor,p_issue,p_result}=args;
+        if(!p_actor||!p_org||!p_counselor||!['revealed','not_issued','changed','stale','inactive','failed'].includes(p_result))return {data:null,error:{code:'22023'}};
+        if(!isAdmin(p_actor,p_org)||!cn(p_counselor,p_org))return {data:null,error:{code:'42501'}};
+        if(p_result==='revealed'&&state.beforeTempRecord){const hook=state.beforeTempRecord;state.beforeTempRecord=null;await hook()}// one-shot: a competing request between lookup and record
+        if(state.failTempRecord)return {data:null,error:{code:'QUERY_ERROR'}};
+        let eff=p_result;
+        if(p_result==='revealed'){
+          const t=cn(p_counselor,p_org),row=cur(p_counselor);
+          if(t.counselor_status!=='active')eff='inactive';else if(!row)eff='not_issued';else if(row.state==='changed')eff='changed';else if(!p_issue||row.issue_id!==p_issue)eff='stale';
+        }
+        tables.counselor_temp_password_events.push({id:tables.counselor_temp_password_events.length+1,organization_id:p_org,counselor_id:p_counselor,actor_id:p_actor,issue_id:p_issue??null,result:eff,viewed_at:new Date().toISOString()});
+        const allowed=eff==='revealed';
+        if(p_result==='revealed'&&state.afterTempRecord){const hook=state.afterTempRecord;state.afterTempRecord=null;await hook()}// one-shot: a competing request after the database check, before the answer
+        return {data:{recorded:true,result:eff,allowed},error:null};
+      }
+      // discard: both reasons need the issue id of the row they mean; a row of another issue (a later reissue) is never touched
+      const {p_org,p_counselor,p_reason,p_issue,p_at}=args;
+      if(!p_org||!p_counselor||!['changed','stale'].includes(p_reason)||!p_issue||(p_reason==='changed'&&(!p_at||!(Date.parse(p_at)<=Date.now()+300000))))return {data:null,error:{code:'22023'}};
+      if(!cn(p_counselor,p_org))return {data:null,error:{code:'42501'}};
+      const row=cur(p_counselor);
+      if(p_reason==='changed'){
+        const patch={state:'changed',issue_id:null,issued_at:null,cipher:null,nonce:null,key_version:null,changed_at:p_at};
+        if(!row){tables.counselor_temp_passwords.push({counselor_id:p_counselor,organization_id:p_org,...patch});return {data:{counselorId:p_counselor,state:'changed',applied:true},error:null}}
+        if(row.state==='changed'){row.changed_at=new Date(Math.max(Date.parse(row.changed_at),Date.parse(p_at))).toISOString();return {data:{counselorId:p_counselor,state:'changed',applied:true},error:null}}
+        if(row.issue_id!==p_issue)return {data:{counselorId:p_counselor,state:'active',applied:false},error:null};
+        Object.assign(row,patch);
+        return {data:{counselorId:p_counselor,state:'changed',applied:true},error:null};
+      }
+      let deleted=0;
+      if(row&&row.state==='active'&&row.issue_id===p_issue){tables.counselor_temp_passwords.splice(tables.counselor_temp_passwords.indexOf(row),1);deleted=1}
+      return {data:{counselorId:p_counselor,state:'none',deleted,applied:deleted>0},error:null};
     }
     if(name==='secondcareer_counselor_operation_v1'){
       (state.counselorOperations??=[]).push(args);
@@ -240,18 +386,23 @@ function harness(){
       const e={organization_id:actor_org,participant_id:p.id,old_company_id:null,new_company_id:c.id,actor_admin_user_id:actor_id,request_id:operation_id,linked_at:new Date().toISOString()};tables.participant_company_link_events.push(e);state.writes.push({table:'participants',operation:'update',columns:['company_id']},{table:'participant_company_link_events',operation:'insert'});
       return {data:{outcome:'linked',participantId:p.id,companyId:c.id,linkedAt:e.linked_at,requestId:operation_id},error:null};
     }
-    if(name==='secondcareer_complete_counselor_registration'){
+    const v2=name==='secondcareer_complete_counselor_registration_v2';
+    if(name==='secondcareer_complete_counselor_registration'||v2){
       if(state.throwCounselorComplete)throw Error('transport failure');
       if(state.failCounselorComplete)return {error:{code:'COMPLETE_FAILED'}};
       const r=tables.counselor_registration_requests.find(r=>r.id===args.request_id),u=users[args.new_user_id];
       const expectedEmail=r?'sp-'+Buffer.from(await webcrypto.subtle.digest('SHA-256',new TextEncoder().encode(r.login_id))).toString('hex')+'@accounts.example.invalid':null;
       if(!r||!u||u.email!==args.new_internal_email||u.email!==expectedEmail||u.app_metadata.registration_request_id!==r.id||r.status==='pending'&&u.app_metadata.must_change_password!==true||!tables.user_profiles.some(p=>p.user_id===r.actor_user_id&&p.role==='admin'&&p.organization_id===r.organization_id))return {error:{code:'FORBIDDEN'}};
-      if(r.status==='complete')return r.auth_user_id===args.new_user_id&&tables.user_profiles.some(p=>p.user_id===u.id&&p.organization_id===r.organization_id&&p.role==='counselor'&&p.display_name===r.display_name)&&tables.server_login_lookup.some(l=>l.user_id===u.id&&l.login_id===r.login_id&&l.internal_email===args.new_internal_email)?{data:{counselorId:r.auth_user_id,loginId:r.login_id},error:null}:{error:{code:'CONFLICT'}};
+      if(r.status==='complete')return r.auth_user_id===args.new_user_id&&tables.user_profiles.some(p=>p.user_id===u.id&&p.organization_id===r.organization_id&&p.role==='counselor'&&p.display_name===r.display_name)&&tables.server_login_lookup.some(l=>l.user_id===u.id&&l.login_id===r.login_id&&l.internal_email===args.new_internal_email)&&(!v2||tables.counselor_details.filter(d=>d.source_request_id===r.id&&d.user_id===u.id).length===(r.contact_provided===true?1:0))?{data:{counselorId:r.auth_user_id,loginId:r.login_id,...(v2?{contactSaved:r.contact_provided===true}:{})},error:null}:{error:{code:'CONFLICT'}};
       if(r.status!=='pending')return {error:{code:'CONFLICT'}};
+      if(!v2&&r.contact_provided===true)return {error:{code:'23514'}};// the DB CHECK refuses completion that would leave personal data in the request
+      if(v2&&state.failDetailsInsert)return {error:{code:'QUERY_ERROR'}};// whole transaction rolls back
       if(tables.server_login_lookup.some(l=>l.login_id===r.login_id||l.user_id===u.id||l.internal_email===u.email)||tables.user_profiles.some(p=>p.user_id===u.id))return {error:{code:'23505'}};
-      tables.user_profiles.push({user_id:u.id,organization_id:r.organization_id,role:'counselor',display_name:r.display_name});
-      tables.server_login_lookup.push({user_id:u.id,login_id:r.login_id,internal_email:u.email});r.status='complete';r.auth_user_id=u.id;
-      return state.loseCounselorResponse?{error:{code:'LOST'}}:{data:{counselorId:u.id,loginId:r.login_id},error:null};
+      tables.user_profiles.push({user_id:u.id,organization_id:r.organization_id,role:'counselor',display_name:r.display_name,counselor_status:'active'});// the column default
+      tables.server_login_lookup.push({user_id:u.id,login_id:r.login_id,internal_email:u.email});
+      if(v2&&r.contact_provided===true)tables.counselor_details.push({user_id:u.id,organization_id:r.organization_id,phone:r.contact_phone??null,contact_email:r.contact_email??null,source_request_id:r.id,created_at:'2026-12-15T00:00:00Z'});
+      r.status='complete';r.auth_user_id=u.id;if(v2){r.contact_phone=null;r.contact_email=null}
+      return state.loseCounselorResponse?{error:{code:'LOST'}}:{data:{counselorId:u.id,loginId:r.login_id,...(v2?{contactSaved:r.contact_provided===true}:{})},error:null};
     }
     if(name==='secondcareer_manager_password_changed'){
       if(state.failManagerPassword)return {error:{code:'PASSWORD_DB_FAILED'}};
@@ -315,7 +466,7 @@ function harness(){
     return u?{data:{user:u,session:{access_token:isCounselor(u.id)?issueSession(u.id):u.id,refresh_token:'refresh-'+u.id,expires_at:Math.floor(Date.now()/1000)+3600}},error:null}:{data:{},error:{code:'INVALID'}};
   };
   const cache=new Map(),root=path.resolve('supabase/functions');
-  const context=vm.createContext({Request,Response,URL,TextEncoder,TextDecoder,Uint8Array,btoa,atob,crypto:webcrypto,Deno:{env:{get:key=>key==='SECONDCAREER_PUBLIC_INTAKE_ALLOWED_ORIGINS'?state.publicIntakeAllowedOrigins:key==='SECONDCAREER_PUBLIC_INTAKE_ENABLED'?(state.publicIntakeEnabled?'true':'false'):key==='SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED'?(state.lifecycleEnabled?'true':'false'):key==='SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED'?(state.counselorEnabled?'true':'false'):key==='SECONDCAREER_COMPANY_MANAGER_ENABLED'?(state.managerEnabled?'true':'false'):key==='SECONDCAREER_REGISTRATION_ENABLED'?(state.enabled?'true':'false'):key==='SECONDCAREER_POST_DRAFT_ENABLED'?(state.postEnabled?'true':'false'):key==='SECONDCAREER_POST_LINK_ENABLED'?(state.postLinkEnabled?'true':'false'):'fixture'},serve:f=>{served=f}}});
+  const context=vm.createContext({Request,Response,URL,TextEncoder,TextDecoder,Uint8Array,btoa,atob,crypto:webcrypto,Deno:{env:{get:key=>key.startsWith('SECONDCAREER_TEMP_PASSWORD_')?(key==='SECONDCAREER_TEMP_PASSWORD_ACTIVE_KEY_VERSION'?state.vaultVersion:state.vaultKeys?.[key.slice('SECONDCAREER_TEMP_PASSWORD_KEY_'.length)]):key==='SECONDCAREER_PUBLIC_INTAKE_ALLOWED_ORIGINS'?state.publicIntakeAllowedOrigins:key==='SECONDCAREER_PUBLIC_INTAKE_ENABLED'?(state.publicIntakeEnabled?'true':'false'):key==='SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED'?(state.lifecycleEnabled?'true':'false'):key==='SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED'?(state.counselorEnabled?'true':'false'):key==='SECONDCAREER_COMPANY_MANAGER_ENABLED'?(state.managerEnabled?'true':'false'):key==='SECONDCAREER_REGISTRATION_ENABLED'?(state.enabled?'true':'false'):key==='SECONDCAREER_POST_DRAFT_ENABLED'?(state.postEnabled?'true':'false'):key==='SECONDCAREER_POST_LINK_ENABLED'?(state.postLinkEnabled?'true':'false'):key==='SECONDCAREER_POST_MATCH_PEPPER'?state.postMatchPepper:'fixture'},serve:f=>{served=f}}});
   let served=null;
   function load(filename){
     filename=path.resolve(filename);if(cache.has(filename))return cache.get(filename).exports;
@@ -367,6 +518,6 @@ function harness(){
     const user=mapping&&Object.values(users).find(u=>u.email===mapping.internal_email);
     return user&&user.id===mapping.user_id&&credentials.get(user.id)===password?user:null;
   }
-  return {state,issueSession,tokenFor,assignment,db,ids,login,registration,account,access,progress,directory,publicIntakeLinks,unlinked,unlinkedLink,adminReport,adminPostCompare,aggregate,loadAnalysisTargets,companies,projects,counselors,managers,manager,managerProgress,assessment,call,signIn,completeCounselor:args=>db.rpc('secondcareer_complete_counselor_registration',args),recoverCompany:args=>db.rpc('secondcareer_recover_company_registration',args)};
+  return {state,issueSession,tokenFor,assignment,db,ids,login,registration,account,access,progress,directory,publicIntakeLinks,unlinked,unlinkedLink,adminReport,adminPostCompare,aggregate,loadAnalysisTargets,companies,projects,counselors,managers,manager,managerProgress,assessment,call,signIn,completeCounselor:args=>db.rpc('secondcareer_complete_counselor_registration',args),completeCounselorV2:args=>db.rpc('secondcareer_complete_counselor_registration_v2',args),recoverCompany:args=>db.rpc('secondcareer_recover_company_registration',args)};
 }
 module.exports={harness,ids};

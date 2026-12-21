@@ -6,6 +6,8 @@ const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
 const setup=()=>{const h=harness();h.state.counselorEnabled=true;return h};
 const input=()=>({name:'합성 상담사',loginId:'new_counselor',requestId:randomUUID()});
 const issue=(h,b=input(),token=ids.admin)=>h.call(h.counselors.handleAdminCounselors,token,b);
+// D6-06: an issue result never carries the password; the administrator looks it up on request.
+const reveal=(h,id,token=ids.admin)=>h.call(h.counselors.handleAdminCounselors,token,{action:'temp-password',counselorId:id},'PATCH');
 
 test('duplicate IDs disclose deleted status only for a counselor in the administrator organization',async()=>{
   for(const [role,org,status,expected] of [
@@ -50,7 +52,7 @@ test('counselor list batches only scoped IDs and handles a low row limit and mis
   expect(r.data.counselors.find(c=>c.name==='상담사 20').loginId).toBeNull();
   expect(r.data.counselors.find(c=>c.name==='상담사 249').loginId).toBe('account_0249');
   expect(r.data.counselors.some(c=>c.id===ids.other)).toBe(false);
-  expect(JSON.stringify(r.data)).not.toMatch(/secret@example|internal_email|password/);
+  expect(JSON.stringify(r.data)).not.toMatch(/secret@example|internal_email|"password"|"temporaryPassword"|cipher|nonce/);
   const queries=h.state.reads.filter(r=>r.table==='server_login_lookup');
   expect(queries.length).toBeLessThan(30);
   for(const q of queries){
@@ -76,7 +78,8 @@ test('duplicate mappings across page boundaries, invalid IDs and lookup errors f
 test('issue, first password gate, change and existing many-company assignment preserve records',async()=>{
   const h=setup(),before=JSON.stringify([h.state.tables.participants,h.state.tables.assessments,h.state.tables.assessment_history]);
   const r=await issue(h,{...input(),loginId:' New_Counselor '});expect(r.status).toBe(201);
-  const {counselorId:id,temporaryPassword:pw}=r.data;expect(r.data.loginId).toBe('new_counselor');expect(pw.length).toBeGreaterThanOrEqual(12);
+  const {counselorId:id}=r.data;expect(r.data.loginId).toBe('new_counselor');expect(r.data).not.toHaveProperty('temporaryPassword');expect(r.data.passwordState).toBe('available');
+  const pw=(await reveal(h,id)).data.temporaryPassword;expect(pw.length).toBeGreaterThanOrEqual(12);
   expect(h.signIn('new_counselor',pw)?.id).toBe(id);
   expect((await h.call(h.account.handleAccount,id)).data.mustChangePassword).toBe(true);
   expect((await h.call(h.assessment,id)).status).toBe(403);
@@ -88,6 +91,8 @@ test('issue, first password gate, change and existing many-company assignment pr
   h.state.failUpdate=true;expect((await h.call(h.account.handleAccount,id,{action:'change-password',password:'Changed-password-123!'})).status).toBe(503);
   expect((await h.call(h.account.handleAccount,id)).data.mustChangePassword).toBe(true);h.state.failUpdate=false;
   expect((await h.call(h.account.handleAccount,id,{action:'change-password',password:'Changed-password-123!'})).status).toBe(200);
+  // the first own password ends the lookup for good
+  const gone=await reveal(h,id);expect(gone.status).toBe(409);expect(gone.data).toEqual({error:'TEMP_PASSWORD_CHANGED'});
   expect(h.signIn('new_counselor',pw)).toBeNull();expect(h.signIn('new_counselor','Changed-password-123!')?.id).toBe(id);
   expect((await h.call(h.assessment,id)).status).toBe(200);
   expect((await h.call(h.account.handleAccount,id)).data.mustChangePassword).toBe(false);
@@ -101,8 +106,8 @@ test('issue, first password gate, change and existing many-company assignment pr
     expect((await h.call(handler,ids.admin,{...body,action:'unassign'},'PATCH',url)).status).toBe(410);
   }
   expect(JSON.stringify([h.state.tables.participants,h.state.tables.assessments,h.state.tables.assessment_history])).toBe(before);
-  const list=await h.call(h.counselors.handleAdminCounselors,ids.admin);expect(list.data.counselors).toContainEqual({id,name:'합성 상담사',loginId:'new_counselor',status:'active',updatedAt:'2026-01-01T00:00:00.000Z'});
-  expect(JSON.stringify(list.data)).not.toMatch(/password|internal_email|digest/);
+  const list=await h.call(h.counselors.handleAdminCounselors,ids.admin);expect(list.data.counselors).toContainEqual({id,name:'합성 상담사',loginId:'new_counselor',phone:null,email:null,status:'active',updatedAt:'2026-01-01T00:00:00.000Z',passwordState:'changed'});
+  expect(JSON.stringify(list.data)).not.toMatch(/"password"|"temporaryPassword"|cipher|nonce|internal_email|digest/);
   expect(JSON.stringify(h.state.tables)).not.toContain(pw);
 });
 
@@ -132,7 +137,7 @@ test('Auth/completion failure or response loss keeps reservation and never discl
     const h=setup();h.state[flag]=true;const b=input(),r=await issue(h,b);
     expect(r.status).toBe(503);expect(r.data).toEqual({error:'COUNSELOR_OUTCOME_UNKNOWN'});
     h.state[flag]=false;expect((await issue(h,b)).status).toBe(409);expect(h.state.created.length).toBe(flag==='failCreate'?0:1);
-    expect(h.state.deleted||[]).toEqual([]);expect(JSON.stringify(h.state.tables)).not.toMatch(/password/);
+    expect(h.state.deleted||[]).toEqual([]);expect(JSON.stringify(h.state.tables)).not.toMatch(/Aa1!|"password"/);
   }
   const h=setup();h.state.failCounselorReserve=true;expect((await issue(h)).status).toBe(503);expect(h.state.created).toHaveLength(0);
 });
@@ -192,7 +197,7 @@ test('existing roles and passwords remain usable; SQL is explicitly blocked pend
 });
 
 test('unchanged login handler accepts new counselor and all existing roles under the same Auth mapping contract',async()=>{
-  const h=setup(),r=await issue(h),pw=r.data.temporaryPassword;
+  const h=setup(),r=await issue(h),pw=(await reveal(h,r.data.counselorId)).data.temporaryPassword;
   // A-05: counselor logins return an Auth session token whose subject is the counselor.
   const token=(await h.call(h.login,null,{loginId:'NEW_COUNSELOR',password:pw})).data.access_token;
   expect(JSON.parse(Buffer.from(token.split('.')[1],'base64url').toString()).sub).toBe(r.data.counselorId);

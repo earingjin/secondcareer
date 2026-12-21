@@ -57,7 +57,7 @@ DB 복구: 모든 NULL 링크를 승인된 방식으로 처리한 뒤 한 트랜
 
 ## 링크 관리 API (STEP 3-C)
 
-`secondcareer-admin-public-intake-links`(gateway `verify_jwt=true`): `GET`(무인자=공용 사전 링크 호환 응답, `?view=management`=이름·진단 유형·연결 대상·수정 시각·활성 후보 포함), `POST`(클라이언트가 한 번 생성한 링크 ID의 INSERT 전용, 항상 비활성), `PATCH`(이름·활성 여부·만료 시각, 기대 수정 시각 필수). 조직·유형·고객사·프로젝트·ID 변경과 삭제는 허용하지 않는다. 사전 링크 URL은 `entry=pre&linkId` 계약을 유지한다. 사후 링크는 비활성 생성과 URL 표시·복사·열기만 제공하며 활성화는 DB 제약과 Edge `POST_LINK_DISABLED`가 이중으로 막는다. 연결 대상 확인과 저장 사이의 경합은 접수 RPC의 시작·제출 시 활성 대상 재확인으로 보완한다.
+`secondcareer-admin-public-intake-links`(gateway `verify_jwt=true`): `GET`(무인자=공용 사전 링크 호환 응답, `?view=management`=이름·진단 유형·연결 대상·수정 시각·활성 후보 포함, 두 응답 모두 사후 접수 준비 여부 `postIntakeReady` 불리언 포함), `POST`(클라이언트가 한 번 생성한 링크 ID의 INSERT 전용, 항상 비활성), `PATCH`(이름·활성 여부·만료 시각, 기대 수정 시각 필수). 조직·유형·고객사·프로젝트·ID 변경과 삭제는 허용하지 않는다. 사전 링크 URL은 `entry=pre&linkId` 계약을 유지한다. 사후 링크도 비활성으로 생성하고 링크별로 활성·비활성화한다. 서버 사후 접수 준비 상태(`postIntakeReady`)가 확인되지 않으면 신규 활성화는 `POST_NOT_CONFIGURED`(503)로 막고, DB 제약 `public_intake_links_post_disabled`는 `b02-post-link-activation.sql` 적용 전까지 남아 활성화를 막는다. 연결 대상 확인과 저장 사이의 경합은 접수 RPC의 시작·제출 시 활성 대상 재확인으로 보완한다.
 
 ## 운영 반영·실제 검증 절차
 
@@ -66,13 +66,13 @@ DB 복구: 모든 NULL 링크를 승인된 방식으로 처리한 뒤 한 트랜
 1. **대상 확인:** Supabase·Vercel 대상 확인, 현재 Vercel 운영 배포의 ID·커밋·도메인(복구 가능) 기록. 승인된 운영자가 `SECONDCAREER_PUBLIC_INTAKE_ALLOWED_ORIGINS`의 `https://secondcareer.vercel.app` 포함, `SECONDCAREER_PUBLIC_INTAKE_ENABLED`, 링크 행의 조직·활성·만료, `organizations.assessment_url`을 확인한다. 사용자 보고와 실제 확인을 구분해 기록한다.
 2. **함수 배포·확인:** 대상 함수만 `supabase functions deploy <함수> --project-ref <ref>`로 배포하고 `verify_jwt`를 확인한다(현재 `admin-public-intake-links`만 `true`, 나머지 Edge는 `false`이며 서버 권한 검사로 보호). OPTIONS 204, 관리자 JWT는 본인 조직 결과만, 비로그인·잘못된 JWT 401, 타 역할·비밀번호 변경 필요 계정 403, 임의 조직 파라미터 400. gateway와 세션 만료의 구분은 같은 세션의 `secondcareer-account` GET과 대조하고 호출 로그 도달 여부로 확인한다.
 3. **링크 확인:** 응답 `baseUrl`·`intakeEnabled`·`serverTime`·링크별 `enabled`·만료와 복사 URL의 origin·`entry=pre`·`linkId`를 대조한다. 실제 설문 열기는 임시 접수 행을 만들 수 있어 URL 복사까지만 한다.
-4. **프런트 반영·복구:** Vercel 빌드 `npm run build`·출력 `dist`·운영 브랜치를 확인하고 후보에서 관리자 로그인·대시보드·내담자 관리·링크·고객사 탭·보고서 진입을 확인한 뒤 승인 후 배포하고 실제 도메인 커밋을 확인한다. 장애 시 Vercel Instant Rollback으로 기록한 정상 배포를 선택하고 관리자 로그인·고객사 운영·기존 계정 진단 진입을 확인한다. NULL 만료 호환 확인 전에는 이전 프런트로 롤백하지 않고, 상담사 권한 회수 후에는 구형 권한 검사 코드로 되돌리지 않는다.
+4. **프런트 반영·복구:** Vercel 빌드 `npm run build`·출력 `dist`·운영 브랜치를 확인하고 후보에서 관리자 로그인·대시보드·진단 결과 관리·링크·고객사 탭·보고서 진입을 확인한 뒤 승인 후 배포하고 실제 도메인 커밋을 확인한다. 장애 시 Vercel Instant Rollback으로 기록한 정상 배포를 선택하고 관리자 로그인·고객사 운영·기존 계정 진단 진입을 확인한다. NULL 만료 호환 확인 전에는 이전 프런트로 롤백하지 않고, 상담사 권한 회수 후에는 구형 권한 검사 코드로 되돌리지 않는다.
 5. **전역 설정(통합 검증 시):** `SECONDCAREER_COUNSELOR_REGISTRATION_ENABLED`·`SECONDCAREER_COUNSELOR_LIFECYCLE_ENABLED`의 존재·값(미존재와 false 구분)을 `admin-counselors` GET의 `registrationAvailable`·`lifecycleAvailable`과 함께 확인한다. 공식 사이트에도 영향을 주므로 승인 후 테스트 동안만 `true`로 바꾸고 종료 시 원복·재확인한다. 사전 접수·사후진단·고객사 담당자 설정은 유지한다.
 6. **합성 데이터·중단:** 승인된 `STEP3D_TEST` 합성 데이터만 쓰고(권장: 고객사 1, 프로젝트 2, 사전 링크 3, 비활성 사후 링크 1, 내담자 최대 3, 상담사 1) 생성 ID·관계를 추적한다. 중대한 인증 오류·역할 범위 이탈·데이터 불일치·개인정보 노출 가능성·공식 사이트 영향 시 중단하고 종료 시 테스트 링크·계정 중지와 설정 원복을 확인한다. 회수된 접근·감사 이력은 보존하며 물리 삭제는 별도 승인한다.
 
 ## 검증 및 실행
 
-- 로컬 프로토콜 모의: `npx.cmd playwright test tests/live/public-intake.spec.mjs --global-timeout=60000`(RPC 모의, 실제 DB 검증 아님). 영향 회귀: registration-server, company-link-server, admin-progress-server 및 `npm.cmd run test:golden -- --global-timeout=120000`, `npm.cmd run build`.
+- 로컬 프로토콜 모의(실제 DB 검증 아님): `npx.cmd playwright test tests/live/public-intake.spec.mjs --global-timeout=60000`. 영향 회귀: registration-server, company-link-server, admin-progress-server, `npm.cmd run test:golden -- --global-timeout=120000`, `npm.cmd run build`.
 - 실제 DB 실행기: `node tests/tools/public-intake-db.mjs`. INTAKE_TEST_URL(localhost HTTP+포트만), INTAKE_TEST_SERVICE_KEY, INTAKE_TEST_ANON_KEY, INTAKE_TEST_ORG(참여자 없는 테스트 조직) 필요, 운영 URL은 거부한다. 격리 DB에 사전 검증·마이그레이션 적용 후 실행해 start/draft/resume, 동시 제출, 멱등 재확인, NULL 배정, 실패 롤백, 위조·만료·링크 경계, anon ACL을 검사한다. 운영 스키마·역할별 RLS 검증을 대체하지 않는다.
 - Supabase CLI·Deno·Docker·psql과 격리 DB가 없으면 SQL 실행·Deno 타입/런타임·DB 통합은 미실행이며 통과로 판정하지 않는다. localhost 전용 안전장치를 유지하고 원격 환경에 연결하지 않는다.
 

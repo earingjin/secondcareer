@@ -10,10 +10,10 @@ const validPost=(p,total)=>!!p&&typeof p==='object'&&(p.available===false?Object
 // read is never shown as if it were complete.
 export function validProgress(d){
   if(!d||typeof d!=='object'||d.scope!=='organization'||!count(d.total)||typeof d.generatedAt!=='string'||!Number.isFinite(Date.parse(d.generatedAt)))return false;
-  if(!validCounts(d.pre,d.total)||!validPost(d.post,d.total)||!Array.isArray(d.companies))return false;
-  if(!d.companies.every(c=>c&&(c.name===null||(typeof c.name==='string'&&c.name.trim()))&&count(c.total)&&c.total>0&&validCounts(c.pre,c.total)&&validPost(c.post,c.total)&&c.post.available===d.post.available))return false;
-  if(new Set(d.companies.map(c=>c.name)).size!==d.companies.length)return false;
-  const sum=key=>d.companies.reduce((s,c)=>s+(key?c[key.split('.')[0]][key.split('.')[1]]:c.total),0);
+  if(!validCounts(d.pre,d.total)||!validPost(d.post,d.total)||!Array.isArray(d.officialCompanies))return false;
+  if(!d.officialCompanies.every(c=>c&&(c.id===null?c.name===null:typeof c.id==='string'&&c.id.trim()&&(c.name===null||typeof c.name==='string'&&c.name.trim()))&&count(c.total)&&c.total>0&&validCounts(c.pre,c.total)&&validPost(c.post,c.total)&&c.post.available===d.post.available))return false;
+  if(new Set(d.officialCompanies.map(c=>c.id)).size!==d.officialCompanies.length)return false;
+  const sum=key=>d.officialCompanies.reduce((s,c)=>s+(key?c[key.split('.')[0]][key.split('.')[1]]:c.total),0);
   return sum()===d.total&&KEYS.every(k=>sum('pre.'+k)===d.pre[k]&&(!d.post.available||sum('post.'+k)===d.post[k]));
 }
 // Percentage of `part` in `whole`, one decimal. Null when there is no denominator.
@@ -39,8 +39,8 @@ export function adminProgressView({data,loading=false,message=''}){
   const postNote=postOn
     ?'<p class="hintline" data-post-note>사후진단은 상태별 인원만 표시합니다. 사후진단 완료율의 기준 인원(분모)은 아직 정해지지 않아 계산하지 않습니다.</p>'
     :'<p class="hintline" data-post-note>사후진단 기능이 이 서비스 환경에서 사용 설정되어 있지 않아 사후진단 현황을 표시하지 않습니다.</p>';
-  const companyRows=(data.companies||[]).map(c=>`<tr data-company><td>${c.name===null?'소속기업 미지정':esc(c.name)}</td><td>${c.total}</td><td>${c.pre.submitted}</td><td>${c.pre.notStarted+c.pre.draft}</td><td>${rateText(c.pre.submitted,c.total)}</td>${postOn?`<td>${c.post.submitted}</td>`:''}</tr>`).join('');
-  const companies=`<h3>기업별 진단 현황</h3><div class="scroll"><table class="t zebra" data-progress-companies><thead><tr><th scope="col">소속기업</th><th scope="col">참여자</th><th scope="col">사전 완료</th><th scope="col">사전 미완료</th><th scope="col">사전 완료율</th>${postOn?'<th scope="col">사후 완료</th>':''}</tr></thead><tbody>${companyRows||`<tr><td colspan="${postOn?6:5}" class="empty">등록된 참여자가 없습니다.</td></tr>`}</tbody>${data.companies?.length?`<tfoot><tr><th scope="row">합계</th><td>${total}</td><td>${pre.submitted}</td><td>${pre.notStarted+pre.draft}</td><td>${rateText(pre.submitted,total)}</td>${postOn?`<td>${post.submitted}</td>`:''}</tr></tfoot>`:''}</table></div>`;
+  const companyRows=(data.officialCompanies||[]).map(c=>`<tr data-company><td>${c.id===null?'미분류':esc(c.name??'고객사 확인 필요')}</td><td>${c.total}</td><td>${c.pre.submitted}</td><td>${c.pre.notStarted+c.pre.draft}</td><td>${rateText(c.pre.submitted,c.total)}</td>${postOn?`<td>${c.post.submitted}</td>`:''}</tr>`).join('');
+  const companies=`<h3>고객사별 진단 현황</h3><div class="scroll"><table class="t zebra" data-progress-companies><thead><tr><th scope="col">고객사</th><th scope="col">참여자</th><th scope="col">사전 완료</th><th scope="col">사전 미완료</th><th scope="col">사전 완료율</th>${postOn?'<th scope="col">사후 완료</th>':''}</tr></thead><tbody>${companyRows||`<tr><td colspan="${postOn?6:5}" class="empty">등록된 참여자가 없습니다.</td></tr>`}</tbody>${data.officialCompanies?.length?`<tfoot><tr><th scope="row">합계</th><td>${total}</td><td>${pre.submitted}</td><td>${pre.notStarted+pre.draft}</td><td>${rateText(pre.submitted,total)}</td>${postOn?`<td>${post.submitted}</td>`:''}</tr></tfoot>`:''}</table></div>`;
   return head+status+`<p class="hintline">집계 대상: ${data.scope==='company'?esc(data.companyName)+' 고객사에 연결된 참여자':'관리자 계정이 속한 조직에 등록된 참여자 전체'} ${total}명 · 조회 시각 ${esc(fmtTime(data.generatedAt))}</p>${data.scope==='company'&&total===0?'<p class="hintline">연결된 참여자가 없습니다.</p>':''}
   <p class="hintline">완료는 최종 제출, 작성 중은 임시저장만 된 상태, 미시작은 저장된 응답이 없는 상태입니다. 사전진단 완료율 = 사전진단 완료 인원 ÷ 전체 참여자 수이며, 참여자가 0명이면 '-'로 표시합니다.</p>
   ${tiles}${breakdown}${postNote}${data.scope==='company'?'':companies}`;

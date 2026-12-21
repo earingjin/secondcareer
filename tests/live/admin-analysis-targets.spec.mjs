@@ -38,10 +38,11 @@ function seed() {
 
 const load = async (h, filters, options = {}) => h.loadAnalysisTargets(h.db, ids.org, {filters, ...options});
 
-test('전체와 기업명 호환 조회에 비활성·미분류를 포함하고 공식 ID는 동명 기업을 구분한다', async () => {
+test('전체 조회는 비활성·미분류를 포함하고 고객사 ID는 동명 기업을 구분한다', async () => {
   const h = seed();
   expect((await load(h)).ids).toEqual([p1,p2,p3,p4,p5,p6]);
-  expect((await load(h, {}, {company:'기존 이름'})).ids).toEqual([p1,p2,p3,p4,p5,p6]);
+  expect((await load(h, {companyIds:[null]})).ids).toEqual([p3,p4]);
+  expect((await load(h, {companyIds:[a,null]})).ids).toEqual([p1,p3,p4]);
   expect((await load(h, {companyIds:[a]})).ids).toEqual([p1]);
   expect((await load(h, {companyIds:[a,b]})).ids).toEqual([p1,p2,p5,p6]);
   expect((await load(h, {companyIds:[b]}, {companyId:a})).ids).toEqual([]);

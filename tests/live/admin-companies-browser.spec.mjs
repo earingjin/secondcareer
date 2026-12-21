@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {modalOn,modalOnce} from './modal-dialog.mjs';
 import {createRequire} from 'node:module';
 import {serve} from '../tools/serve-static.mjs';
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
@@ -40,6 +41,7 @@ async function open(page,h,options={}){
       if(options.hold)await options.hold;
       r=options.companyStatus?{status:options.companyStatus,data:{error:options.companyStatus===403?'FORBIDDEN':'COMPANY_QUERY_FAILED'}}:await h.call(h.companies.handleAdminCompanies,token,body,req.method(),url);
     }
+    else if(u.pathname.endsWith('/secondcareer-admin-counselors'))r=await h.call(h.counselors.handleAdminCounselors,token,body,req.method(),url);   // the counselor menu now loads its list on entry
     else if(u.pathname.endsWith('/secondcareer-admin-projects'))r=await h.call(h.projects.handleAdminProjects,token,body,req.method(),url);
     else if(u.pathname.endsWith('/secondcareer-assessment'))r=await h.call(h.assessment,token,body,req.method(),url);
     else if(u.pathname==='/auth/v1/logout')return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':'*'}});
@@ -78,9 +80,16 @@ test('company settings create, edit and change project status independently and 
   await projects.getByRole('button',{name:'프로젝트 저장'}).click();
   await expect(projects.locator('[data-project-message]')).toHaveText('프로젝트를 저장했습니다.');
   expect(a.pm_name).toBe('합성 PM');
-  page.once('dialog',dialog=>dialog.accept());
+  modalOnce(page,dialog=>dialog.accept());
   await projects.getByRole('button',{name:'프로젝트 비활성화'}).click();
   await expect(projects.getByRole('button',{name:'프로젝트 재활성화'})).toBeEnabled();
+  // 6-C6 follow-up: the reactivation is confirmed with the server's reopening counts; cancelling changes nothing.
+  let prompt='';modalOnce(page,dialog=>{prompt=dialog.message();dialog.dismiss()});
+  await projects.getByRole('button',{name:'프로젝트 재활성화'}).click();
+  await expect(projects.locator('[data-project-message]')).toHaveText('프로젝트 재활성화를 취소했습니다. 변경한 내용은 없습니다.');
+  expect(prompt).toContain('[프로젝트 재활성화 영향 확인] 독립 프로젝트');expect(prompt).toContain('진단 링크 0개 / 전체 0개가 재활성화 즉시 다시 접수');
+  expect(h.state.tables.client_projects[0].status).toBe('inactive');
+  modalOnce(page,dialog=>dialog.accept());
   await projects.getByRole('button',{name:'프로젝트 재활성화'}).click();
   await expect(projects.getByRole('button',{name:'프로젝트 비활성화'})).toBeEnabled();
   await sec(page).getByRole('button',{name:'고객사 목록으로'}).click();
@@ -125,13 +134,13 @@ test('admin starts with the dashboard, opens a customer by name and returns with
   await expect(page.locator('#admin-progress')).toBeHidden();
   await sec(page).locator(`[data-company-id="${a.id}"]`).getByRole('button',{name:'운영 현황 보기',exact:true}).click();
   await expect(page.getByRole('heading',{name:a.name,exact:true})).toBeVisible();await expect(page.locator('#app')).not.toContainText(a.id);
-  for(const [id,label] of [['progress','진단 진행 현황'],['operations','내담자 관리'],['aggregate','통합 분석보고서']]){
+  for(const [id,label] of [['progress','진단 진행 현황'],['operations','진단 결과 관리'],['aggregate','통합 분석보고서']]){
     const button=page.locator(`[data-company-dashboard-tab="${id}"]`);await expect(button).toHaveText(label);await button.click();await expect(button).toHaveAttribute('aria-pressed','true');await expect(page.locator('.admin-company-view').getByRole('heading',{name:label,exact:true})).toHaveCount(1);
   }
   await expect(page.locator('.admin-sidebar [data-company-dashboard-tab]')).toHaveCount(0);
   await page.locator('[data-company-dashboard-back]').click();await expect(list).toBeVisible();
   await sec(page).locator(`[data-company-id="${a.id}"]`).getByRole('button',{name:'고객사 설정'}).click();await expect(sec(page).locator('[data-company-target]')).toHaveText(a.name);await expect(sec(page).locator('[data-company-form]')).toHaveAttribute('data-id',a.id);
-  await expect(sec(page).locator('[data-company-manager-host]')).toBeVisible();await expect(sec(page).locator('[data-company-assignments]')).toHaveCount(0);
+  await expect(sec(page).locator('[data-company-manager-host]')).toHaveCount(0);await expect(sec(page).locator('[data-company-assignments]')).toHaveCount(0);
   await sec(page).getByRole('button',{name:'고객사 목록으로'}).click();await expect(list).toBeVisible();await expect(sec(page).locator('[data-company-form]')).toHaveCount(0);
   for(const id of ['admin-directory','admin-progress','admin-aggregate','admin-assessment-url','admin-counselors']){
     await page.locator(`a[href="#${id}"]`).click();await expect(page.locator(`#${id}`)).toBeVisible();
@@ -171,17 +180,17 @@ test('company selection restores after reload, rejects revoked access and clears
 
 test('company dashboard keeps the selected ID across tabs and switches without mixing companies',async({page})=>{
   const h=harness(),[a,b]=await seedAssignmentCompanies(h),calls=await open(page,h);expect(a.id).not.toBe(b.id);await login(page);await openCompanies(page);
-  const tabs=[['progress','진단 진행 현황'],['operations','내담자 관리'],['aggregate','통합 분석보고서']];
+  const tabs=[['progress','진단 진행 현황'],['operations','진단 결과 관리'],['aggregate','통합 분석보고서']];
   const select=async company=>{await sec(page).locator(`[data-company-id="${company.id}"]`).getByRole('button',{name:company.name,exact:true}).click()};
   const verify=async(company,other)=>{
     for(const [id,label] of tabs){
       const button=page.locator(`[data-company-dashboard-tab="${id}"]`);await button.click();
       await expect(button).toHaveAttribute('aria-pressed','true');await expect(page.locator('.admin-company-view').getByRole('heading',{name:label,exact:true})).toHaveCount(1);
-      await expect(page.getByRole('heading',{name:company.name,exact:true})).toBeVisible();await expect(page.locator('#app')).not.toContainText(company.id);
+      await expect(page.getByRole('heading',{name:company.name,exact:true,level:2})).toBeVisible();await expect(page.locator('#app')).not.toContainText(company.id);
       await expect(page.locator('#app')).not.toContainText(other.name);await expect(page.locator('#app')).not.toContainText(other.id);
       if(id==='progress')await expect(page.locator('section[aria-live="polite"] [data-kpi="total"] b')).toHaveText('0');
       else if(id==='operations')await expect(page.locator('section[aria-live="polite"] [data-dir-kpi="participants"] b')).toHaveText('0');
-      else {await expect(page.locator('[data-agg-tab="r8"]')).toBeVisible();await expect(page.locator('[data-aggregate-company]')).toHaveCount(0);await page.locator('[data-agg-tab="r8"]').click();await expect(page.locator('[data-agg-base]')).toContainText(company.name)}
+      else {await expect(page.locator('[data-analysis-tab="r8"]')).toBeVisible();await expect(page.locator('[data-aggregate-company]')).toHaveCount(0);await page.locator('[data-analysis-tab="r8"]').click();await expect(page.locator('[data-agg-base]')).toContainText(company.name)}
       for(const selector of ['#admin-progress','#admin-directory','#admin-aggregate','#live-registration'])await expect(page.locator(selector)).toHaveCount(0);
     }
   };
@@ -197,15 +206,15 @@ test('company aggregate rejects stale and mismatched responses and prints the se
   await openCompanies(page);
   const select=async c=>sec(page).locator(`[data-company-id="${c.id}"]`).getByRole('button',{name:c.name,exact:true}).click();
   await select(a);await page.locator('[data-company-dashboard-tab="aggregate"]').click();await entered;
-  await expect(page.locator('[data-admin-aggregate="print"]')).toBeDisabled();await page.locator('[data-company-dashboard-back]').click();
-  await select(b);await page.locator('[data-company-dashboard-tab="aggregate"]').click();await page.locator('[data-agg-tab="r8"]').click();await expect(page.locator('[data-agg-base]')).toContainText(b.name);
+  await expect(page.locator('[data-analysis-action="print"]')).toBeDisabled();await page.locator('[data-company-dashboard-back]').click();
+  await select(b);await page.locator('[data-company-dashboard-tab="aggregate"]').click();await page.locator('[data-analysis-tab="r8"]').click();await expect(page.locator('[data-agg-base]')).toContainText(b.name);
   release();await expect(page.locator('[data-agg-base]')).toContainText(b.name);
   expect(calls.some(c=>c.path.endsWith('admin-aggregate')&&c.query.includes('companyId='+b.id))).toBe(true);
-  await page.evaluate(()=>{window.print=()=>{}});await page.locator('[data-admin-aggregate="print"]').click();
+  await page.evaluate(()=>{window.print=()=>{}});await page.locator('[data-analysis-action="print"]').click();
   await expect(page.locator('#admin-aggregate-print')).toContainText(b.name);await expect(page.locator('#admin-aggregate-print [data-aggp]')).toHaveCount(9);
   options.aggregateResponse=async(u,r)=>({...r,data:{...r.data,companyId:a.id}});
-  await page.locator('[data-admin-aggregate="load"]').click();await expect(page.locator('[role="status"]').filter({hasText:'응답을 확인하지 못했습니다'})).toBeVisible();
-  await expect(page.locator('[data-admin-aggregate="print"]')).toBeDisabled();await expect(page.locator('#admin-aggregate-print')).toHaveCount(0);
+  await page.getByRole('button',{name:'분석 결과 조회'}).click();await expect(page.locator('[role="status"]').filter({hasText:'응답을 확인하지 못했습니다'})).toBeVisible();
+  await expect(page.locator('[data-analysis-action="print"]')).toBeDisabled();await expect(page.locator('#admin-aggregate-print')).toHaveCount(0);
 });
 
 test('company progress discards delayed, failed and mismatched responses across company changes',async({page})=>{
@@ -259,8 +268,8 @@ test('company operations isolates participants and ignores delayed, mismatched a
 test('admin registers first and subsequent masters with zero participants, edits the exact ID and toggles without changing existing screens',async({page})=>{
   const h=harness();h.state.tables.participants.length=0;const errors=[];page.on('pageerror',e=>errors.push(String(e)));
   const calls=await open(page,h);await login(page);await openCompanies(page);
-  await expect(sec(page).getByRole('heading',{name:'고객사 관리',exact:true})).toBeVisible();await expect(sec(page).locator('[data-company-list]')).toBeVisible();expect(companyCalls(calls).length).toBeGreaterThan(0);
-  await expect(sec(page).locator('[data-company-separation]')).toContainText('공식 고객사로 자동 분류되지 않습니다.');
+  await expect(sec(page).getByRole('heading',{name:'고객사·프로젝트 관리',exact:true})).toBeVisible();await expect(sec(page).locator('[data-company-list]')).toBeVisible();expect(companyCalls(calls).length).toBeGreaterThan(0);
+  await expect(sec(page).locator('[data-company-separation]')).toContainText('고객사로 자동 분류되지 않습니다.');
   await sec(page).getByRole('button',{name:'고객사 목록 조회'}).click();await expect(sec(page).locator('[data-company-list]')).toContainText('조건에 맞는 고객사가 없습니다');
   for(const name of ['합성 고객사 A','합성 고객사 B']){
     await sec(page).getByRole('button',{name:'고객사 등록',exact:true}).click();await fill(page,name);await sec(page).getByRole('button',{name:'고객사 저장',exact:true}).click();
@@ -271,12 +280,20 @@ test('admin registers first and subsequent masters with zero participants, edits
   await expect(sec(page).locator('[data-company-linkage]')).toContainText('이 고객사에 분류된 내담자 0명');
   await expect(sec(page).locator('[data-company-target]')).toHaveText(a.name);await expect(sec(page).locator('[data-company-form]')).toHaveAttribute('data-id',a.id);await field(page,'pm_name').fill('수정 PM');
   await sec(page).getByRole('button',{name:'고객사 정보 저장'}).click();await expect(current(page)).toHaveText('고객사 정보를 저장했습니다.');expect(a.pm_name).toBe('수정 PM');expect(b.pm_name).toBe('가상 PM');
-  page.once('dialog',dialog=>dialog.dismiss());await sec(page).getByRole('button',{name:'고객사 비활성화'}).click();expect(a.status).toBe('active');
-  page.once('dialog',dialog=>dialog.accept());await sec(page).getByRole('button',{name:'고객사 비활성화'}).click();await expect(sec(page).getByRole('button',{name:'고객사 재활성화'})).toBeVisible();expect(a.status).toBe('inactive');
+  // 6-C6: the confirmation now follows the server impact read; it names the counts and keeps the data.
+  let prompt='';modalOnce(page,dialog=>{prompt=dialog.message();dialog.dismiss()});await sec(page).getByRole('button',{name:'고객사 비활성화'}).click();
+  await expect(current(page)).toHaveText('고객사 비활성화를 취소했습니다. 변경한 내용은 없습니다.');expect(a.status).toBe('active');
+  expect(prompt).toContain('연결된 내담자 0명');expect(prompt).toContain('그대로 보존됩니다');
+  modalOnce(page,dialog=>dialog.accept());await sec(page).getByRole('button',{name:'고객사 비활성화'}).click();await expect(sec(page).getByRole('button',{name:'고객사 재활성화'})).toBeVisible();expect(a.status).toBe('inactive');
+  // 6-C6 follow-up: reactivation shows the reopening counts first; cancel keeps the company inactive.
+  modalOnce(page,dialog=>{prompt=dialog.message();dialog.dismiss()});await sec(page).getByRole('button',{name:'고객사 재활성화'}).click();
+  await expect(current(page)).toHaveText('고객사 재활성화를 취소했습니다. 변경한 내용은 없습니다.');expect(a.status).toBe('inactive');
+  expect(prompt).toContain('[고객사 재활성화 영향 확인] 합성 고객사 A');expect(prompt).toContain('진단 링크 0개 / 전체 0개');
+  modalOnce(page,dialog=>dialog.accept());
   await sec(page).getByRole('button',{name:'고객사 재활성화'}).click();await expect(sec(page).getByRole('button',{name:'고객사 비활성화'})).toBeVisible();expect(a.status).toBe('active');
   await expect(sec(page).getByRole('button',{name:/삭제/})).toHaveCount(0);
   await expect(page.locator('#admin-progress [data-kpi="total"] b')).toHaveText('0');await expect(page.locator('#admin-directory')).not.toContainText('합성 고객사 A');
-  await page.locator('a[href="#admin-assessment-url"]').click();await expect(page.getByRole('button',{name:'주소 저장'})).toBeVisible();await expect(page.locator('#live-registration')).toHaveCount(0);
+  await page.locator('a[href="#admin-assessment-url"]').click();await expect(page.getByRole('heading',{name:'진단 링크 관리'})).toBeVisible();await expect(page.locator('#assessment-url')).toHaveCount(0);await expect(page.getByRole('button',{name:'주소 저장'})).toHaveCount(0);await expect(page.locator('#live-registration')).toHaveCount(0);
   const storage=await page.evaluate(()=>JSON.stringify({local:{...localStorage},session:{...sessionStorage}}));expect(storage).not.toContain('pm@example.invalid');expect(storage).not.toContain(a.id);
   await page.getByRole('button',{name:'로그아웃',exact:true}).click();await expect(page.locator('#lg-id')).toBeVisible();await login(page);await expect(sec(page).locator('[data-company-form]')).toHaveCount(0);expect(errors).toEqual([]);
 });
@@ -318,7 +335,7 @@ test('mobile sidebar opens and closes after navigation',async({page})=>{
   await page.locator('a[href="#admin-progress"]').click();await expect(toggle).toHaveAttribute('aria-expanded','false');await expect(page.locator('#admin-progress')).toBeVisible();
   await toggle.click();await page.locator('a[href="#admin-companies"]').click();await sec(page).getByRole('button',{name:a.name,exact:true}).click();
   await expect(page.locator('.admin-content')).toContainText(a.name);await page.locator('[data-company-dashboard-tab="operations"]').click();
-  await expect(toggle).toHaveAttribute('aria-expanded','false');await expect(page.locator('.admin-company-view').getByRole('heading',{name:'내담자 관리',exact:true})).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded','false');await expect(page.locator('.admin-company-view').getByRole('heading',{name:'진단 결과 관리',exact:true})).toBeVisible();
 });
 
 test('company list, operations and settings fit desktop and mobile viewports',async({page},testInfo)=>{
@@ -338,8 +355,52 @@ test('company list, operations and settings fit desktop and mobile viewports',as
     await company.getByRole('button',{name:'고객사 설정'}).click();
     await expect(sec(page).getByRole('group',{name:'기본정보'})).toBeVisible();
     await expect(sec(page).getByRole('group',{name:'담당 PM 정보'})).toBeVisible();
-    await expect(sec(page).getByRole('heading',{name:'고객사 담당자 계정 관리'})).toBeVisible();
+    await expect(sec(page).getByRole('heading',{name:'고객사 담당자 계정 관리'})).toHaveCount(0);
     await fits('company-settings');
     await sec(page).getByRole('button',{name:'고객사 목록으로'}).click();
   }
+});
+
+test('the project-management shortcut opens the right company detail at its project area and never shows another company\'s projects',async({page})=>{
+  const h=harness(),[a,b]=await seedAssignmentCompanies(h);
+  await open(page,h);await login(page);await openCompanies(page);
+  await expect(sec(page).locator('[data-company-intro]')).toHaveText('고객사별 기본 정보와 소속 프로젝트를 관리합니다.');
+  const shortcut=id=>sec(page).locator(`[data-company-id="${id}"]`).getByRole('button',{name:'프로젝트 관리',exact:true});
+  const projects=sec(page).locator('[data-project-host]');
+  await shortcut(a.id).click();
+  await expect(sec(page).getByRole('heading',{name:'고객사 설정',exact:true})).toBeVisible();
+  await expect(sec(page).locator('[data-company-target]')).toHaveText(a.name);
+  await expect(projects.getByRole('heading',{name:'프로젝트 관리',exact:true})).toBeInViewport();
+  await projects.getByRole('button',{name:'프로젝트 등록',exact:true}).click();
+  for(const [label,value] of [['프로젝트명','A 전용 프로젝트'],['사업 시작일','2026-11-01'],['사업 종료일','2027-01-31'],['PM 이름','프로젝트 PM'],['PM 이메일','pm@example.invalid'],['PM 연락처','010-0000-0000']])await projects.getByLabel(label,{exact:false}).fill(value);
+  await projects.getByLabel('프로젝트 유형').selectOption('outplacement');
+  await projects.getByRole('button',{name:'프로젝트 저장'}).click();
+  await expect(projects.locator('[data-project-message]')).toHaveText('프로젝트를 저장했습니다.');
+  await sec(page).getByRole('button',{name:'고객사 목록으로'}).click();
+  await shortcut(b.id).click();
+  await expect(sec(page).locator('[data-company-target]')).toHaveText(b.name);
+  await expect(projects).not.toContainText('A 전용 프로젝트');await expect(projects.getByRole('heading',{name:'프로젝트 관리',exact:true})).toBeInViewport();
+  // The existing settings entry still opens the same detail without moving to the project area.
+  await sec(page).getByRole('button',{name:'고객사 목록으로'}).click();
+  await sec(page).locator(`[data-company-id="${a.id}"]`).getByRole('button',{name:'고객사 설정'}).click();
+  await expect(sec(page).locator('[data-company-target]')).toHaveText(a.name);await expect(projects).toContainText('A 전용 프로젝트');
+});
+
+test('a confirmation left open when the session ends (or the target changes) runs nothing; Escape cancels without a write',async({page})=>{
+  const h=harness(),[a]=await seedAssignmentCompanies(h);
+  const calls=await open(page,h);await login(page);await openCompanies(page);
+  const writes=()=>companyCalls(calls).filter(c=>c.method!=='GET').length;
+  await sec(page).locator(`[data-company-id="${a.id}"]`).getByRole('button',{name:'고객사 설정'}).click();
+  const toggle=sec(page).getByRole('button',{name:'고객사 비활성화'});
+  const before=writes();
+  await toggle.click();
+  const modal=page.locator('dialog[data-confirm-modal]');await expect(modal).toBeVisible();
+  await expect(modal).toContainText('연결된 내담자');await page.keyboard.press('Escape');
+  await expect(modal).toHaveCount(0);await expect(toggle).toBeFocused();expect(writes()).toBe(before);expect(a.status).toBe('active');
+  await expect(current(page)).toHaveText('고객사 비활성화를 취소했습니다. 변경한 내용은 없습니다.');
+  // Session ends while the modal is open: the pending action must not run.
+  await toggle.click();await expect(modal).toBeVisible();
+  await page.evaluate(()=>logout());
+  await expect(modal).toHaveCount(0);await expect(page.locator('#lg-id')).toBeVisible();
+  expect(writes()).toBe(before);expect(a.status).toBe('active');
 });

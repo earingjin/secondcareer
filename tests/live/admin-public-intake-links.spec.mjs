@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {serve} from '../tools/serve-static.mjs';
-import {publicIntakeStatus,validPublicIntakeLinks} from '../../src/live/admin-public-intake-links.js';
+import {publicIntakeStatus,validPublicIntakeLinks,validManagedLinks,validManagedLink} from '../../src/live/admin-public-intake-links.js';
 
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
 const apiPath='/functions/v1/secondcareer-admin-public-intake-links';
@@ -61,7 +61,7 @@ test('admin endpoint reads scoped columns only, pages all rows and does not writ
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('no-store');
   expect(validPublicIntakeLinks(response.data)).toBe(true);
-  expect(response.data).toEqual({baseUrl,intakeEnabled:true,serverTime:expect.any(String),links:own
+  expect(response.data).toEqual({baseUrl,intakeEnabled:true,postIntakeReady:false,serverTime:expect.any(String),links:own
     .map(row=>({id:row.id,enabled:row.enabled,expiresAt:row.expires_at,createdAt:row.created_at.replace('Z','.000Z')}))
     .sort((a,b)=>a.id.localeCompare(b.id))});
   for(const expiresAt of [undefined,'','invalid']){
@@ -222,8 +222,13 @@ test.describe('admin link screens',()=>{
     await expect(dashboard(page).getByRole('status')).toHaveText('공용 사전진단 링크를 복사했습니다.');
     expect(await page.evaluate(()=>window.copiedLink)).toBe(expected);
     await manage(page);
-    await expect(settings(page)).toContainText('실제 임시 접수 기록이 생성될 수 있습니다.');
     await expect(settings(page)).toContainText('조회 시각 (한국시간)');
+    // The list row copies directly; URL, open link and the open-tab notice belong to the detail screen.
+    await expect(settings(page).locator('[data-intake-url],[data-intake-open]')).toHaveCount(0);
+    await settings(page).getByRole('button',{name:'링크 복사'}).click();
+    await expect(settings(page).getByRole('status')).toContainText('사전진단 링크를 복사했습니다');
+    await settings(page).locator('[data-intake-detail-open]').click();
+    await expect(settings(page)).toContainText('실제 임시 접수 기록이 생성될 수 있습니다.');
     await page.evaluate(()=>window.rejectClipboard=true);
     await settings(page).getByRole('button',{name:'복사',exact:true}).click();
     await expect(settings(page).getByRole('status')).toContainText('직접 복사');
@@ -265,7 +270,9 @@ test.describe('admin link screens',()=>{
     await expect(dashboard(page)).toContainText('접수 가능한 링크가 2개');
     await expect(dashboard(page).locator('[data-intake-copy]')).toHaveCount(0);
     await manage(page);
-    await expect(settings(page).locator('[data-intake-open]')).toHaveCount(2);
+    // 6-C6: the list opens on "in use" links; this test follows disabled and expiring links, so it shows all.
+    await settings(page).locator('[data-intake-filter-status="all"]').click();
+    await expect(settings(page).locator('[data-intake-copy]')).toHaveCount(2);
     const disabledRow=settings(page).locator(`[data-intake-link="${disabled.id}"]`);
     await expect(disabledRow).toContainText('비활성');
     await expect(disabledRow.locator('[data-intake-copy],[data-intake-open]')).toHaveCount(0);
@@ -274,15 +281,17 @@ test.describe('admin link screens',()=>{
     await page.clock.fastForward(40_000);
     await expect(expiredRow).toContainText('만료');
     await expect(expiredRow.locator('[data-intake-copy],[data-intake-open]')).toHaveCount(0);
+    expect(calls.filter(path=>path===apiPath)).toHaveLength(1);
+    // The URL itself is on the detail screen (still no extra read).
+    await settings(page).locator(`[data-intake-link="${stable.id}"] [data-intake-detail-open]`).click();
     await expect(settings(page).getByLabel('설문 URL',{exact:true})).toHaveValue(`${baseUrl}?entry=pre&linkId=${stable.id}`);
     expect(calls.filter(path=>path===apiPath)).toHaveLength(1);
     options.override=result=>({...result,data:{
       ...result.data,serverTime:new Date(Date.parse(result.data.serverTime)+40_000).toISOString()
     }});
-    const next=updatedUrl;
-    await page.locator('#assessment-url').fill(next);
-    await page.getByRole('button',{name:'주소 저장'}).click();
-    await expect(settings(page).getByLabel('설문 URL',{exact:true})).toHaveValue(`${next}?entry=pre&linkId=${stable.id}`);
+    await expect(page.locator('#assessment-url')).toHaveCount(0);
+    await settings(page).locator('[data-intake-back]').click();
+    await settings(page).locator('[data-intake-refresh]').first().click();
     await expect(expiredRow).toContainText('만료');
     expect(calls.filter(path=>path===apiPath)).toHaveLength(2);
     expect(calls.filter(path=>path.endsWith('secondcareer-admin-directory'))).toHaveLength(1);
@@ -294,12 +303,12 @@ test.describe('admin link screens',()=>{
     await open(page,h,options);await login(page);
     await expect(dashboard(page)).toContainText('공용 사전진단 링크를 불러오지 못했습니다.');
     await expect(page.locator('[data-admin-dashboard-kpi="participants"]')).toBeVisible();
-    await page.getByRole('link',{name:'내담자 관리',exact:true}).click();
+    await page.getByRole('link',{name:'진단 결과 관리',exact:true}).click();
     await expect(page.locator('#admin-directory [data-dir-participant]')).toHaveCount(1);
     await page.getByRole('link',{name:'진단 링크 관리',exact:true}).click();
     const retry=settings(page).getByRole('button',{name:'다시 조회'});
     options.override=null;await retry.click();
-    await expect(settings(page).getByLabel('설문 URL',{exact:true})).toBeVisible();
+    await expect(settings(page).getByRole('button',{name:'링크 복사'})).toBeVisible();
     options.override=result=>({...result,data:{...result.data,baseUrl:'javascript:alert(1)'}});
     await retry.click();
     await expect(settings(page)).toContainText('불러오지 못했습니다.');
@@ -307,11 +316,11 @@ test.describe('admin link screens',()=>{
     options.override=()=>({status:403,data:{error:'FORBIDDEN'}});
     await retry.click();
     await expect(settings(page)).toContainText('조회할 권한이 없습니다.');
-    await expect(page.locator('#assessment-url')).toBeEnabled();
+    await expect(page.locator('#assessment-url')).toHaveCount(0);await expect(page.locator('#admin-directory')).toHaveCount(1);
     options.override=()=>({status:503,data:{error:'QUERY_FAILED'}});
     await retry.click();
     await expect(settings(page)).toContainText('불러오지 못했습니다.');
-    await expect(page.locator('#assessment-url')).toBeEnabled();
+    await expect(page.locator('#assessment-url')).toHaveCount(0);await expect(page.locator('#admin-directory')).toHaveCount(1);
     options.override=null;h.state.publicIntakeEnabled=false;await retry.click();
     await expect(settings(page)).toContainText('접수가 중지되어 있습니다.');
     await expect(settings(page).locator('[data-intake-copy],[data-intake-open]')).toHaveCount(0);
@@ -321,7 +330,7 @@ test.describe('admin link screens',()=>{
     await expect(settings(page).locator('[data-intake-link]')).toContainText('기준 주소 오류');
     await expect(settings(page).locator('[data-intake-copy],[data-intake-open]')).toHaveCount(0);
     h.state.tables.public_intake_links=[];await retry.click();
-    await expect(settings(page)).toContainText('등록된 링크가 없습니다.');
+    await expect(settings(page)).toContainText('등록된 사전진단 링크가 없습니다.');
   });
 
   test('a link gateway 401 leaves a valid admin session and permits a scoped retry',async({page})=>{
@@ -330,19 +339,19 @@ test.describe('admin link screens',()=>{
     const calls=await open(page,h,options);await login(page);
     await expect(dashboard(page)).toContainText('공용 사전진단 링크를 불러오지 못했습니다.');
     await expect(page.locator('[data-admin-dashboard-kpi="participants"]')).toBeVisible();
-    await page.getByRole('link',{name:'내담자 관리',exact:true}).click();
+    await page.getByRole('link',{name:'진단 결과 관리',exact:true}).click();
     await expect(page.locator('#admin-directory [data-dir-participant]')).toHaveCount(1);
     expect(calls.filter(path=>path.endsWith('/secondcareer-account'))).toHaveLength(2);
     options.override=null;
     await page.getByRole('link',{name:'진단 링크 관리',exact:true}).click();
     await settings(page).getByRole('button',{name:'다시 조회'}).click();
-    await expect(settings(page).getByLabel('설문 URL',{exact:true})).toBeVisible();
+    await expect(settings(page).getByRole('button',{name:'링크 복사'})).toBeVisible();
   });
 
   test('a link 401 confirmed by the account endpoint clears an invalid admin session',async({page})=>{
     const h=fixture(fixtureLink());
     const calls=await open(page,h);await login(page);await manage(page);
-    await expect(settings(page).getByLabel('설문 URL',{exact:true})).toBeVisible();
+    await expect(settings(page).getByRole('button',{name:'링크 복사'})).toBeVisible();
     delete h.state.users[ids.admin];
     await settings(page).getByRole('button',{name:'다시 조회'}).click();
     await expect(page.locator('#lg-id')).toBeVisible();
@@ -380,4 +389,33 @@ test.describe('admin link screens',()=>{
     await expect(page.locator('[data-intake-dashboard],[data-intake-settings]')).toHaveCount(0);
     expect(calls.filter(path=>path===apiPath)).toHaveLength(2);
   });
+});
+
+// Post-link activation: status of a post link follows its own state and the server's postIntakeReady flag.
+test('post link status: active, disabled, expired, stopped (server not ready), target inactive, stale and invalid base URL',()=>{
+  const now=Date.parse('2026-06-01T00:00:00Z');
+  const data=(over={})=>({serverTime:'2026-06-01T00:00:00Z',intakeEnabled:false,postIntakeReady:true,baseUrl,links:[],...over});
+  const link=(over={})=>({id:randomUUID(),phase:'post',enabled:true,expiresAt:null,createdAt:'2026-01-01T00:00:00Z',...over});
+  expect(publicIntakeStatus(data(),link(),now)).toBe('active');                                   // independent of the pre switch
+  expect(publicIntakeStatus(data({intakeEnabled:true,postIntakeReady:false}),link(),now)).toBe('stopped');
+  expect(publicIntakeStatus(data({postIntakeReady:undefined}),link(),now)).toBe('stopped');        // older server: not ready
+  expect(publicIntakeStatus(data(),link({enabled:false}),now)).toBe('disabled');
+  expect(publicIntakeStatus(data(),link({expiresAt:'2026-05-31T00:00:00Z'}),now)).toBe('expired');
+  expect(publicIntakeStatus(data(),link({companyActive:false}),now)).toBe('targetInactive');
+  expect(publicIntakeStatus(data(),link({projectActive:false}),now)).toBe('targetInactive');
+  expect(publicIntakeStatus(data({stale:true}),link(),now)).toBe('unverified');
+  expect(publicIntakeStatus(data({baseUrl:null}),link(),now)).toBe('invalid');
+  // Pre links are unchanged: they follow the pre switch only, whatever the post flag says.
+  expect(publicIntakeStatus(data({intakeEnabled:true,postIntakeReady:false}),link({phase:'pre'}),now)).toBe('active');
+  expect(publicIntakeStatus(data({intakeEnabled:false,postIntakeReady:true}),link({phase:'pre'}),now)).toBe('stopped');
+});
+test('management validation accepts enabled post links and a boolean readiness flag only',()=>{
+  const base=()=>({serverTime:'2026-06-01T00:00:00Z',intakeEnabled:true,baseUrl,companies:[],projects:[],links:[]});
+  const managed=(over={})=>({id:randomUUID(),name:'사후',phase:'post',companyId:null,projectId:null,enabled:true,expiresAt:null,
+    createdAt:'2026-01-01T00:00:00Z',updatedAt:'2026-01-01T00:00:00.000001Z',companyName:null,projectName:null,companyActive:null,projectActive:null,...over});
+  expect(validManagedLinks({...base(),postIntakeReady:true,links:[managed()]})).toBe(true);
+  expect(validManagedLinks({...base(),postIntakeReady:false,links:[managed({enabled:false})]})).toBe(true);
+  expect(validManagedLinks({...base(),links:[managed()]})).toBe(true);                       // flag absent: treated as not ready
+  for(const bad of ['true',1,null])expect(validManagedLinks({...base(),postIntakeReady:bad,links:[]})).toBe(false);
+  expect(validManagedLink(managed())).toBe(true);
 });

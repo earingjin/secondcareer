@@ -91,7 +91,8 @@ test('assigned counselor list and both report paths read the current official co
     const list=await getList();
     expect(list.status).toBe(200);
     expect(list.data.participants.map(p=>p.id)).toEqual([P.submitted,P.draft,P.none]);
-    expect(list.data.participants[0]).toMatchObject({anonymous_intake:true,company_name:'가 기업',company_id:id,official_company_name:name});
+    expect(list.data.participants[0]).toMatchObject({anonymous_intake:true,company_id:id,official_company_name:name});
+    expect(list.data.participants.every(p=>!('company_name' in p))).toBe(true);
     const reads=h.state.reads.filter(r=>r.table==='client_companies');
     expect(reads.length>0).toBe(!!id);
     for(const {filters} of reads)expect(filters).toEqual(expect.arrayContaining([['organization_id',ids.org,'eq'],['id',[id],'in']]));
@@ -101,7 +102,7 @@ test('assigned counselor list and both report paths read the current official co
       const html=sheets(r.data.html);
       expect(html).toBe(sheets(other.data.html));
       expect(html).not.toContain('과거 응답에 남은 값');
-      expect(html.match(new RegExp(`공식 고객사(?: <b>|</th><td colspan="3">)${htmlName}`,'g'))).toHaveLength(count);
+      expect(html.match(new RegExp(`고객사(?: <b>|</th><td colspan="3">)${htmlName}`,'g'))).toHaveLength(count);
       if(kind!=='p')expect(html).toContain('입력 경력 회사');
     }
   }
@@ -109,7 +110,7 @@ test('assigned counselor list and both report paths read the current official co
   first.organization_id='other-org';
   expect((await getList()).data.participants[0]).toMatchObject({company_id:COMPANY_A,official_company_name:null});
   for(const r of [await admin(h,ids.admin,p.id,'p'),await counselor(h,ids.counselor,p.id,'p')]){
-    expect(r.data.html).toContain('공식 고객사 <b>고객사 확인 필요</b>');
+    expect(r.data.html).toContain('고객사 <b>고객사 확인 필요</b>');
     expect(r.data.html).not.toContain('링크 고객사');
   }
   h.state.failReadsOf='client_companies';
@@ -118,7 +119,7 @@ test('assigned counselor list and both report paths read the current official co
   expect(list.data.participants[0]).toMatchObject({company_id:COMPANY_A,official_company_name:null});
   for(const r of [await admin(h,ids.admin,p.id,'p'),await counselor(h,ids.counselor,p.id,'p')]){
     expect(r.status).toBe(200);
-    expect(r.data.html).toContain('공식 고객사 <b>고객사 확인 필요</b>');
+    expect(r.data.html).toContain('고객사 <b>고객사 확인 필요</b>');
   }
 });
 
@@ -243,6 +244,9 @@ test.describe('admin report screen',()=>{
     await page.emulateMedia({media:'print'});await page.evaluate(()=>window.dispatchEvent(new Event('beforeprint')));
     const s=(await page.pdf({preferCSSPageSize:true,printBackground:true})).toString('latin1');
     await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));await page.emulateMedia({media:null});
+    // 6-A: personal reports stay A4 portrait (the landscape page is only for the aggregate report).
+    const boxes=[...s.matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g)].map(m=>[+m[1],+m[2]]);
+    expect(boxes.length).toBeGreaterThan(0);for(const [w,h] of boxes){expect(h).toBeGreaterThan(w);expect(Math.abs(h-841.9)).toBeLessThan(2)}
     const counts=[...s.matchAll(/\/Type\s*\/Pages[^>]*?\/Count\s+(\d+)/g)].map(m=>+m[1]).concat([...s.matchAll(/\/Count\s+(\d+)[^>]*?\/Type\s*\/Pages/g)].map(m=>+m[1]));
     return counts.length?Math.max(...counts):null;
   }
@@ -292,20 +296,22 @@ test.describe('admin report screen',()=>{
     a.answers.reg.name='긴 이름 예시';a.answers.reg.email='long-address+'.repeat(5)+'@example.invalid';a.answers.reg.careers[0].co='긴 회사명 '.repeat(10);a.answers.reg.careers[0].task='긴 상담 업무 '.repeat(15);
     await open(page,h);await login(page);await page.locator('a[href="#admin-directory"]').click();await selectResult(row(page,'보고서대상'),'상담사용 세컨플래닝 프로파일');
     const fourth=page.locator('.counselor-profile-page');await expect(fourth).toContainText('01. 응답자 기본 정보');await page.emulateMedia({media:'print'});await page.evaluate(()=>window.dispatchEvent(new Event('beforeprint')));
-    const bounds=await fourth.evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth,height:el.scrollHeight,zoom:Number(el.style.zoom||1),last:el.lastElementChild.getBoundingClientRect().bottom,top:el.getBoundingClientRect().top}));
-    expect(bounds.scroll).toBeLessThanOrEqual(bounds.width+1);expect(bounds.zoom).toBeGreaterThan(0.6);expect(bounds.last-bounds.top).toBeLessThanOrEqual(1030);await fourth.screenshot({path:testInfo.outputPath('page4.png')});
+    const bounds=await fourth.evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth,height:el.scrollHeight,box:el.clientHeight,zoom:Number(el.style.zoom||1),last:el.lastElementChild.getBoundingClientRect().bottom,top:el.getBoundingClientRect().top}));
+    expect(bounds.scroll).toBeLessThanOrEqual(bounds.width+1);expect(bounds.zoom).toBeGreaterThan(0.6);expect(bounds.last-bounds.top).toBeLessThanOrEqual(1123);expect(bounds.height).toBeLessThanOrEqual(bounds.box+1);   // A4 page (297mm = 1123px): the content fits the fixed page without overflowing
+    await fourth.screenshot({path:testInfo.outputPath('page4.png')});
     expect(await fourth.locator('th,td').evaluateAll(cells=>cells.filter(el=>el.scrollWidth>el.clientWidth+1).length)).toBe(0);
     await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));await page.emulateMedia({media:null});expect(await pdfPages(page)).toBe(5);
   });
 
   test('10 admin opens both report kinds from the list, prints and returns with filters kept',async({page},testInfo)=>{
     const errors=[];page.on('pageerror',e=>errors.push(String(e)));
-    const h=seed();const calls=await open(page,h);await login(page);
+    const h=seedCompanies(seed());h.state.tables.participants.find(p=>p.id===P.draft).company_id=COMPANY_A;
+    const calls=await open(page,h);await login(page);
     await page.locator('a[href="#admin-directory"]').click();
     await expect(row(page,'보고서대상')).toBeVisible();
     await expect(row(page,'임시저장대상').locator('[data-admin-report]')).toHaveCount(0);await expect(row(page,'임시저장대상')).toContainText('임시저장 상태 · 최종 제출 후 조회 가능');
     await expect(row(page,'미시작대상').locator('[data-admin-report]')).toHaveCount(0);await expect(row(page,'미시작대상')).toContainText('미시작 · 최종 제출 후 조회 가능');
-    await page.locator('#dir-company').selectOption({label:'가 기업'});
+    await page.locator('#dir-company').selectOption(COMPANY_A);
     const summary=row(page,'보고서대상').locator('summary');
     await summary.focus();await page.keyboard.press('Enter');
     const viewport=page.viewportSize();
@@ -334,7 +340,7 @@ test.describe('admin report screen',()=>{
     await expect(page.locator('a[href="#admin-directory"]')).toHaveAttribute('aria-current','page');
     await expect(page.locator('section.sheet')).toHaveCount(0);
     await expect(page.locator('#dir-name')).toHaveValue('보고서대상');await expect(summary).toBeFocused();
-    await expect(page.locator('#dir-company')).toHaveValue('0');await expect(page.locator('[data-dir-participants] tr[data-dir-participant]')).toHaveCount(1);
+    await expect(page.locator('#dir-company')).toHaveValue(COMPANY_A);await expect(page.locator('[data-dir-participants] tr[data-dir-participant]')).toHaveCount(1);
     await page.locator('#dir-name').fill('');await expect(page.locator('[data-dir-participants] tr[data-dir-participant]')).toHaveCount(2);
     await expect(page.locator('#admin-progress [data-kpi="total"] b')).toHaveText('4');
     expect(calls.filter(c=>c.includes('secondcareer-admin-report')).every(c=>!c.includes('companyId='))).toBe(true);
@@ -343,7 +349,7 @@ test.describe('admin report screen',()=>{
 
   test('company operations opens the existing printable reports and returns to the selected company',async({page})=>{
     const h=seedCompanies(seed()),calls=await open(page,h);await login(page);
-    await page.getByRole('link',{name:'고객사 관리',exact:true}).click();
+    await page.getByRole('link',{name:'고객사·프로젝트 관리',exact:true}).click();
     await page.locator(`[data-company-id="${COMPANY_A}"]`).getByRole('button',{name:'가 기업',exact:true}).click();
     await page.locator('[data-company-dashboard-tab="operations"]').click();
     const companyRow=page.locator('section[aria-live="polite"] [data-dir-participant]').filter({hasText:'보고서대상'});
@@ -361,7 +367,7 @@ test.describe('admin report screen',()=>{
 
   test('failed company report leaves the selected company and no previous report visible',async({page})=>{
     const h=seedCompanies(seed());await open(page,h,{reportStatus:503});await login(page);
-    await page.getByRole('link',{name:'고객사 관리',exact:true}).click();
+    await page.getByRole('link',{name:'고객사·프로젝트 관리',exact:true}).click();
     await page.locator(`[data-company-id="${COMPANY_A}"]`).getByRole('button',{name:'가 기업',exact:true}).click();
     await page.locator('[data-company-dashboard-tab="operations"]').click();
     await selectResult(page.locator('section[aria-live="polite"] [data-dir-participant]').filter({hasText:'보고서대상'}),'상담사용 세컨플래닝 프로파일');

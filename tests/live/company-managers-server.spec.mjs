@@ -20,7 +20,7 @@ test('admin issues multiple managers; private mapping, initial change and minima
   expect((await change(h,managerId)).data).toEqual({changed:true});expect(h.signIn(loginId,temporaryPassword)).toBeNull();
   expect(h.signIn(loginId,'Changed-manager-123!')?.id).toBe(managerId);
   const view=await context(h,managerId);expect(view.data).toEqual({profile:{role:'company_manager'},mustChangePassword:false,companies:[{id:c.id,name:c.name}]});
-  expect((await h.call(h.account.handleAccount,managerId)).data).toEqual(view.data);
+  expect((await h.call(h.account.handleAccount,managerId)).data).toEqual({...view.data,companyManagerEnabled:true});
   expect((await adminCall(h,c,issueBody('another@example.invalid'))).status).toBe(201);
   const list=(await adminCall(h,c)).data;expect(list.managers).toHaveLength(2);expect(list.managers.every(m=>m.hasAccess&&m.status==='active')).toBe(true);
   expect(JSON.stringify(list)).not.toMatch(/password/i);expect(JSON.stringify(h.state.tables)).not.toContain(temporaryPassword);

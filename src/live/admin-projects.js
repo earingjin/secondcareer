@@ -1,4 +1,5 @@
 import {esc} from './fields.js';
+import {confirmImpact} from './impact-confirm.js';
 
 export const PROJECT_TYPES=[
   ['reemployment','재취업지원서비스'],
@@ -44,24 +45,24 @@ export function createAdminProjects({api,canUse}){
     ].join('')).join('');
     const lastPage=Math.max(1,Math.ceil((s.data?.total??0)/s.query.pageSize));
     host.innerHTML=[
-      '<h3>프로젝트 관리</h3>',
+      '<h3 tabindex="-1">프로젝트 관리</h3><p class="hintline">이 고객사에 소속된 프로젝트를 등록하고 관리합니다.</p>',
       company.status==='inactive'?'<p class="hintline">비활성 고객사는 프로젝트를 새로 등록하거나 재활성화할 수 없습니다.</p>':'',
       '<p role="status" data-project-message>',esc(s.working?'처리 중입니다.':s.message),'</p>',
       s.form?[
         '<button class="btn ghost" type="button" data-project-action="close" ',off,'>프로젝트 목록으로</button>',
         '<form data-project-form><fieldset class="admin-settings-group"><legend>',s.detail?'프로젝트 설정':'새 프로젝트 등록',
         '</legend><div class="admin-settings-fields">',FIELDS.map(field).join(''),'</div>',
-        '<button class="btn" ',off,'>프로젝트 저장</button></fieldset></form>',
+        '<div class="acts admin-settings-actions"><button class="btn" ',off,'>프로젝트 저장</button></div></fieldset></form>',
         s.detail?'<button class="btn ghost" type="button" data-project-action="status" '+
           (s.detail.status==='inactive'&&company.status!=='active'?'disabled':off)+'>'+
           (s.detail.status==='active'?'프로젝트 비활성화':'프로젝트 재활성화')+'</button>':''
       ].join(''):[
-        '<form data-project-search><div class="filters"><label for="project-search">프로젝트명 검색</label>',
+        '<form data-project-search><div class="admin-form-toolbar"><label for="project-search">프로젝트명 검색 ',
         '<input class="in" id="project-search" name="search" maxlength="200" value="',esc(s.query.search),'" ',off,'>',
-        '<label for="project-status">프로젝트 상태</label><select class="in" id="project-status" name="status" ',off,'>',
+        '</label><label for="project-status">프로젝트 상태 <select class="in" id="project-status" name="status" ',off,'>',
         statuses.map(([v,label])=>'<option value="'+v+'" '+(s.query.status===v?'selected':'')+'>'+label+'</option>').join(''),
-        '</select><button class="btn ghost" ',off,'>프로젝트 목록 조회</button>',
-        '<button class="btn" type="button" data-project-action="new" ',company.status==='active'?off:'disabled','>프로젝트 등록</button></div></form>',
+        '</select></label><div class="acts"><button class="btn ghost" ',off,'>프로젝트 목록 조회</button>',
+        '<button class="btn" type="button" data-project-action="new" ',company.status==='active'?off:'disabled','>프로젝트 등록</button></div></div></form>',
         s.data?[
           '<div class="scroll admin-table-scroll" tabindex="0" role="region" aria-label="프로젝트 목록">',
           '<table class="t" data-project-list><thead><tr><th>프로젝트명</th><th>유형</th><th>사업 기간</th><th>담당 PM</th><th>상태</th><th>업무</th></tr></thead><tbody>',
@@ -110,14 +111,22 @@ export function createAdminProjects({api,canUse}){
     if(state.form.end_date<state.form.start_date){state.message='종료일은 시작일보다 빠를 수 없습니다.';draw();return}
     await save(id,{...state.form,...(id?{expectedUpdatedAt:state.detail.updated_at}:{companyId:company.id})});
   }
-  async function save(id,body){
+  async function save(id,body,name=null){
     await operate(async run=>{
-      const result=await api.saveProject(id,body);
+      // 6-C6: a deactivation (business end) and a reactivation show the server's impact counts first and send the
+      // confirmed impact. Other edits (name, dates, PM) are saved as before.
+      const off=body.status==='inactive';let reopenEnded=0;
+      const result=body.status
+        ?await confirmImpact({kind:off?'project':'project-reactivate',name,includeCompanyManagers:api.companyManagerAdminAvailable(),load:()=>api.projectImpact(id),stillValid:()=>current(run),execute:key=>api.saveProject(id,{...body,confirmedImpact:key}),
+          question:off?'프로젝트를 비활성화(업무 종료)하시겠습니까?':'프로젝트를 재활성화하시겠습니까?',onConfirmed:i=>{reopenEnded=i.reopenEndedLinks||0}})
+        :await api.saveProject(id,body);
       if(!current(run))return;
+      if(result===null){state.message=`프로젝트 ${off?'비활성화':'재활성화'}를 취소했습니다. 변경한 내용은 없습니다.`;return}
       if(!detailOK(result?.project,company.id)||(id&&result.project.id!==id)||(body.status&&result.project.status!==body.status)){
         throw Error('프로젝트 저장 결과를 확인하지 못했습니다. 목록을 다시 조회해 주세요.');
       }
-      state.detail=result.project;state.form=values(result.project);state.data=null;state.message='프로젝트를 저장했습니다.';
+      state.detail=result.project;state.form=values(result.project);state.data=null;
+      state.message='프로젝트를 저장했습니다.'+(reopenEnded?` 종료일이 지난 이 프로젝트의 링크 ${reopenEnded}개가 다시 접수를 받습니다. 진단 링크 관리의 "종료일 경과 링크 확인"에서 확인해 주세요.`:'');
       try{await load(run,{...state.query,page:1})}
       catch{if(current(run))state.message='프로젝트는 저장했지만 목록을 불러오지 못했습니다. 목록을 다시 조회해 주세요.'}
     });
@@ -142,8 +151,7 @@ export function createAdminProjects({api,canUse}){
     if(action==='status'&&state.detail){
       const status=state.detail.status==='active'?'inactive':'active';
       if(status==='active'&&company.status!=='active')return;
-      if(status==='inactive'&&!window.confirm(state.detail.name+' 프로젝트를 비활성화할까요?'))return;
-      await save(state.detail.id,{status,expectedUpdatedAt:state.detail.updated_at});
+      await save(state.detail.id,{status,expectedUpdatedAt:state.detail.updated_at},state.detail.name);
     }
   }
   function detach(){

@@ -14,12 +14,14 @@ import {validPost,validSat,sameSat,SAT_SCORES,SAT_CHOICES} from './post-rules.js
 import {adminProgressView,validProgress,adminCompanyProgressView,validCompanyProgress} from './admin-progress-view.js';
 import {adminDirectoryView,validDirectory,adminCompanyDirectoryView,validCompanyDirectory,ADMIN_REPORT_LABELS,NO_FILTER,directoryEditorView,directoryProjects,filterParticipants,isPending} from './admin-directory-view.js';
 import {adminDashboardView} from './admin-dashboard-view.js';
+import {confirmModal,closeConfirmModal} from './confirm-modal.js';
 import {compareView,validCompare} from './compare-view.js';
 import {validManagedLinks,publicIntakeUrl,publicIntakeView} from './admin-public-intake-links.js';
 import {createIntakeLinkManager} from './admin-intake-link-manager.js';
 import {createAdminCounselors} from './admin-counselors.js';
 import {createAdminCompanies} from './admin-companies.js';
-import {adminAggregateView,adminAggregatePrintView,validAggregate,validCompanyAggregate} from './admin-aggregate-view.js';
+import {kstDay} from './admin-directory-view.js';
+import {adminAggregatePrintView} from './admin-aggregate-view.js';
 import {createAdminAnalysis} from './admin-analysis-view.js';
 import {managerDashboardView,validManagerProgress} from './company-manager-dashboard.js';
 import {esc,getPath,matchesOfficialCompany,setPath} from './fields.js';
@@ -34,9 +36,14 @@ let postTimer=null,postSaving=null,postDirty=false,postUpdatedAt=null,postMessag
 let satIssues=[],postLocked=false,postSubmitting=false,postAvailable=false,postLinkOn=false;
 // DEV-014: participant-side post approval from the server (the server still checks every request).
 let postApproved=false;
-let counselorFilter={name:'',status:'all',company:'all',officialCompany:'all',page:1};
+let counselorFilter={name:'',status:'all',company:'all',page:1};
 let counselorReturn=null,counselorLoadError=false,counselorLastLoadedAt=null;
 let mustChangePassword=false,managerCompanies=[];
+const isManagerEntry=new URLSearchParams(location.search).get('entry')==='company-manager';
+let managerEntryAvailable=false;
+// REQ-UX-02: UI for the legacy account-based assessment address is hidden (settings, save logic and URL builders stay; set true to restore).
+const SHOW_ACCOUNT_URL_SETTINGS=false;
+let noticePreview=null;
 let assessmentUrl='',assessmentUrlMessage='',assessmentUrlInput='';
 let publicIntakeLinks={data:null,loading:false,error:'',feedback:''},publicIntakeRun=0,publicIntakeTimer=null;
 // REQ-A-004: update counts without re-rendering the URL input.
@@ -44,9 +51,6 @@ let progress={data:null,loading:false,message:''},progressRun=0;
 let directory={data:null,loading:false,message:'',filter:{...NO_FILTER}},directoryRun=0;
 let adminReportReturn=null;
 const assignmentRetries=new Map();
-// REQ-A-006/007: loaded only when the administrator opens it.
-let aggregate={data:null,loading:false,message:'',tab:'r1'},aggregateRun=0;
-let companyAggregate={data:null,loading:false,message:'',tab:'r1',companyId:null},companyAggregateRun=0;
 // REQ-A-016: organization name from the server account response (organizations.name), shown on the printed report only when present.
 let organizationName='';
 // STEP 14-D: company manager counts for the selected allowed company. Kept in memory only.
@@ -73,11 +77,11 @@ window.addEventListener('pagehide',()=>counselorAccounts.reset());
 // Scoped link management owns the settings slot; its input state survives repaints and timers.
 const intakeManager=createIntakeLinkManager({api,canUse:()=>profile?.role==='admin'&&!mustChangePassword,ctx:()=>publicIntakeLinks,reload:options=>loadPublicIntakeLinks(options),apply:applyIntakeLink,markStale:markIntakeStale});
 let selectedAdminCompany=null,adminCompanyTab='progress';
-const companyTabs=[['progress','진단 진행 현황'],['operations','내담자 관리'],['aggregate','통합 분석보고서']];
+const companyTabs=[['progress','진단 진행 현황'],['operations','진단 결과 관리'],['aggregate','통합 분석보고서']];
 let adminScope='organization',adminMenu='admin-dashboard';
 const adminMenuGroups=[
   ['운영 업무',[
-    ['admin-dashboard','운영 대시보드'],['admin-directory','내담자 관리'],['admin-companies','고객사 관리'],
+    ['admin-dashboard','운영 대시보드'],['admin-directory','진단 결과 관리'],['admin-companies','고객사·프로젝트 관리'],
     ['admin-counselors','상담사 관리'],['admin-assessment-url','진단 링크 관리']
   ]],
   ['통계 및 분석',[
@@ -109,7 +113,7 @@ async function loadCompanyDirectory(){
  catch(error){if(run!==companyDirectoryRun||selectedAdminCompany?.id!==id)return;companyDirectory={...companyDirectory,data:null,loading:false,message:error.message}}
  if(adminScope==='company'&&adminCompanyTab==='operations'&&!adminSub())paintDirectory(true);
 }
-function clearCompanyProgress(){clearCompanyDirectory();companyProgressRun++;companyProgress={data:null,loading:false,message:''};companyAggregateRun++;companyAggregate={data:null,loading:false,message:'',tab:'r1',companyId:null};adminAnalysis.reset()}
+function clearCompanyProgress(){clearCompanyDirectory();companyProgressRun++;companyProgress={data:null,loading:false,message:''};adminAnalysis.reset()}
 async function loadCompanyProgress(){
   if(profile?.role!=='admin'||mustChangePassword||!selectedAdminCompany)return;
   const id=selectedAdminCompany.id,run=++companyProgressRun;companyProgress={data:null,loading:true,message:''};render();
@@ -132,14 +136,15 @@ const survey=createSurvey({save:()=>{},render,nav,toast,getPath,setPath,OPT,LIM,
 const mobileSurvey=createMobileSurvey({getProfile:()=>profile,steps:view.WSTEPS,missing:survey.missing,goStep:survey.goStep,goQ:survey.goQ,nextFrom:survey.nextFrom,render,toast});
 const edits=createCounselorEdit({byId,getDB:()=>records,save:()=>{},nav,render,toast,missing:survey.missing,ansText:view.ansText,getWSTEPS:()=>view.WSTEPS,getCounselors:()=>COUNSELORS,persistEdit, EVAL_VERSION:'',toAssessment:()=>null});
 
-function reset(){compareData=null;compareRecord=null;counselorReturn=null;counselorLoadError=false;clearPublicIntakeLinks();assignmentRetries.clear();adminReportReturn=null;clearCompanyProgress();selectedAdminCompany=null;adminCompanyTab='progress';counselorAccounts.reset();managerCompanies=[];managerProgress={companyId:null,data:null,loading:false,message:''};managerRun++;companyManager.reset();clearAggregatePrint();organizationName='';mobileSurvey.reset();progress={data:null,loading:false,message:''};progressRun++;directory={data:null,loading:false,message:'',filter:{...NO_FILTER}};directoryRun++;aggregate={data:null,loading:false,message:'',tab:'r1'};aggregateRun++;assessmentUrl='';assessmentUrlInput='';assessmentUrlMessage='';epoch++;clearTimeout(postTimer);postSaving=null;postDirty=false;postUpdatedAt=null;postMessage='';postLocked=false;postSubmitting=false;satIssues=[];postAvailable=false;postApproved=false;profile=null;records=[];participants=[];setCounselors({});S.user=null;S.cedit=null;S.res=null;S.mode='participant';S.mode2='pre';S.view='login';S.step=0;S.showMiss={};busy=false;reportHTML='';counselorFilter={name:'',status:'all',company:'all',officialCompany:'all',page:1}}
+function reset(){closeConfirmModal();closeNoticePreview();compareData=null;compareRecord=null;counselorReturn=null;counselorLoadError=false;clearPublicIntakeLinks();assignmentRetries.clear();adminReportReturn=null;clearCompanyProgress();selectedAdminCompany=null;adminCompanyTab='progress';counselorAccounts.reset();managerCompanies=[];managerProgress={companyId:null,data:null,loading:false,message:''};managerRun++;companyManager.reset();clearAggregatePrint();organizationName='';mobileSurvey.reset();progress={data:null,loading:false,message:''};progressRun++;directory={data:null,loading:false,message:'',filter:{...NO_FILTER}};directoryRun++;assessmentUrl='';assessmentUrlInput='';assessmentUrlMessage='';epoch++;clearTimeout(postTimer);postSaving=null;postDirty=false;postUpdatedAt=null;postMessage='';postLocked=false;postSubmitting=false;satIssues=[];postAvailable=false;postApproved=false;profile=null;records=[];participants=[];setCounselors({});S.user=null;S.cedit=null;S.res=null;S.mode='participant';S.mode2='pre';S.view='login';S.step=0;S.showMiss={};busy=false;reportHTML='';counselorFilter={name:'',status:'all',company:'all',page:1}}
 function hydrate(data){
   counselorLoadError=false;
   if(!data.profile||!['participant','counselor','admin','company_manager'].includes(data.profile.role)||!Array.isArray(data.participants)||!Array.isArray(data.assessments))throw Error('권한 또는 조회 응답이 올바르지 않습니다.');
   if(profile&&(profile.user_id!==data.profile.user_id||profile.organization_id!==data.profile.organization_id||
-    profile.role!==data.profile.role||data.mustChangePassword===true))clearPublicIntakeLinks();
+    profile.role!==data.profile.role||data.mustChangePassword===true)){clearPublicIntakeLinks();clearAggregatePrint()}
   managerCompanies=[];
   if(data.profile.role==='company_manager'){
+    managerEntryAvailable=true;
     if(!Array.isArray(data.companies)||!data.companies.every(c=>typeof c.id==='string'&&typeof c.name==='string')||data.participants.length||data.assessments.length)throw Error('고객사 권한 응답을 확인하지 못했습니다.');
     managerCompanies=[...data.companies].sort((a,b)=>a.name.localeCompare(b.name,'ko'));
   }
@@ -147,12 +152,11 @@ function hydrate(data){
   assessmentUrl=typeof data.assessmentUrl==='string'?data.assessmentUrl.trim():'';assessmentUrlInput=assessmentUrl;organizationName=typeof data.organizationName==='string'?data.organizationName.trim():'';
   records=participants.map(p=>{
     const a=data.assessments.find(a=>a.participant_id===p.id&&a.phase==='pre');
-    return {id:p.id,nick:p.display_name,company:p.company_name||a?.answers?.reg?.careers?.[0]?.co||'',reg:{careers:[{co:p.company_name||''},{},{}],phone:view.fmtPhone(p.phone||''),consent:false},goal:{},expect:{},pre:Array(ITEM_COUNT).fill(null),post:null,done:{reg:false,goal:false,expect:false},...a?.answers,counselor:p.counselor_user_id,status:a?.status||'draft',submittedAt:a?.submitted_at||null,preDate:a?.dateOfAssessment||null,_updatedAt:a?.updated_at||null,_assessmentId:a?.id||null,companyId:p.company_id,officialCompanyName:p.official_company_name,loginId:typeof p.login_id==='string'?p.login_id:null,anonymousIntake:p.anonymous_intake===true};
+    return {id:p.id,nick:p.display_name,reg:{careers:[{co:p.company_name||''},{},{}],phone:view.fmtPhone(p.phone||''),consent:false},goal:{},expect:{},pre:Array(ITEM_COUNT).fill(null),post:null,done:{reg:false,goal:false,expect:false},...a?.answers,counselor:p.counselor_user_id,status:a?.status||'draft',submittedAt:a?.submitted_at||null,preDate:a?.dateOfAssessment||null,_updatedAt:a?.updated_at||null,_assessmentId:a?.id||null,companyId:p.company_id,officialCompanyName:p.official_company_name,loginId:typeof p.login_id==='string'?p.login_id:null,anonymousIntake:p.anonymous_intake===true};
   });
   if(profile.role==='counselor'){
     counselorLastLoadedAt=new Date().toLocaleString('ko-KR');
-    if(counselorFilter.company!=='all'&&!records.some(p=>p.company===counselorFilter.company)){counselorFilter.company='all';counselorFilter.page=1}
-    if(counselorFilter.officialCompany!=='all'&&!records.some(p=>matchesOfficialCompany(p,counselorFilter.officialCompany))){counselorFilter.officialCompany='all';counselorFilter.page=1}
+    if(counselorFilter.company!=='all'&&!records.some(p=>matchesOfficialCompany(p,counselorFilter.company))){counselorFilter.company='all';counselorFilter.page=1}
   }
   // Post status is shown only when both the browser gate and the server flag allow it.
   postAvailable=postTestGate&&profile.role==='counselor'&&Array.isArray(data.postAssessments);
@@ -200,14 +204,13 @@ function nav(v){
   S.view=v;S.err='';render();if(v==='cns'&&counselorReturn)restoreCounselorPosition();else window.scrollTo(0,0);
 }
 async function doLogin(){
-  if(busy)return;
+  if(busy||isManagerEntry&&!managerEntryAvailable)return;
   const id=$('#lg-id').value.trim(),pw=$('#lg-pw').value;$('#lg-pw').value='';
-  const isManagerEntry=new URLSearchParams(location.search).get('entry')==='company-manager';
   const loginValid=isManagerEntry?(id.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(id)):/^[a-zA-Z0-9][a-zA-Z0-9_-]{5,31}$/.test(id);
   if(!loginValid||pw.length<8||pw.length>128){S.err=isManagerEntry?'담당자 이메일과 8자리 이상의 비밀번호를 입력해 주세요.':'부여받은 아이디와 8자리 이상의 비밀번호를 입력해 주세요.';render();return}
   busy=true;S.err='';render();
   try{const data=await api.login(id,pw);openAccount(data);
-  }catch(e){api.clear();reset();S.err=e.message}finally{busy=false;render();if(profile?.role==='counselor')window.scrollTo(0,0)}
+  }catch(e){if(e.code==='MANAGER_LOGIN_UNAVAILABLE'||e.code==='MANAGER_NOT_CONFIGURED')managerEntryAvailable=false;api.clear();reset();S.err=e.message}finally{busy=false;render();if(profile?.role==='counselor')window.scrollTo(0,0)}
   await enterPostFromLink();
 }
 function openAccount(data){
@@ -253,68 +256,74 @@ async function recheckManager(run,message){
     const kept=managerCompanies.some(c=>c.id===managerProgress.companyId);
     managerProgress={companyId:kept?managerProgress.companyId:managerCompanies[0]?.id??null,data:null,loading:false,message:kept?message:'선택한 고객사에 대한 접근 권한이 해제되었습니다. 다른 고객사를 선택하거나 새로고침해 주세요.'};
     render();
-  }catch{
+  }catch(error){
     if(run!==managerRun)return;
+    if(error.code==='MANAGER_NOT_CONFIGURED')managerEntryAvailable=false;
     api.clear();reset();S.err='접근 권한이 해제되었거나 계정이 정지되었습니다. 다시 로그인해 주세요.';render();
   }
 }
-const adminAnalysis=createAdminAnalysis({api,clearPrint:clearAggregatePrint,repaint:paintAnalysis,print:printAnalysis});
-function aggregateScreen(state,companyId=null){
-  return adminAnalysis.view(companyId)??adminAggregateView(state,{showAnalysis:true});
-}
+let pptRun=0,pptBusy=false;
+const adminAnalysis=createAdminAnalysis({api,clearPrint:clearAggregatePrint,repaint:paintAnalysis,print:printAnalysis,download:exportPptx});
+// 6-D1-4: the one 통합 분석보고서 screen. It is empty until the screen is entered (enterAggregate), which starts the first whole-scope analysis.
+function aggregateScreen(companyId=null){return adminAnalysis.view(companyId)??''}
 function paintAnalysis(){
   if(adminScope==='company'){
     const view=$('.admin-company-view');
-    if(view&&adminCompanyTab==='aggregate'&&!adminSub())view.innerHTML=aggregateScreen(companyAggregate,selectedAdminCompany?.id);
-  }else paintAggregate();
+    if(view&&adminCompanyTab==='aggregate'&&!adminSub())view.innerHTML=aggregateScreen(selectedAdminCompany?.id);
+  }else{
+    const el=$('#admin-aggregate');if(!el||adminMenu!=='admin-aggregate')return;
+    el.innerHTML=aggregateScreen(null);
+    if(busy)el.querySelectorAll('button,select').forEach(e=>e.disabled=true);
+  }
 }
-function printAnalysis(data){
+// Entering the menu or the customer tab analyses the whole scope once; leaving drops the request, the result and any printable copy.
+function enterAggregate(companyId=null){if(profile?.role==='admin'&&!mustChangePassword)adminAnalysis.open(companyId)}
+// 6-A3: editable PPTX of the same checked response the print copy uses ("one report, two file formats"). PptxGenJS and the converter
+// load only when a download is requested. pptRun changes whenever the print copy is invalidated (new filters, reload, company change,
+// lost role, logout), so a file that finishes after that is dropped and never downloaded.
+function pptStatus(text){const el=document.querySelector('[data-analysis-output-status]');if(el)el.textContent=text}
+// Valid only while the same signed-in admin (same account, organization, role, no forced password change) still holds the checked result.
+function pptAllowed(who){return !!profile&&profile.role==='admin'&&!mustChangePassword&&profile.user_id===who.user_id&&profile.organization_id===who.organization_id}
+async function exportPptx(data,current=()=>true){
+  if(pptBusy||!pptAllowed(profile??{}))return;
+  const run=pptRun,who={user_id:profile.user_id,organization_id:profile.organization_id},holder=document.createElement('div');pptBusy=true;pptStatus('PPT 파일을 만들고 있습니다.');
+  const stale=()=>run!==pptRun||!pptAllowed(who)||!current();
+  try{
+    const [{default:PptxGenJS},{buildReportPptx}]=await Promise.all([import('pptxgenjs'),import('./report-pptx.js')]);
+    if(stale())return;
+    holder.id='admin-aggregate-ppt';holder.setAttribute('aria-hidden','true');holder.innerHTML=adminAggregatePrintView(data,{organizationName});document.body.appendChild(holder);
+    await document.fonts?.ready;
+    const {blob}=await buildReportPptx(PptxGenJS,holder.firstElementChild);
+    if(stale())return;
+    const url=URL.createObjectURL(blob),link=document.createElement('a');
+    link.href=url;link.download=`secondplanning-aggregate-report-${kstDay(data.generatedAt)||'report'}.pptx`;document.body.appendChild(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),10000);pptStatus('PPT 파일을 내려받았습니다.');
+  }catch(error){if(!stale())pptStatus(error?.code==='PPT_OVERSIZE'?'일부 내용이 PPT 슬라이드 한 장보다 커서 PPT 파일을 만들지 않았습니다. 통합보고서 인쇄(PDF 저장)를 이용해 주세요.':'PPT 파일을 만들지 못했습니다. 다시 시도해 주세요.')}
+  finally{holder.remove();pptBusy=false}
+}
+async function printAnalysis(data){
   clearAggregatePrint();
   const el=document.createElement('div');el.id='admin-aggregate-print';el.hidden=true;el.innerHTML=adminAggregatePrintView(data,{organizationName});
-  document.body.appendChild(el);document.body.classList.add('agg-printing');window.addEventListener('afterprint',clearAggregatePrint,{once:true});
-  try{window.print()}catch{clearAggregatePrint()}
-}
-function paintAggregate(){
-  const el=$('#admin-aggregate');if(!el)return;
-  el.innerHTML=aggregateScreen(aggregate);
-  if(busy)el.querySelectorAll('button,select').forEach(e=>e.disabled=true);
-}
-async function loadAggregate(company=null){
-  if(profile?.role!=='admin'||mustChangePassword)return;
-  const run=++aggregateRun;clearAggregatePrint();aggregate={...aggregate,loading:true,message:''};paintAggregate();
+  document.body.appendChild(el);
+  // Submission report: the semantic copy above stays hidden; the pages are cut in an off-screen holder of one page-body width
+  // (report-layout.js, the same layout the PPTX uses) and the finished A4 pages are what the browser prints.
+  const holder=document.createElement('div');holder.id='admin-aggregate-ppt';holder.setAttribute('aria-hidden','true');holder.innerHTML=el.innerHTML;document.body.appendChild(holder);
   try{
-    const data=await api.adminAggregate(company);if(run!==aggregateRun)return;
-    if(!validAggregate(data)||data.company!==company)throw Error('통합 분석 응답을 확인하지 못했습니다. 다시 불러와 주세요.');
-    aggregate={data,loading:false,message:'',tab:aggregate.tab};
-  }catch(error){if(run===aggregateRun)aggregate={data:null,loading:false,message:error.message,tab:aggregate.tab}}
-  finally{if(run===aggregateRun){aggregate.loading=false;paintAggregate()}}
+    const layout=await import('./report-layout.js');
+    await document.fonts?.ready;
+    if(!el.isConnected)return;
+    const res=layout.layoutStable(holder.firstElementChild);
+    layout.fillPageNumbers(el.firstElementChild,res.anchors);
+    const pages=layout.renderPdfPages(res);pages.id='admin-aggregate-pages';pages.setAttribute('aria-hidden','true');
+    holder.remove();document.body.appendChild(pages);document.body.classList.add('agg-printing');window.addEventListener('afterprint',clearAggregatePrint,{once:true});
+    window.print();
+  }catch{clearAggregatePrint()}
+  finally{holder.remove()}
 }
 // REQ-A-016: whole-report printing. The printable copy is built from the loaded, checked response
 // (no new request, no recalculation, nothing stored) outside #app so re-rendering cannot change it,
 // and it is removed after printing, on reload, on company change and on logout.
-function clearAggregatePrint(){document.getElementById('admin-aggregate-print')?.remove();document.body.classList.remove('agg-printing')}
-async function loadCompanyAggregate(){
-  if(profile?.role!=='admin'||!selectedAdminCompany||mustChangePassword)return;
-  const id=selectedAdminCompany.id,run=++companyAggregateRun;clearAggregatePrint();companyAggregate={...companyAggregate,companyId:id,data:null,loading:true,message:''};render();
-  try{const data=await api.adminCompanyAggregate(id);if(run!==companyAggregateRun||selectedAdminCompany?.id!==id)return;if(!validCompanyAggregate(data,id))throw Error('선택한 고객사의 통합 분석 응답을 확인하지 못했습니다.');companyAggregate={...companyAggregate,data,loading:false}}
-  catch(error){if(run!==companyAggregateRun||selectedAdminCompany?.id!==id)return;companyAggregate={...companyAggregate,data:null,loading:false,message:error.message}}
-  const view=$('.admin-company-view');
-  if(view&&adminCompanyTab==='aggregate'&&!adminSub())view.innerHTML=aggregateScreen(companyAggregate,id);
-}
-function printCompanyAggregate(){
-  const id=selectedAdminCompany?.id,data=companyAggregate.data;clearAggregatePrint();
-  if(!id||adminCompanyTab!=='aggregate'||companyAggregate.loading||companyAggregate.companyId!==id||!validCompanyAggregate(data,id))return;
-  const el=document.createElement('div');el.id='admin-aggregate-print';el.hidden=true;el.innerHTML=adminAggregatePrintView(data,{organizationName});document.body.appendChild(el);document.body.classList.add('agg-printing');window.addEventListener('afterprint',clearAggregatePrint,{once:true});try{window.print()}catch{clearAggregatePrint()}
-}
-function printAggregate(){
-  const data=aggregate.data,select=$('#admin-aggregate [data-aggregate-company]'),status=$('#admin-aggregate-status');
-  clearAggregatePrint();
-  if(aggregate.loading||!data||!validAggregate(data)||!select||(select.value||null)!==data.company){if(status)status.textContent='현재 기업 선택과 불러온 집계 결과가 일치하지 않아 인쇄할 수 없습니다. 통합 분석을 다시 불러와 주세요.';return}
-  const el=document.createElement('div');el.id='admin-aggregate-print';el.hidden=true;el.innerHTML=adminAggregatePrintView(data,{organizationName});
-  document.body.appendChild(el);document.body.classList.add('agg-printing');
-  window.addEventListener('afterprint',clearAggregatePrint,{once:true});
-  try{window.print()}catch{clearAggregatePrint();if(status)status.textContent='인쇄 창을 열 수 없습니다. 다시 시도해 주세요.'}
-}
+function clearAggregatePrint(){pptRun++;document.getElementById('admin-aggregate-print')?.remove();document.getElementById('admin-aggregate-pages')?.remove();document.body.classList.remove('agg-printing')}
 // REQ-A-001/002 read-only management lists, painted in place like the progress section.
 function paintDirectory(scoped=false){
   const el=scoped?$('.admin-company-view'):$('#admin-directory');if(!el)return;
@@ -448,12 +457,12 @@ async function loadDirectory(){
     const data=await api.adminDirectory();if(run!==directoryRun)return;
     if(!validDirectory(data))throw Error('운영 관리 목록 응답을 확인하지 못했습니다. 새로 조회해 주세요.');
     // Keep a filter only while it still points at something in the new lists.
-    const f=directory.filter,previous=data.companies.findIndex(c=>c.name===directory.data?.companies[Number(f.company)]?.name);
-    const keep={...f,company:f.company==='all'||previous===-1?'all':String(previous),
+    const f=directory.filter;
+    const keep={...f,
       counselor:f.counselor==='all'||['unassigned','unknown'].includes(f.counselor)||data.counselors.some(c=>c.id===f.counselor)?f.counselor:'all',
-      officialCompany:f.officialCompany==='unclassified'||data.assignmentCompanies?.some(c=>c.id===f.officialCompany)||data.participants.some(p=>p.companyId===f.officialCompany)?f.officialCompany:'all'};
+      company:f.company==='unclassified'||data.assignmentCompanies?.some(c=>c.id===f.company)||data.participants.some(p=>p.companyId===f.company)?f.company:'all'};
     if(!Array.isArray(data.assignmentProjects)||(!['all','unclassified'].includes(keep.project)&&
-       !directoryProjects(data,keep.officialCompany).some(p=>p.id===keep.project)))keep.project='all';
+       !directoryProjects(data,keep.company).some(p=>p.id===keep.project)))keep.project='all';
     directory={...directory,data,loading:false,message:'',filter:keep};
     return true;
   }catch(error){if(run===directoryRun)directory={...directory,data:null,loading:false,message:error.message}}
@@ -555,7 +564,10 @@ async function changePassword(){
     if(profile.role==='counselor'){if(mustChangePassword)throw Error('비밀번호 변경 상태를 확인하지 못했습니다.');S.view='cns';return}
     if(mustChangePassword||records.length!==1)throw Error('변경 후 참여자 정보를 확인하지 못했습니다. 다시 로그인해 주세요.');
     S.user=records[0];S.step=0;S.view='home';mobileSurvey.reset();
-  }catch(error){S.err=error.message}finally{busy=false;render()}
+  }catch(error){
+    if(error.code==='MANAGER_NOT_CONFIGURED'&&profile?.role==='company_manager'){managerEntryAvailable=false;api.clear();reset()}
+    S.err=error.message;
+  }finally{busy=false;render()}
 }
 async function logout(){
   if(busy)return;
@@ -573,6 +585,7 @@ async function refresh(){
   try{const id=S.user?.id;const data=await api.read();if(run!==epoch)return;if(profile?.role==='counselor'&&data.profile?.role!=='counselor')throw Object.assign(Error('상담사 권한을 확인하지 못했습니다.'),{status:403});hydrate(data);if(id)S.user=byId(id);mobileSurvey.reset();S.err='';if(profile.role==='company_manager')loadManagerProgress();if(profile.role==='admin')void loadPublicIntakeLinks()}catch(e){if(run!==epoch)return;if(profile?.role==='counselor'){if(counselorPermissionError(e))return;counselorLoadError=true}if(profile?.role==='company_manager'){
     // Access check failed (suspended, revoked, unreachable): drop the session and company data and show the login screen now.
     // reset() advances epoch, so the finally below no longer runs for this request.
+    if(e.code==='MANAGER_NOT_CONFIGURED')managerEntryAvailable=false;
     api.clear();reset();managerCompanies=[];busy=false;S.err=e.message;render();return;
   }S.err=e.message}finally{if(run===epoch){busy=false;render()}}
 }
@@ -657,7 +670,7 @@ async function openRes(id,kind='c'){
 }
 function filterCounselor(clear=false){
   if(busy||profile?.role!=='counselor'||S.view!=='cns')return;
-  counselorFilter=clear?{name:'',status:'all',company:'all',officialCompany:'all',page:1}:{name:$('#cns-name').value.trim(),status:$('#cns-status').value,company:$('#cns-company').value,officialCompany:$('#cns-official-company').value,page:1};
+  counselorFilter=clear?{name:'',status:'all',company:'all',page:1}:{name:$('#cns-name').value.trim(),status:$('#cns-status').value,company:$('#cns-company').value,page:1};
   render();
 }
 function counselorPage(page){if(busy||profile?.role!=='counselor'||S.view!=='cns'||!Number.isInteger(page)||page<1)return;counselorFilter.page=page;render();document.querySelector('#plist')?.scrollIntoView({block:'start'});}
@@ -777,6 +790,8 @@ function setupAdminNavigation(){
       if(['pending','unclassified','unassigned','unknown'].includes(directoryPreset))directory.filter.work=directoryPreset;
       directory.editorNotice='';
     }
+    // Moving to another menu or out of a customer workspace drops the analysis request, result and printable copy.
+    if(scopeChanged||(previousMenu==='admin-aggregate'&&id!=='admin-aggregate'))adminAnalysis.reset();
     adminScope='organization';adminMenu=id;
     if(scopeChanged)render();else{
       showAdminMenu();closeMenu();
@@ -784,6 +799,8 @@ function setupAdminNavigation(){
       if(id==='admin-companies'&&previousMenu!==id)companyManager.mount($('#admin-companies'));
       if(id==='admin-directory'&&(directoryPreset||adminWorkParticipant))paintDirectory();
     }
+    if(id==='admin-counselors'&&(scopeChanged||previousMenu!==id))counselorAccounts.enter();
+    if(id==='admin-aggregate')enterAggregate(null);
     const section=document.getElementById(id);
     window.scrollTo({top:0,behavior:'instant'});
     section?.focus({preventScroll:true});
@@ -828,7 +845,7 @@ function adminReportToolbar(){
     `<button class="btn ghost" aria-pressed="${S.res?.role===kind}" onclick="openAdminReport('${esc(S.res?.id)}','${kind}')">${label}</button>`).join('');
   return `<div class="wrap admin-report-tools noprint"><div class="toolbar" id="admin-report-kind" role="group" aria-label="보고서 종류">
     <div class="acts">${buttons}</div>
-    <button class="btn ghost" onclick="nav('admin')">${adminScope==='company'?'고객사 운영 관리':'내담자 관리'}</button>
+    <button class="btn ghost" onclick="nav('admin')">${adminScope==='company'?'고객사 운영 관리':'진단 결과 관리'}</button>
   </div></div>`;
 }
 function render(){
@@ -840,7 +857,7 @@ function render(){
   $('.proto-note').textContent=profile?'세컨플래닝 · '+({counselor:'상담사',admin:'관리자',participant:'내담자',company_manager:'고객사 담당자'}[profile.role]):'계정으로 로그인해 주세요.';
   let html;
   if(restoring)html='<div class="narrow"><p role="status">로그인 세션을 확인하고 있습니다.</p></div>';
-  else if(!profile)html=(postEntry&&postTestGate?'<div class="narrow noprint"><p id="post-entry-hint" role="status">사후진단 안내 링크로 접속했습니다. 기존 아이디와 비밀번호로 로그인하면 사후진단으로 이동합니다.</p></div>':'')+loginView();
+  else if(!profile)html=(postEntry&&postTestGate?'<div class="narrow noprint"><p id="post-entry-hint" role="status">사후진단 안내 링크로 접속했습니다. 기존 아이디와 비밀번호로 로그인하면 사후진단으로 이동합니다.</p></div>':'')+loginView(managerEntryAvailable);
   else if(mustChangePassword)html=passwordChangeView(profile?.role==='company_manager');
   else if(profile.role==='company_manager')html=`<div class="wrap" style="padding-top:26px"><section class="card sec" id="company-manager-dashboard" aria-label="고객사 진단 현황">${managerDashboardView({companies:managerCompanies,...managerProgress})}</section></div>`;
   else if(profile.role==='admin'&&S.view==='admin-report'&&reportHTML)html=adminReportToolbar()+reportHTML;
@@ -852,20 +869,21 @@ function render(){
       <div class="admin-company-heading"><h2>${esc(selectedAdminCompany.name)}</h2><span class="admin-status-chip">운영 상태 · ${selectedAdminCompany.status==='active'?'활성':'비활성'}</span></div>
       <nav class="admin-company-tabs" aria-label="고객사 운영 메뉴">${companyTabs.map(([id,label])=>`<button type="button" data-company-dashboard-tab="${id}" aria-pressed="${adminCompanyTab===id}">${label}</button>`).join('')}</nav>
       <section class="admin-company-view" aria-live="polite">
-        ${adminCompanyTab==='progress'?adminCompanyProgressView(companyProgress):adminCompanyTab==='operations'?adminCompanyDirectoryView(companyDirectory):aggregateScreen(companyAggregate,selectedAdminCompany.id)}
+        ${adminCompanyTab==='progress'?adminCompanyProgressView(companyProgress):adminCompanyTab==='operations'?adminCompanyDirectoryView(companyDirectory):aggregateScreen(selectedAdminCompany.id)}
       </section></section></div>`;
   }
   else if(profile.role==='admin')html=`<div class="wrap admin-workspace">
     <button class="btn ghost" onclick="logout()">로그아웃</button>
     <section id="admin-dashboard" aria-label="운영 대시보드">${adminDashboardView(directory)}</section>
-    <section class="card sec" id="admin-directory" aria-label="내담자 관리">${adminDirectoryView(directory)}</section>
+    <section class="card sec" id="admin-directory" aria-label="진단 결과 관리">${adminDirectoryView(directory)}</section>
     <section class="card sec noprint" id="admin-companies"></section>
     <section class="card sec noprint" id="admin-counselors"></section>
     <section class="card sec" id="admin-progress" aria-label="진단 진행 현황">${adminProgressView(progress)}</section>
-    <section class="card sec" id="admin-aggregate" aria-label="통합 분석보고서">${aggregateScreen(aggregate)}</section>
+    <section class="card sec" id="admin-aggregate" aria-label="통합 분석보고서">${aggregateScreen(null)}</section>
     <section id="admin-assessment-url">
       <h2>진단 링크 관리</h2>
       <section class="card sec admin-intake-section" data-intake-settings></section>
+      ${SHOW_ACCOUNT_URL_SETTINGS?`
       <section class="card sec admin-intake-section">
         <h3>기존 계정 기반 진단 접속 주소</h3>
         <p class="hintline">이 주소는 로그인과 사후진단 안내에 사용하며, 공용 사전진단 링크의 기준 주소에도 반영됩니다.</p>
@@ -873,6 +891,7 @@ function render(){
         <div class="field"><label for="assessment-url">진단 접속 주소 (HTTPS) · https://로 시작하는 주소</label><input class="in" id="assessment-url" type="url" value="${esc(assessmentUrlInput)}"></div>
         <button class="btn" onclick="saveAssessmentUrl()">주소 저장</button><p role="status">${esc(assessmentUrlMessage)}</p>
       </section>
+      `:''}
     </section></div><dialog class="admin-directory-editor" id="directory-editor" aria-labelledby="directory-editor-title"></dialog>`;
   else if(S.view==='post'&&postAllowed())html=postLocked?postConfirmView():S.pstep===1||!full(S.user.post)?view.vPost(postMessage):S.pstep===2?view.vSat(satIssues,postMessage):postConfirmView();
   else if(S.view==='wizard'&&S.cedit)html=view.vWizard();
@@ -939,25 +958,48 @@ document.addEventListener('keydown',event=>{
 });
 window.addEventListener('resize',()=>closeCounselorMenus());
 document.addEventListener('scroll',event=>{if(event.target===document||event.target.closest?.('.counselor-table')){const menu=document.querySelector('.counselor-result-menu[open]');if(menu)positionCounselorMenu(menu)}},true);
-$('#app').addEventListener('click',async event=>{
+// REQ-UX-03: the counselor's post-assessment buttons open a preview dialog (outside #app so re-renders cannot wipe it).
+// The text comes from the same notice builders and guards as before; opening or closing it sends no request.
+function closeNoticePreview(){const dialog=noticePreview?.dialog;noticePreview=null;if(dialog){if(dialog.open)dialog.close();dialog.remove()}}
+function openNoticePreview(trigger,{url,text,done}){
+  closeNoticePreview();
+  const dialog=document.createElement('dialog');
+  dialog.className='notice-preview';dialog.setAttribute('aria-labelledby','notice-preview-title');
+  dialog.innerHTML=`<h2 id="notice-preview-title" tabindex="-1">사후진단 안내문 미리보기</h2>
+    <p class="hintline">접속 링크: <code data-notice-preview-link>${esc(url)}</code></p>
+    <pre class="notice-preview-text" data-notice-preview-text tabindex="0">${esc(text)}</pre>
+    <p role="status" data-notice-preview-status></p>
+    <div class="acts"><button type="button" class="btn" data-notice-preview-copy>안내문 복사</button><button type="button" class="btn ghost" data-notice-preview-close>닫기</button></div>`;
+  dialog.addEventListener('click',async event=>{
+    if(event.target.closest('[data-notice-preview-close]')){dialog.close();return}
+    if(!event.target.closest('[data-notice-preview-copy]'))return;
+    const status=dialog.querySelector('[data-notice-preview-status]');
+    try{await navigator.clipboard.writeText(text);status.textContent=done}
+    catch{status.textContent='사후진단 안내문을 복사하지 못했습니다. 클립보드 권한을 확인해 주세요.'}
+  });
+  dialog.addEventListener('close',()=>{if(noticePreview?.dialog===dialog)noticePreview=null;dialog.remove();if(trigger?.isConnected)trigger.focus()});
+  document.body.append(dialog);noticePreview={dialog};
+  dialog.showModal();dialog.querySelector('#notice-preview-title').focus();
+}
+$('#app').addEventListener('click',event=>{
   const button=event.target.closest('[data-copy-post-link]');
   if(!button||button.disabled||busy||counselorLoadError||profile?.role!=='counselor'||S.view!=='cns'||!postAvailable||!postLinkOn)return;
   const participant=byId(button.dataset.copyPostLink),status=$('#copy-notice-status');
   if(!status)return;
   const url=participant?postLinkUrl(assessmentUrl,participant.postLinkId):null;
   if(!participant||participant.status!=='submitted'||participant.postStatus==='submitted'||!url){status.textContent='사후진단 링크를 안내할 수 없는 상태입니다. 새로 조회해 주세요.';return}
-  try{await navigator.clipboard.writeText(postLinkNotice({displayName:participant.nick},url,ITEM_COUNT));status.textContent='무로그인 사후진단 안내문을 복사했습니다.'}
-  catch{status.textContent='사후진단 안내문을 복사하지 못했습니다. 클립보드 권한을 확인해 주세요.'}
+  status.textContent='';
+  openNoticePreview(button,{url,text:postLinkNotice({displayName:participant.nick},url,ITEM_COUNT),done:'무로그인 사후진단 안내문을 복사했습니다.'});
 });
-$('#app').addEventListener('click',async event=>{
+$('#app').addEventListener('click',event=>{
   const button=event.target.closest('[data-copy-post-notice]');
   if(!button||button.disabled||busy||counselorLoadError||profile?.role!=='counselor'||S.view!=='cns'||!postAvailable)return;
   const participant=byId(button.dataset.copyPostNotice),status=$('#copy-notice-status'),postUrl=postEntryUrl(assessmentUrl);
   if(!status)return;
   const blocker=participant?postNoticeBlocker(participant,participant.status,postUrl):'담당 내담자를 확인해 주세요.';
   if(blocker||participant?.anonymousIntake){status.textContent=blocker||'사후진단 미지원';return}
-  try{await navigator.clipboard.writeText(postAssessmentNotice({displayName:participant.nick,loginId:participant.loginId},postUrl,ITEM_COUNT));status.textContent='사후진단 안내문을 복사했습니다.'}
-  catch{status.textContent='사후진단 안내문을 복사하지 못했습니다. 클립보드 권한을 확인해 주세요.'}
+  status.textContent='';
+  openNoticePreview(button,{url:postUrl,text:postAssessmentNotice({displayName:participant.nick,loginId:participant.loginId},postUrl,ITEM_COUNT),done:'사후진단 안내문을 복사했습니다.'});
 });
 $('#app').addEventListener('click',event=>{
   const button=event.target.closest('[data-admin-progress="refresh"]');
@@ -1006,7 +1048,7 @@ $('#app').addEventListener('click',event=>{
   if(adminCompanyTab==='aggregate')adminAnalysis.reset();
   adminCompanyTab=button.dataset.companyDashboardTab;
   if(adminCompanyTab==='operations'&&!companyDirectory.data&&!companyDirectory.loading)void loadCompanyDirectory();
-  else if(adminCompanyTab==='aggregate'&&!companyAggregate.data&&!companyAggregate.loading)void loadCompanyAggregate();
+  else if(adminCompanyTab==='aggregate'){enterAggregate(selectedAdminCompany.id);render()}
   else render();
   $('.admin-company-tabs [aria-pressed="true"]')?.focus({preventScroll:true});
 });
@@ -1031,47 +1073,62 @@ $('#app').addEventListener('click',event=>{
   openAdminReport(button.dataset.adminReport,button.dataset.kind);
 });
 $('#app').addEventListener('click',event=>{
-  const button=event.target.closest('[data-analysis-open], [data-analysis-action], [data-analysis-detail], [data-analysis-tab]');
-  if(!button||profile?.role!=='admin'||busy||mustChangePassword)return;
-  if(button.hasAttribute('data-analysis-open')){
-    if(adminScope==='company'&&selectedAdminCompany&&adminCompanyTab==='aggregate'){
-      companyAggregateRun++;companyAggregate={...companyAggregate,data:null,loading:false};adminAnalysis.open(selectedAdminCompany.id);
-    }else if(adminScope==='organization'){
-      aggregateRun++;aggregate={...aggregate,data:null,loading:false};adminAnalysis.open(null);
+  const button=event.target.closest('[data-analysis-action], [data-analysis-detail], [data-analysis-tab]');
+  if(profile?.role!=='admin'||busy||mustChangePassword)return;
+  const workspace=$('[data-analysis-workspace]');
+  if(!event.target.closest('[data-analysis-group]'))adminAnalysis.closeFilter(workspace);
+  if(!button)return;
+  if(workspace?.contains(button)){
+    adminAnalysis.click(button);
+    const {analysisAction:action,analysisKey:key,analysisTab:tab}=button.dataset;
+    if(tab)$(`[data-analysis-tab="${tab}"]`)?.focus({preventScroll:true});
+    if(action==='advanced')$('[data-analysis-action="advanced"]')?.focus({preventScroll:true});
+    if(key&&(action==='filter'||action==='remove-filter')){
+      const picker=$(`[data-analysis-group="${key}"]`);
+      const focus=action==='filter'&&picker?.querySelector('[aria-expanded="true"]')
+        ?picker.querySelector('[data-analysis-filter-search]'):picker?.querySelector('[data-analysis-action="filter"]');
+      focus?.focus({preventScroll:true});
     }
-  }else if(button.closest('[data-analysis-workspace]'))adminAnalysis.click(button);
+  }
 });
-$('#app').addEventListener('change',event=>{
-  const input=event.target.closest('[data-analysis-field], [data-analysis-person], [data-analysis-selection], [data-analysis-search]');
-  if(!input||profile?.role!=='admin'||busy||mustChangePassword)return;
+$('#app').addEventListener('input',event=>{
+  if(event.target.matches('[data-analysis-filter-search]')&&profile?.role==='admin'&&!busy&&!mustChangePassword)adminAnalysis.searchFilter(event.target);
+});
+$('#app').addEventListener('keydown',event=>{
+  // The keep-selection question closes like its 취소 button.
+  if(event.key==='Escape'&&profile?.role==='admin'&&!mustChangePassword){
+    const cancel=event.target.closest?.('[data-analysis-keep-prompt]')?.querySelector('[data-analysis-action="cancel-selection"]');
+    if(cancel){event.preventDefault();adminAnalysis.click(cancel);return}
+  }
+  if(event.key!=='Escape'||profile?.role!=='admin'||busy||mustChangePassword)return;
+  const picker=event.target.closest('[data-analysis-group]');
+  if(!picker?.querySelector('[aria-expanded="true"]'))return;
+  event.preventDefault();
+  adminAnalysis.closeFilter(picker.closest('[data-analysis-workspace]'),true);
+});
+function changeAnalysisField(input){
+  const scrollTop=input.closest('.admin-analysis-picker-list')?.scrollTop;
+  const selection=input.matches('[data-analysis-field="label"]')?[input.selectionStart,input.selectionEnd]:null;
   adminAnalysis.change(input);
-  const key=['analysisField','analysisPerson','analysisSelection','analysisSearch'].find(k=>k in input.dataset);
-  const replacements=$('#app').querySelectorAll('[data-analysis-field], [data-analysis-person], [data-analysis-selection], [data-analysis-search]');
-  [...replacements].find(el=>el.dataset[key]===input.dataset[key]&&(key!=='analysisField'||el.value===input.value))?.focus({preventScroll:true});
-});
-$('#app').addEventListener('click',event=>{
-  const button=event.target.closest('[data-admin-aggregate="load"]');
-  if(button&&adminScope==='company'&&selectedAdminCompany&&adminCompanyTab==='aggregate'){if(!button.disabled&&!busy)void loadCompanyAggregate();return}
-  if(!button||button.disabled||busy||aggregate.loading||profile?.role!=='admin')return;
-  loadAggregate(aggregate.data?.company??null);
-});
-$('#app').addEventListener('click',event=>{
-  const button=event.target.closest('[data-admin-aggregate="print"]');
-  if(button&&adminScope==='company'&&selectedAdminCompany&&adminCompanyTab==='aggregate'){if(!button.disabled&&!busy)printCompanyAggregate();return}
-  if(!button||button.disabled||busy||aggregate.loading||!aggregate.data||profile?.role!=='admin'||mustChangePassword)return;
-  printAggregate();
-});
-$('#app').addEventListener('click',event=>{
-  const tab=event.target.closest('[data-agg-tab]');
-  if(tab&&adminScope==='company'&&selectedAdminCompany&&adminCompanyTab==='aggregate'){if(!tab.disabled&&!busy&&!companyAggregate.loading&&validCompanyAggregate(companyAggregate.data,selectedAdminCompany.id)&&/^r[1-9]$/.test(tab.dataset.aggTab)){companyAggregate.tab=tab.dataset.aggTab;render()}return}
-  if(!tab||tab.disabled||busy||aggregate.loading||!aggregate.data||profile?.role!=='admin'||!['r1','r2','r3','r4','r5','r6','r7','r8','r9'].includes(tab.dataset.aggTab))return;
-  aggregate.tab=tab.dataset.aggTab;paintAggregate();$(`#admin-aggregate [data-agg-tab="${aggregate.tab}"]`)?.focus();
-});
+  const key=['analysisField','analysisPerson','analysisToggle','analysisSearch'].find(k=>k in input.dataset);
+  const replacements=$('#app').querySelectorAll('[data-analysis-field], [data-analysis-person], [data-analysis-toggle], [data-analysis-search]');
+  const replacement=[...replacements].find(el=>el.dataset[key]===input.dataset[key]&&el.dataset.analysisPeriod===input.dataset.analysisPeriod&&
+    (key!=='analysisField'||el.value===input.value));
+  const list=replacement?.closest('.admin-analysis-picker-list');
+  if(list&&scrollTop!==undefined)list.scrollTop=scrollTop;
+  replacement?.focus({preventScroll:true});
+  if(selection)replacement?.setSelectionRange(...selection);
+}
+const canChangeAnalysis=()=>profile?.role==='admin'&&!busy&&!mustChangePassword;
 $('#app').addEventListener('change',event=>{
-  const select=event.target.closest('[data-aggregate-company]');
-  if(!select||busy||aggregate.loading||profile?.role!=='admin')return;
-  loadAggregate(select.value||null);
+  const input=event.target.closest('[data-analysis-field], [data-analysis-person], [data-analysis-toggle], [data-analysis-search]');
+  if(input&&!input.matches('[data-analysis-field="label"]')&&canChangeAnalysis())changeAnalysisField(input);
 });
+for(const eventType of ['input','compositionend']){
+  $('#app').addEventListener(eventType,event=>{
+    if(!event.isComposing&&event.target.matches('[data-analysis-field="label"]')&&canChangeAnalysis())changeAnalysisField(event.target);
+  });
+}
 function updateDirectoryFilter(input){
   const key=input?.dataset.directoryFilter;
   const scoped=adminScope==='company'&&adminCompanyTab==='operations';
@@ -1079,7 +1136,7 @@ function updateDirectoryFilter(input){
   if(busy||profile?.role!=='admin'||!state.data||!Object.hasOwn(NO_FILTER,key))return;
   if(state.filter[key]===input.value)return;
   state.filter={...state.filter,[key]:input.value};
-  if(key==='officialCompany')state.filter.project='all';
+  if(key==='company')state.filter.project='all';
   state.editorNotice='';
   const search=input.type==='search';
   const caret=search?[input.selectionStart,input.selectionEnd]:null;
@@ -1134,7 +1191,10 @@ $('#app').addEventListener('click',async event=>{
   if(!button||button.disabled||busy||counselorLoadError||profile?.role!=='counselor'||S.view!=='cns'||!postAvailable||S.cedit)return;
   const participant=byId(button.dataset.approvePost);
   if(!participant||participant.status!=='submitted'||participant.postStatus==='submitted'||participant.postApproved)return;
-  if(!window.confirm(`${pname(participant)||'내담자'}님의 사후진단을 허용할까요?\n허용하면 내담자가 사후진단에 참여할 수 있으며, 허용은 취소할 수 없습니다.`))return;
+  const askEpoch=epoch;
+  if(!await confirmModal({title:'사후진단 허용',tone:'caution',confirmLabel:'허용',message:`${pname(participant)||'내담자'}님의 사후진단을 허용할까요?\n허용하면 내담자가 사후진단에 참여할 수 있으며, 허용은 취소할 수 없습니다.`}))return;
+  // Logged out, screen changed or the record moved on while the modal was open: nothing is sent.
+  if(askEpoch!==epoch||busy||counselorLoadError||profile?.role!=='counselor'||S.view!=='cns'||!postAvailable||S.cedit||participant.status!=='submitted'||participant.postStatus==='submitted'||participant.postApproved)return;
   const run=epoch;let done=false;busy=true;S.err='';render();
   try{
     const data=await api.write('post-approve',{participantId:participant.id});if(run!==epoch)return;
@@ -1150,6 +1210,9 @@ reset();render();
 (async()=>{
   try{const data=await api.restore();if(data){openAccount(data);await restoreCompany()}else clearStoredCompany()}
   catch(error){clearStoredCompany();api.clear();reset();S.err=error?.code==='COUNSELOR_ACCESS_REVOKED'?'상담사 접근권한이 종료되었습니다. 관리자에게 문의하거나 다시 로그인해 주세요.':'세션을 확인하지 못했습니다. 다시 로그인해 주세요.'}
-  finally{restoring=false;render()}
+  finally{
+    if(isManagerEntry&&!profile)managerEntryAvailable=await api.companyManagerLoginAvailable();
+    restoring=false;render();
+  }
   await enterPostFromLink();
 })();

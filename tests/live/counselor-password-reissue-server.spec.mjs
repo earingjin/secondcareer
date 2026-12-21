@@ -9,15 +9,18 @@ const profile=(h,id=ids.counselor)=>h.state.tables.user_profiles.find(p=>p.user_
 const reissue=(h,{token=ids.admin,id=ids.counselor,requestId=randomUUID(),extra={}}={})=>h.call(h.counselors.handleAdminCounselors,token,{counselorId:id,requestId,...extra},'PUT');
 const login=(h,loginId='consult01',password=PW)=>h.call(h.login,null,{loginId,password});
 const account=(h,token)=>h.call(h.account.handleAccount,token);
+// D6-06: the response never carries the password; it is looked up on request (PATCH action temp-password).
+const reveal=(h,id=ids.counselor,token=ids.admin)=>h.call(h.counselors.handleAdminCounselors,token,{action:'temp-password',counselorId:id},'PATCH');
+const pwOf=async(h,id=ids.counselor)=>{const r=await reveal(h,id);expect(r.status).toBe(200);return r.data.temporaryPassword};
 
 test('an administrator reissues: new one-time password, same account, old password and sessions stop working',async()=>{
   const h=setup();
   const before=(await login(h)).data.access_token;expect((await account(h,before)).status).toBe(200);
   const requestId=randomUUID();
   const r=await reissue(h,{requestId});
-  expect(r.status).toBe(200);expect(Object.keys(r.data).sort()).toEqual(['counselorId','requestId','temporaryPassword']);
+  expect(r.status).toBe(200);expect(Object.keys(r.data).sort()).toEqual(['counselorId','passwordState','requestId']);expect(r.data.passwordState).toBe('available');expect(JSON.stringify(r.data)).not.toMatch(/Aa1!/);
   expect(r.data.counselorId).toBe(ids.counselor);expect(r.data.requestId).toBe(requestId);
-  const pw=r.data.temporaryPassword;expect(pw).toMatch(/^Aa1![A-Za-z0-9_-]{32}$/);
+  const pw=await pwOf(h);expect(pw).toMatch(/^Aa1![A-Za-z0-9_-]{32}$/);
   // old password and old sessions are dead
   expect((await login(h)).status).toBe(401);
   for(const token of [before,ids.counselor])expect((await account(h,token)).data.error).toBe('COUNSELOR_ACCESS_REVOKED');
@@ -43,15 +46,15 @@ test('an administrator reissues: new one-time password, same account, old passwo
 
 test('the same request id is never reissued twice',async()=>{
   const h=setup();const requestId=randomUUID();
-  const first=await reissue(h,{requestId});expect(first.status).toBe(200);
+  const first=await reissue(h,{requestId});expect(first.status).toBe(200);const firstPw=await pwOf(h);
   const again=await reissue(h,{requestId});expect(again.status).toBe(409);expect(again.data).toEqual({error:'PASSWORD_REISSUE_ALREADY_PROCESSED'});
-  expect(JSON.stringify(again.data)).not.toContain(first.data.temporaryPassword);
-  expect(h.signIn('consult01',first.data.temporaryPassword)?.id).toBe(ids.counselor);
+  expect(JSON.stringify(again.data)).not.toContain(firstPw);
+  expect(h.signIn('consult01',firstPw)?.id).toBe(ids.counselor);
   expect(h.state.updated.filter(u=>u.id===ids.counselor)).toHaveLength(1);
   // a new request id issues a fresh password and invalidates the previous temporary one
-  const next=await reissue(h);expect(next.status).toBe(200);expect(next.data.temporaryPassword).not.toBe(first.data.temporaryPassword);
-  expect(h.signIn('consult01',first.data.temporaryPassword)).toBeNull();
-  expect(h.signIn('consult01',next.data.temporaryPassword)?.id).toBe(ids.counselor);
+  const next=await reissue(h);expect(next.status).toBe(200);const nextPw=await pwOf(h);expect(nextPw).not.toBe(firstPw);
+  expect(h.signIn('consult01',firstPw)).toBeNull();
+  expect(h.signIn('consult01',nextPw)?.id).toBe(ids.counselor);
 });
 
 test('only an administrator of the same organization can reissue; inactive, deleted and unknown accounts are refused',async()=>{
@@ -97,12 +100,12 @@ test('unknown outcomes are reported as unconfirmed, never as success, and never 
 
 test('request ids are remembered across other requests: A, B, A does not reissue A again',async()=>{
   const h=setup();const A=randomUUID(),B=randomUUID();
-  const a=await reissue(h,{requestId:A});expect(a.status).toBe(200);
-  const b=await reissue(h,{requestId:B});expect(b.status).toBe(200);
+  const a=await reissue(h,{requestId:A});expect(a.status).toBe(200);const pwA=await pwOf(h);
+  const b=await reissue(h,{requestId:B});expect(b.status).toBe(200);const pwB=await pwOf(h);
   const again=await reissue(h,{requestId:A});expect(again.status).toBe(409);expect(again.data.error).toBe('PASSWORD_REISSUE_ALREADY_PROCESSED');
   expect(h.state.updated.filter(u=>u.id===ids.counselor)).toHaveLength(2);
   // B's password is still the valid one; the late retry of A changed nothing
-  expect(h.signIn('consult01',b.data.temporaryPassword)?.id).toBe(ids.counselor);expect(h.signIn('consult01',a.data.temporaryPassword)).toBeNull();
+  expect(h.signIn('consult01',pwB)?.id).toBe(ids.counselor);expect(h.signIn('consult01',pwA)).toBeNull();expect(await pwOf(h)).toBe(pwB);
   // the remembered list is bounded and holds the most recent ids
   for(let i=0;i<55;i++)expect((await reissue(h)).status).toBe(200);
   const stored=(await h.db.auth.admin.getUserById(ids.counselor)).data.user.app_metadata;
@@ -116,11 +119,12 @@ test('a concurrent reissue that replaces the password never returns the invalida
   const x=await reissue(h,{requestId:X});
   expect(inner.status).toBe(200);
   expect(x.status).toBe(503);expect(x.data).toEqual({error:'COUNSELOR_PASSWORD_UNCONFIRMED'});
-  expect(h.signIn('consult01',inner.data.temporaryPassword)?.id).toBe(ids.counselor);
+  // the winner Y keeps a retrievable password: X's older ciphertext never replaced it
+  const pwY=await pwOf(h);expect(h.signIn('consult01',pwY)?.id).toBe(ids.counselor);
   // nothing from X was shown. X is superseded (not the latest request), so re-sending it is final; a new request issues a fresh password
   expect((await reissue(h,{requestId:X})).status).toBe(409);
-  const next=await reissue(h);expect(next.status).toBe(200);
-  expect(h.signIn('consult01',next.data.temporaryPassword)?.id).toBe(ids.counselor);expect(h.signIn('consult01',inner.data.temporaryPassword)).toBeNull();
+  const next=await reissue(h);expect(next.status).toBe(200);const pwNext=await pwOf(h);
+  expect(h.signIn('consult01',pwNext)?.id).toBe(ids.counselor);expect(h.signIn('consult01',pwY)).toBeNull();
 });
 
 test('a failure between the password change and the session revocation is recovered by re-sending the same request',async()=>{
@@ -136,7 +140,7 @@ test('a failure between the password change and the session revocation is recove
   h.state.failProfileUpdate=false;
   const second=await reissue(h,{requestId});expect(second.status).toBe(200);
   expect((await account(h,before)).data.error).toBe('COUNSELOR_ACCESS_REVOKED');
-  expect(h.signIn('consult01',second.data.temporaryPassword)?.id).toBe(ids.counselor);
+  expect(h.signIn('consult01',await pwOf(h))?.id).toBe(ids.counselor);
   // once complete the request is final
   const third=await reissue(h,{requestId});expect(third.status).toBe(409);expect(third.data.error).toBe('PASSWORD_REISSUE_ALREADY_PROCESSED');
   expect(h.state.updated.filter(u=>u.id===ids.counselor)).toHaveLength(2);
@@ -149,5 +153,5 @@ test('after a half-finished attempt a different request id also repairs the acco
   const b=await reissue(h,{requestId:B});expect(b.status).toBe(200);
   // A was superseded by B: it is not the latest request, so it is final and cannot reissue
   const a=await reissue(h,{requestId:A});expect(a.status).toBe(409);
-  expect(h.signIn('consult01',b.data.temporaryPassword)?.id).toBe(ids.counselor);
+  expect(h.signIn('consult01',await pwOf(h))?.id).toBe(ids.counselor);
 });

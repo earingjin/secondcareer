@@ -1,41 +1,247 @@
-/* REQ-A-016 관리자 통합 분석보고서 전체 인쇄 (A4 세로, 여백은 기존 @page 규칙 8mm).
+/* REQ-A-016 관리자 통합 분석보고서 전체 인쇄 (A4 가로, 여백 8mm). 개인 결과물의 기존 A4 세로 @page 규칙은 바꾸지 않고,
+   통합보고서 요소에만 이름 있는 쪽(agg)을 지정한다.
+   6-A3: 같은 보고서 DOM을 PPT 변환(report-pptx.js)이 읽으므로 배치 규칙은 인쇄 여부와 무관하게 .aggp 안에서만 적용하고
+   (인쇄 복사본은 화면에서 숨김), PPT 변환용 임시 복사본(#admin-aggregate-ppt)은 화면 밖에 같은 폭(A4 가로 내용 폭 1062px)으로 둔다.
    인쇄 버튼을 누른 동안만 body.agg-printing 이 붙고, 그때 화면(#app) 대신 #admin-aggregate-print 만 인쇄한다.
    분석 화면의 기존 클래스와 규칙은 바꾸지 않고, 인쇄본(.aggp) 안에서만 배치를 보정한다. */
+@page agg{size:A4 landscape;margin:8mm}
 @media print{
   body.agg-printing #app{display:none!important}
-  body.agg-printing #admin-aggregate-print{display:block!important}
-  /* 다크 모드에서도 흰 종이에 읽히도록 인쇄본 안에서는 밝은 색 값을 쓴다(기존 :root 밝은 테마 값). */
-  #admin-aggregate-print{
-    --cream:#F1F8F5; --card:#FFFFFF; --ink:#2B3A3D; --ink-soft:#5D7074; --line:#D5E5E2;
-    --tint-coral:#D7EBEC; --tint-gold:#F6F3DE; --tint-mint:#E2F0D9; --tint-blue:#E3EEF9;
-    --coral-deep:#256A70; --mint-deep:#3E8A6E; --blush:#AFD6D9; --peach:#D7EBEC;
-    --bar:#4D9FA5; --avg:#D9D9D9; --pre:#82BDC2; --post:#2F7C82;
-    color:var(--ink);background:#fff;font-family:var(--font);color-scheme:light
-  }
-  .aggp-head{padding-bottom:4mm;margin-bottom:5mm;border-bottom:1.5px solid #B8C6C4}
-  .aggp-head h1{font-size:22px;margin:0 0 10px}
-  .aggp-meta{display:grid;grid-template-columns:1fr 1fr;gap:4px 16px;margin:0 0 8px;font-size:12px}
-  .aggp-meta div{display:flex;gap:8px}
-  .aggp-meta dt{min-width:64px;font-weight:800;color:var(--ink-soft)}
-  .aggp-meta dd{margin:0;font-weight:700}
-  /* 분석마다 새 쪽에서 시작하고, 내용이 길면 다음 쪽으로 이어진다(쪽수를 고정하지 않는다). */
-  .aggp-sec{break-before:page}
-  .aggp-sec:first-of-type{break-before:auto}
-  .aggp-h{font-size:17px;margin:0 0 8px;break-after:avoid}
-  .aggp .rbase,.aggp .qbar,.aggp h3,.aggp .legend,.aggp .axisnote{break-after:avoid}
-  .aggp svg,.aggp table,.aggp tr,.aggp .tiles,.aggp .hbrow,.aggp .topitem,.aggp .pie,.aggp .fnote,.aggp .hintline,.aggp .empty,.aggp .sat2>div,.aggp .sidechart>div{break-inside:avoid}
-  /* 가로 스크롤 영역(2번 표·그래프)은 종이 폭에 맞춘다. 잘리거나 스크롤로 숨지 않게 한다. */
-  .aggp .scroll{overflow:visible}
-  .aggp .scroll>table,.aggp .scroll>div{min-width:0!important;width:100%}
-  .aggp table.t{font-size:10px}
-  .aggp table.t th,.aggp table.t td{padding:4px 5px}
-  .aggp table.t th{white-space:normal}
-  /* 2번 요인 표(21열)는 열 너비를 고르게 나누고 칸 안에서 줄바꿈해 종이 폭을 넘지 않게 한다. */
-  .aggp table.t[data-agg-detail]{table-layout:fixed;font-size:8.5px}
-  .aggp table.t[data-agg-detail] th,.aggp table.t[data-agg-detail] td{padding:3px 2px;overflow-wrap:anywhere;text-align:center}
-  /* 종이 폭(약 733px)이 화면 좁은 폭 규칙에 걸려도 레거시 넓은 화면 배치를 유지한다. */
-  .aggp .sat2{grid-template-columns:1fr 1fr}
-  .aggp .sidechart{grid-template-columns:minmax(190px,1fr) 2.4fr}
-  .aggp .tiles{grid-template-columns:repeat(4,1fr)}
-  .aggp .hintline{font-size:11px}
+  /* 제출용 출력: 화면의 의미 구조(#admin-aggregate-print)는 숨기고, 쪽 배치를 마친 #admin-aggregate-pages 만 인쇄한다(report-layout.js). */
+  body.agg-printing #admin-aggregate-print{display:none!important}
+  body.agg-printing #admin-aggregate-pages{display:block!important;page:aggpages}
 }
+#admin-aggregate-pages{display:none}
+@page aggpages{size:A4 landscape;margin:0}
+
+/* 다크 모드에서도 흰 종이에 읽히도록 인쇄본 안에서는 밝은 색 값을 쓴다(기존 :root 밝은 테마 값). */
+#admin-aggregate-print,#admin-aggregate-ppt,#admin-aggregate-pages{
+  --cream:#F1F8F5; --card:#FFFFFF; --ink:#2B3A3D; --ink-soft:#5D7074; --line:#D5E5E2;
+  --tint-coral:#D7EBEC; --tint-gold:#F6F3DE; --tint-mint:#E2F0D9; --tint-blue:#E3EEF9;
+  --coral-deep:#256A70; --mint-deep:#3E8A6E; --blush:#AFD6D9; --peach:#D7EBEC;
+  --bar:#4D9FA5; --avg:#D9D9D9; --pre:#82BDC2; --post:#2F7C82;
+  color:var(--ink);background:#fff;font-family:var(--font);color-scheme:light
+}
+.aggp-head{padding-bottom:4mm;margin-bottom:5mm;border-bottom:1.5px solid #B8C6C4}
+.aggp-head h1{font-size:22px;margin:0 0 10px}
+.aggp-meta{display:grid;grid-template-columns:1fr 1fr;gap:4px 16px;margin:0 0 8px;font-size:12px}
+.aggp-meta div{display:flex;gap:8px}
+.aggp-meta dt{min-width:64px;font-weight:800;color:var(--ink-soft)}
+.aggp-meta dd{margin:0;font-weight:700;overflow-wrap:anywhere}
+.aggp-meta div:has([data-aggp-meta="분석 조건"]){grid-column:1/-1}
+/* 분석마다 새 쪽에서 시작하고, 내용이 길면 다음 쪽으로 이어진다(쪽수를 고정하지 않는다). */
+.aggp-sec{break-before:page}
+.aggp-sec:first-of-type{break-before:auto}
+/* 6-A: 비교·추이 요약표는 9종 분석 뒤 새 쪽에서 시작하고, 길면 다음 쪽으로 이어지며 머리글을 반복한다. */
+.aggp-summary{break-before:page}
+.aggp .aggp-summary table{break-inside:auto}
+.aggp .aggp-summary thead{display:table-header-group}
+.admin-breakdown-chart > svg{display:block;width:100%;height:auto;max-width:925px}
+.aggp .admin-breakdown-chart{break-inside:avoid}
+.aggp-summary h2{font-size:15px;margin:0 0 6px}
+.aggp-h{font-size:17px;margin:0 0 8px;break-after:avoid}
+.aggp .rbase,.aggp .qbar,.aggp h3,.aggp .legend,.aggp .axisnote{break-after:avoid}
+.aggp svg,.aggp table,.aggp tr,.aggp .tiles,.aggp .hbrow,.aggp .topitem,.aggp .pie,.aggp .fnote,.aggp .hintline,.aggp .empty,.aggp .sat2>div,.aggp .sidechart>div{break-inside:avoid}
+/* 가로 스크롤 영역(2번 표·그래프)은 종이 폭에 맞춘다. 잘리거나 스크롤로 숨지 않게 한다. */
+.aggp .scroll{overflow:visible}
+.aggp .scroll>table,.aggp .scroll>div{min-width:0!important;width:100%}
+.aggp table.t{font-size:10px}
+.aggp table.t th,.aggp table.t td{padding:4px 5px}
+.aggp table.t th{white-space:normal}
+/* 2번 요인 표(21열)는 열 너비를 고르게 나누고 칸 안에서 줄바꿈해 종이 폭을 넘지 않게 한다. */
+.aggp table.t[data-agg-detail]{table-layout:fixed;font-size:8.5px}
+.aggp table.t[data-agg-detail] th,.aggp table.t[data-agg-detail] td{padding:3px 2px;overflow-wrap:anywhere;text-align:center}
+/* 가로 종이 내용 폭(약 1062px)에서도 레거시 넓은 화면 배치를 유지한다. */
+.aggp .sat2{grid-template-columns:1fr 1fr}
+.aggp .sidechart{grid-template-columns:minmax(190px,1fr) 2.4fr}
+.aggp .tiles{grid-template-columns:repeat(4,1fr)}
+.aggp .hintline{font-size:11px}
+#admin-aggregate-ppt{position:fixed;left:-20000px;top:0;width:1074px;pointer-events:none}
+
+/* 출력 레이아웃: 제목·표·차트·범례를 콘텐츠 그룹으로 묶는다. PDF 는 이 규칙으로, PPT(report-pptx.js)는 같은 break-after 값을 읽어
+   같은 그룹을 한 슬라이드에 둔다. 분석 안의 요소는 기본으로 다음 요소와 같은 쪽에 두고(break-after:avoid), 그룹 끝(다음 제목 앞,
+   요약 카드 뒤, 마지막 요소)에서만 쪽을 나눈다. 그룹이 한 쪽보다 크면 브라우저가 가장 가까운 그룹 끝에서 나눈다. */
+.aggp-sec>*,.aggp-group>*,.aggp-summary>*{break-after:avoid}
+.aggp-summary>table,.aggp-summary>:last-child,.aggp-sec>:last-child,.aggp-group>:last-child,.aggp-sec>:not(.aggp-h,.rbase):has(+ :is(.qbar,h3.st)){break-after:auto}
+.aggp-sec>.tiles:not(:has(+ :is(.hintline,.hbrow))),.aggp-sec>:is(.sidechart,.sat2):has(+ :is(.sat2,.sidechart)){break-after:auto}
+.aggp-group{break-inside:avoid}
+.aggp .tiles,.aggp .sidechart,.aggp .sat2,.aggp .hbrow{break-inside:avoid}
+/* 여백·차트 크기: 쪽(약 733px 높이)에 표와 차트가 함께 들어가도록 줄인다. 차트는 비율을 유지한 채 높이만 제한한다. */
+.aggp-head{padding-bottom:3mm;margin-bottom:3mm}
+.aggp-head h1{margin-bottom:6px}
+.aggp-h{margin-bottom:4px}
+.aggp .rbase{margin-bottom:6px}
+.aggp .tiles{gap:10px;margin-bottom:10px}
+.aggp .legend{margin:4px 0 2px}
+.aggp .sidechart{margin-top:8px;gap:16px}
+.aggp .sat2{gap:16px}
+.aggp .pie{width:130px;margin:6px auto 2px}
+.aggp .pie-lab{margin-bottom:8px}
+.aggp .hbrow{margin-bottom:5px}
+.aggp .qbar{padding:7px 14px}
+.aggp h3.st{margin:10px 0 4px}
+.aggp-sec>svg{max-height:270px;width:auto;max-width:100%;margin-inline:auto}
+.aggp-sec[data-aggp="r1"]>svg{max-height:380px;width:auto;max-width:100%;margin-inline:auto}
+.aggp .sidechart svg{max-height:290px}
+.aggp .scroll>div svg{max-height:340px;width:auto;max-width:100%;margin-inline:auto}
+/* 비교·기간별 추이 요약: 차트(최대 5행)와 같은 행의 표를 한 그룹으로 출력한다. */
+.aggp-summary h3{margin:10px 0 4px}
+.aggp-summary .admin-breakdown-chart>svg{max-height:340px;margin-inline:auto}
+.aggp-sec[data-aggp="r4"]>svg{max-height:230px}
+.aggp-group+.aggp-group{margin-top:8px}
+.aggp-summary>.aggp-group{break-after:auto}
+
+/* 표지: 보고서 머리(제목·메타데이터·개인정보 안내)는 표지에만 두고 본문 위에 반복하지 않는다. 그림·색·글꼴·종이 조각 모양은 기존 리딩 가이드
+   표지(.cv, .cv-paper, .cv-foot 규칙)를 그대로 쓰고, 가로 A4 배치만 이 파일에서 맞춘다. PDF 는 여백 0 인 이름 있는 쪽(aggcover)으로
+   가득 채우고(full-bleed), PPT(report-pptx.js)는 같은 요소의 위치를 읽어 슬라이드 전체에 배경을 깔고 글자를 편집 가능한 텍스트로 둔다. */
+.aggp .aggp-cover{position:relative;box-sizing:border-box;width:297mm;height:210mm;min-height:0;aspect-ratio:auto;margin:0;padding:25mm 20mm 20mm;border:0;
+  display:flex;flex-direction:column;align-items:center;gap:7mm;overflow:hidden;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.aggp .aggp-cover *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.aggp .aggp-cover .cv-top{position:absolute;left:16mm;right:16mm;top:13mm;display:flex;justify-content:flex-end;color:#2c758a}
+.aggp .aggp-cover .cv-guide{font-size:10px;letter-spacing:.5px;color:#2c758a}
+.aggp .aggp-cover .cv-paper{position:static;transform:none;width:170mm;margin:0;padding:9mm 6mm 8mm;background:#fffef9e8;text-align:center}
+.aggp .aggp-cover .cv-sub{font-size:11px;font-weight:850;letter-spacing:1px;color:#6e9fa0}
+.aggp .aggp-cover .cv-paper h1{margin:6px 0 0;font-size:30px;font-weight:900;letter-spacing:-1.8px;color:#223e47}
+.aggp .aggp-cover .cv-en{margin-top:3px;font-family:Georgia,serif;font-size:16px;letter-spacing:1px;color:#6c929a}
+.aggp .aggp-cover-card{box-sizing:border-box;width:236mm;padding:14px 22px 12px;border-radius:12px;background:rgba(255,255,255,.9)}
+.aggp .aggp-cover .aggp-meta{font-size:12.5px;gap:6px 24px;margin:0 0 8px}
+.aggp .aggp-cover .aggp-meta dt{min-width:72px;color:#2c758a}
+.aggp .aggp-cover .aggp-meta div:has([data-aggp-meta="기준 인원"]){grid-column:1/-1}
+.aggp .aggp-cover .hintline{margin:0;padding-top:7px;border-top:1px solid var(--line);font-size:10px;color:var(--ink-soft)}
+.aggp .aggp-cover .cv-foot{height:12mm;padding:0 14mm;font-size:8px;line-height:1.5;color:#7d9093}
+/* 머리 정보가 표지로 옮겨가 1번 분석은 쪽 전체를 쓴다: 요약 카드·범례·차트·표·기준 문구를 한 그룹으로 묶고 차트 높이를 맞춘다. */
+.aggp-sec[data-aggp="r1"]>.tiles{break-after:avoid}
+.aggp-sec[data-aggp="r1"]>svg{max-height:290px}
+
+/* ===== 제출용 보고서 템플릿 =====
+   쪽 배치(report-layout.js)가 쪽마다 머리글(PART·분석 제목·기준 인원)과 바닥글(브랜드·쪽 번호)을 붙인다. PDF 는 아래 .aggp-page 상자를 그대로 인쇄하고,
+   PPT 는 같은 문구를 텍스트 상자로 만든다. 위치 값(px)은 report-layout.js 의 PAD_X=24, PAD_Y=20, HEAD_H=56, FOOT_H=22, BODY_W=1074 와 같아야 한다.
+   본문은 흰 바탕과 청록색 중심의 평평한 보고서 모양(그림자·큰 둥근 모서리 없음)이며, 관리자 화면 규칙은 건드리지 않는다. */
+.aggp-page{position:relative;box-sizing:border-box;width:297mm;height:209.5mm;overflow:hidden;background:#fff;break-after:page;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.aggp-page:last-child{break-after:auto}
+.aggp-page-cover .aggp-cover{height:100%}
+.aggp-ph{position:absolute;left:24px;top:20px;width:1074px;height:44px;box-sizing:border-box;border-bottom:1.5px solid #2F7C82}
+.aggp-ph-top{display:flex;justify-content:space-between;height:14px;line-height:14px;font-size:11px;font-weight:800;color:#2F7C82}
+.aggp-ph-main{display:flex;align-items:center;height:24px;margin-top:2px}
+.aggp-ph-main h2{flex:0 0 480px;margin:0;font-size:20px;line-height:24px;font-weight:800;color:#223E47;white-space:nowrap;overflow:hidden}
+.aggp-ph-base{flex:1;text-align:right;font-size:9.5px;font-weight:600;color:#5D7074;white-space:nowrap}
+.aggp-pf{position:absolute;left:24px;bottom:20px;width:1074px;height:22px;box-sizing:border-box;border-top:1px solid #D5E5E2;display:flex;align-items:center;font-size:9px;color:#7D9093}
+.aggp-pf-l{flex:0 0 420px}.aggp-pf-c{flex:1;text-align:center}.aggp-pf-n{flex:0 0 120px;text-align:right;font-size:10.5px;color:#2F7C82}
+.aggp-pb{position:absolute;left:24px;top:76px;width:1074px;height:669px}
+.aggp-shell{display:flow-root}
+.aggp-pages .aggp-sec,.aggp-pages .aggp-summary{break-before:auto}
+/* 공통 본문 디자인 */
+.aggp .qbar{background:#EAF3F2;color:#223E47;border-left:4px solid #2F7C82;border-radius:0;padding:6px 12px;font-size:13px}
+.aggp .hb{height:18px;border-radius:2px}.aggp .hb span{border-radius:2px}
+.aggp .topitem{border-radius:3px;padding:6px 12px 6px 6px;margin-bottom:8px}
+.aggp table.t th{background:#E3EFEE;color:#223E47}
+.aggp table.t th,.aggp table.t td{border-color:#C9DAD7}
+.aggp table{font-size:10px}
+.aggp table:not(.t) th,.aggp table:not(.t) td{border:1px solid #C9DAD7;padding:4px 6px;text-align:left}
+.aggp table:not(.t){width:100%;border-collapse:collapse}
+.aggp table:not(.t) th{background:#E3EFEE;font-weight:800}
+.aggp svg .top.dn{fill:#C2571A}
+.aggp .legend{font-size:11px}
+.aggp .rbase{display:none}
+.aggp-pages .rbase{display:none}
+.aggp-ref{margin:8px 0 0;font-size:10.5px;color:#7D9093;text-align:right}
+/* 목차 */
+.aggp-toc-list{padding:12px 60px 0}
+.toc-row{display:flex;align-items:flex-end;font-size:13.5px;line-height:27px;color:var(--ink)}
+.toc-part{margin-top:12px;font-size:15px;font-weight:800;color:#223E47}
+.toc-item{padding-left:24px}
+.toc-d{flex:1;height:0;margin:0 10px 8px;border-bottom:1px dotted #9FB4B2}
+.toc-n{min-width:32px;text-align:right;font-weight:800;color:#2F7C82}
+/* 분석 개요 */
+.aggp-oh{margin:16px 0 8px;padding-left:8px;border-left:4px solid #2F7C82;font-size:14px;color:#223E47}
+.aggp-overview>.aggp-oh:first-of-type{margin-top:4px}
+.aggp-overview .aggp-meta{display:block;margin:0;font-size:12.5px}
+.aggp-overview .aggp-meta>div{display:grid;grid-template-columns:210px 1fr;gap:0;border-bottom:1px solid var(--line)}
+.aggp-overview .aggp-meta dt{min-width:0;padding:8px 12px;background:#EEF5F4;color:#223E47}
+.aggp-overview .aggp-meta dd{padding:8px 12px;font-weight:600}
+.aggp-notice{margin:0;padding:10px 14px;font-size:12px;line-height:1.7;color:var(--ink-soft);background:#F4F8F8;border:1px solid var(--line)}
+/* 부록 */
+.aggp-ah{margin:12px 0 4px;font-size:13px;color:#223E47}
+.aggp-appendix .hintline{margin:0 0 4px;font-size:11px;line-height:1.65}
+.aggp-appendix>*{break-after:auto}.aggp-appendix>.aggp-ah{break-after:avoid}
+/* 만족도 원형: 원래 크기(반지름 60)가 상자(50)를 넘어 모서리가 잘려 보이므로 잘리지 않게 두고, 상자를 줄인다. */
+.aggp .pie svg{overflow:visible}
+.aggp .pie{width:96px;margin:14px auto 2px}
+.aggp .pie-lab{margin-bottom:10px}
+.aggp .pie{margin:6px auto 0}
+.aggp-sec>.sat2{margin-top:12px!important}
+.aggp-sec>.qbar{margin-top:12px!important}
+.aggp-sec>.qbar:first-child{margin-top:0!important}
+/* 응답 없음: 0% 그래프를 반복하지 않고 안내 상자 하나로 표시한다(응답이 없는 것과 응답 결과가 0인 것은 다르다). */
+.aggp .empty{margin:10px 0 0;padding:26px 16px;border:1px dashed #9FB4B2;background:#F7FAF9;color:var(--ink-soft);font-size:13px}
+
+/* ===== 최종 시각 디자인 (PDF·PPT 공통) =====
+   색: 짙은 청록 #1F5F65 · 청록 #2F7C82 · 연청록 #82BDC2 · 면 #F1F7F6 · 선 #C9DAD7 · 글 #223E47/#5D7074. 사전=연청록, 사후=청록(var(--pre)/var(--post)).
+   크기 위계: 쪽 제목 21 > 질문 막대 14 > 본문·표 11~13 > 주석 10. PPT 는 같은 계산 스타일을 읽으므로 값은 한 곳(여기)에서만 정한다.
+   분석별 크기는 쪽 번호가 아니라 data-aggp(분석 ID) 로 지정한다. */
+.aggp-ph-main h2{font-size:21px}
+.aggp-ph-top{font-size:11px;letter-spacing:.2px}
+/* KPI: 숫자 중심의 평평한 카드(위 선 + 연한 면) */
+.aggp .tile,.aggp .tile.c1,.aggp .tile.c2,.aggp .tile.c3{padding:10px 16px 8px;border:0;border-top:3px solid #2F7C82;border-radius:0;background:#F1F7F6}
+.aggp .tile span{display:block;font-size:12px;font-weight:700;color:#5D7074}
+.aggp .tile b,.aggp .tile.c1 b,.aggp .tile.c2 b,.aggp .tile.c3 b{display:block;margin-top:2px;font-size:30px;line-height:1.2;font-weight:900;color:#1F5F65}
+.aggp .tiles{gap:12px;margin-bottom:12px}
+/* 질문 막대 */
+.aggp .qbar{padding:7px 14px;font-size:14px;font-weight:800;letter-spacing:-.2px}
+/* 순위 카드: 같은 크기·같은 모양, 순위만 청록의 진하기로 구분 */
+.aggp .topitem{display:flex;align-items:center;gap:10px;min-height:44px;margin-bottom:8px;padding:6px 12px 6px 8px;border-radius:2px;font-size:13.5px;font-weight:700;line-height:1.35;color:#fff}
+.aggp .topitem b{flex:0 0 28px;width:28px;height:28px;line-height:28px;text-align:center;border-radius:2px;background:rgba(255,255,255,.2);font-size:14px}
+.aggp .topitem.t1{background:#1F5F65}.aggp .topitem.t2{background:#2F7C82}.aggp .topitem.t3{background:#3F8F95}
+/* 가로 막대 행 */
+.aggp .hbrow{grid-template-columns:minmax(150px,1.4fr) 2.4fr minmax(96px,.9fr);margin-bottom:8px;font-size:13px}
+.aggp .hb{height:16px;background:#E3EFEE}.aggp .hb span{background:#4D9FA5}
+.aggp .hbrow.tot .hb span{background:#1F5F65}
+.aggp .hv b{font-size:15px;color:#1F5F65}
+.aggp .pie-lab{font-size:14px;color:#223E47}
+/* 표: 머리 행은 짙은 청록 바탕·흰 글자, 행 머리는 연한 면 */
+.aggp table.t th,.aggp table:not(.t) th{background:#EEF5F4;color:#223E47;font-weight:800}
+.aggp table.t tr:first-child th,.aggp table.t[data-agg-detail] tr:nth-child(2) th,.aggp table:not(.t) thead th,.aggp table:not(.t) tr:first-child th{background:#2F7C82;color:#fff;border-color:#2F7C82}
+.aggp table.t td{color:#223E47;font-variant-numeric:tabular-nums}
+.aggp table.t td.hl1,.aggp table.t td.hl2{color:#1F5F65}
+.aggp table.t[data-agg-detail]{font-size:9.5px}
+.aggp table.t[data-agg-detail] th,.aggp table.t[data-agg-detail] td{padding:5px 2px}
+.aggp table:not(.t) td:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+/* 차트 격자·축은 옅게, 값 글자는 진하게 */
+.aggp svg .grid{stroke:#E1ECEA}
+.aggp svg .axis,.aggp svg .lab,.aggp svg .val{fill:#4A5E62}
+.aggp svg .val{font-weight:800;fill:#223E47}
+/* 주석·기준 문구 */
+.aggp .fnote,.aggp .hintline,.aggp-ref{font-size:10.5px;color:#6B7F82;line-height:1.6}
+.aggp .legend{font-size:12px;color:#223E47}
+/* 단일 카드(예: 6번 Q5.2)는 쪽 전체 폭 */
+.aggp .sat2:has(>div:empty){grid-template-columns:1fr}.aggp .sat2>div:empty{display:none}
+/* 목차·개요·부록: 글자 확대 */
+.toc-row{font-size:15px;line-height:30px}
+.toc-part{margin-top:14px;font-size:16.5px}
+.aggp-overview .aggp-meta{font-size:13.5px}
+.aggp-oh{font-size:15.5px}
+.aggp-notice{font-size:13px}
+.aggp-ah{margin:14px 0 4px;font-size:15px;color:#1F5F65}
+.aggp-appendix .hintline{font-size:12px;line-height:1.7;color:#33474B}
+
+/* 분석별 크기(분석 ID 기준): 내용이 적은 분석은 차트·행 간격을 키워 쪽을 고르게 채운다. 표·차트 데이터는 그대로이고 크기만 바꾼다. */
+.aggp .sidechart svg{max-height:300px}
+.aggp-sec[data-aggp="r1"]>svg{max-height:340px}
+.aggp-sec[data-aggp="r3"] .pie{width:150px;margin:10px auto 8px}
+.aggp-sec[data-aggp="r3"] .hbrow{margin-bottom:13px;font-size:14px}
+.aggp-sec[data-aggp="r3"] .hb{height:18px}
+.aggp-sec[data-aggp="r4"]>svg{max-height:250px}
+.aggp-sec[data-aggp="r4"] .hbrow{margin-bottom:12px;font-size:14px}
+.aggp-sec[data-aggp="r5"] .sidechart svg{max-height:360px}
+.aggp-sec[data-aggp="r5"] .topitem{min-height:52px;font-size:14.5px}
+.aggp-sec[data-aggp="r6"] .sidechart svg{max-height:235px}
+.aggp-sec[data-aggp="r7"] .hbrow,.aggp-sec[data-aggp="r9"] .hbrow{margin-bottom:17px;font-size:15px}
+.aggp-sec[data-aggp="r7"] .hb,.aggp-sec[data-aggp="r9"] .hb{height:20px}
+.aggp-sec[data-aggp="r8"] .sidechart svg{max-height:290px}
+.aggp-sec[data-aggp="r8"] table td,.aggp-sec[data-aggp="r8"] table th{padding-top:6px;padding-bottom:6px;font-size:11px}
+.aggp .pie svg{margin:10% 0}
+.aggp-sec[data-aggp="r6"] .sidechart svg{max-height:215px}
+.aggp-sec[data-aggp="r6"] .sat2 .pie{width:96px;margin:0 auto}
+.aggp-sec[data-aggp="r6"] .sat2 .hbrow{margin-bottom:4px;font-size:12.5px}
+.aggp-sec[data-aggp="r6"] .sat2 .hb{height:14px}
+.aggp .topitem span{word-break:keep-all}
