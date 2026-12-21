@@ -231,10 +231,12 @@ function resultView(s){
   if(!s.data)return '';
   const d=s.data, [kind,i]=s.detail.split(':'), row=kind==='comparison'?d.comparison?.groups[i]:kind==='trend'?d.trend?.buckets[i]:null;
   const label=scopeLabel(s,d), detail=row?{...d,...row,analysisLabel:breakdownLabel(row)}:{...d,analysisLabel:label};
-  return `<p data-analysis-count>분석 대상 ${d.targetCount}명 · 사전·사후 대응 ${d.population.n}명 · 만족도 ${d.population.satN}명 · 8번 유효 사전진단 ${d.prePopulation.n}명 (사전 제출 ${d.prePopulation.n+(d.prePopulation.excludedInvalid||0)}명 중)</p>
-  <p class="hintline">분석 대상은 조건에 해당하는 내담자 수이고, 8번 유효 사전진단은 사전진단 최종 제출자 중 유효한 15문항과 첫 회기 기대 보기 1~2개 응답을 가진 인원이라 분석 대상 수와 다를 수 있습니다.</p>
+  const kpi=(title,value,note)=>`<div class="admin-kpi" data-note="${note}"><dt>${title}</dt> <dd><strong>${value}</strong><span class="admin-kpi-unit">명</span></dd></div>`;
+  const sep='<span class="admin-kpi-sep"> · </span>';
+  return `<p class="admin-analysis-applied" data-analysis-applied><strong>적용된 분석 조건</strong> · ${esc(conditionText(s))}</p>
+  <dl class="admin-kpis" data-analysis-count>${[kpi('분석 대상',d.targetCount,'조건에 해당하는 내담자'),kpi('사전·사후 대응',d.population.n,'사전·사후 모두 대응'),kpi('만족도',d.population.satN,'만족도 분석 대상'),kpi('8번 유효 사전진단',d.prePopulation.n,`사전 제출 ${d.prePopulation.n+(d.prePopulation.excludedInvalid||0)}명 중`)].join(sep)}</dl>
+  <details class="admin-analysis-basis"><summary>집계 기준 안내</summary><p class="hintline">분석 대상은 조건에 해당하는 내담자 수이고, 8번 유효 사전진단은 사전진단 최종 제출자 중 유효한 15문항과 첫 회기 기대 보기 1~2개 응답을 가진 인원이라 분석 대상 수와 다를 수 있습니다.</p></details>
   ${d.targetCount===0?'<p class="notice-s" data-analysis-empty>조건에 해당하는 내담자가 없어 분석 결과가 없습니다. 조건을 바꿔 다시 조회해 주세요.</p>':''}
-  <p data-analysis-applied><strong>적용된 분석 조건</strong> · ${esc(conditionText(s))}</p>
   ${breakdownSummary('집단 비교',d.comparison?.groups,'comparison',{axis:d.comparison?.axis,detail:s.detail})}
   ${trendOverlap(d.trend)}
   ${breakdownSummary(trendTitle(d.trend),d.trend?.buckets,'trend',{detail:s.detail})}
@@ -459,9 +461,10 @@ export function createAdminAnalysis({api,repaint,clearPrint,print,download,works
           </div>
         </section>
         <section class="admin-settings-group admin-analysis-section" aria-labelledby="analysis-result" ${s.busy?'aria-busy="true"':''}>
-          <div class="admin-section-head"><h3 id="analysis-result" tabindex="-1">분석 결과</h3>
-            <div class="acts"><button type="button" class="btn ghost" data-analysis-action="print" ${canOutput?'':'disabled'}>통합보고서 9종 인쇄 (PDF 저장)</button><button type="button" class="btn ghost" data-analysis-action="ppt" ${canOutput?'':'disabled'}>통합보고서 PPT 다운로드</button></div>
+          <div class="admin-section-head admin-analysis-head"><h3 id="analysis-result" tabindex="-1">분석 결과</h3>
+            <div class="acts"><button type="button" class="btn ghost sm" data-analysis-action="ppt" aria-label="통합보고서 PPT 다운로드" ${canOutput?'':'disabled'}>PPT 다운로드</button><button type="button" class="btn sm" data-analysis-action="print" aria-label="통합보고서 9종 인쇄 (PDF 저장)" ${canOutput?'':'disabled'}>인쇄·PDF 저장</button></div>
           </div>
+          <p class="hintline admin-analysis-scope">PPT 다운로드와 인쇄·PDF 저장은 통합보고서 9종 전체를 출력합니다.</p>
           <p aria-live="polite" data-analysis-output-status></p>
           ${resultBody}
         </section>
