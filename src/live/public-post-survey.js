@@ -54,7 +54,7 @@ function identityForm(){
   ${formError?`<p role="alert" class="qerr" id="post-identity-error">${esc(formError)}</p>`:''}
   <div class="field"><label for="pi-name">이름</label><input class="in" id="pi-name" autocomplete="name" maxlength="60" value="${esc(f.name)}" oninput="postIdentity('name',this.value)"></div>
   <div class="field"><label for="pi-phone">휴대전화번호</label><input class="in" id="pi-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="010-1234-5678" maxlength="13" value="${esc(f.phone)}" oninput="postIdentity('phone',this.value)"></div>
-  <div class="field"><label for="pi-birth">생년월일</label><input class="in" id="pi-birth" type="date" autocomplete="bday" value="${esc(f.birthDate)}" onchange="postIdentity('birthDate',this.value)"></div>
+  <div class="field"><label for="pi-birth">생년월일</label><input class="in" id="pi-birth" inputmode="numeric" autocomplete="bday" maxlength="10" placeholder="YYYY-MM-DD (예: 1968-03-15)" value="${esc(f.birthDate)}" oninput="postIdentity('birthDate',this.value)"></div>
   <div class="acts"><button class="btn" id="post-match" onclick="postMatch()" ${matching?'disabled':''}>${matching?'확인하고 있습니다…':'본인 확인하고 시작'}</button></div></div></div>`;
 }
 function confirmView(){
@@ -134,7 +134,7 @@ async function match(){
   if(matching||phase!=='identity')return;
   formError='';
   const {name,phone,birthDate}=identity;
-  if(!name.trim()||!/^01[016789]-?\d{3,4}-?\d{4}$/.test(phone.trim())||!/^\d{4}-\d{2}-\d{2}$/.test(birthDate)){formError='이름, 휴대전화번호, 생년월일을 모두 형식에 맞게 입력해 주세요.';render();return}
+  if(!name.trim()||!/^01[016789]-?\d{3,4}-?\d{4}$/.test(phone.trim())||!view.parseBirth(birthDate)){formError='이름, 휴대전화번호, 생년월일을 모두 형식에 맞게 입력해 주세요.';render();return}
   matching=true;render();
   capability={sessionId:crypto.randomUUID(),accessToken:token()};
   try{
@@ -169,7 +169,7 @@ async function initialize(){
 window.addEventListener('beforeunload',e=>{if(dirty||saving||pending||submitting){e.preventDefault();e.returnValue=''}});
 document.querySelector('.proto-note')?.remove();
 window.fmtPhone=view.fmtPhone;
-window.postIdentity=(key,value)=>{if(!['name','phone','birthDate'].includes(key))return;identity[key]=key==='phone'?view.fmtPhone(value):value;if(key==='phone'){const e=document.getElementById('pi-phone');if(e&&e.value!==identity.phone)e.value=identity.phone}};
+window.postIdentity=(key,value)=>{if(!['name','phone','birthDate'].includes(key))return;identity[key]=key==='phone'?view.fmtPhone(value):key==='birthDate'?view.fmtDate(value):value;if(key==='phone'){const e=document.getElementById('pi-phone');if(e&&e.value!==identity.phone)e.value=identity.phone}if(key==='birthDate'){const e=document.getElementById('pi-birth');if(e&&e.value!==identity.birthDate)e.value=identity.birthDate}};
 window.postMatch=()=>{void match()};
 window.postRetry=()=>{if(phase==='error'){if(capability)void resume();else{phase='identity';render()}}};
 window.answerPost=(i,v)=>{

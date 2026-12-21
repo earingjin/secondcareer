@@ -91,7 +91,7 @@ async function managementList(admin: any, organizationId: string) {
   const companyRows = await readAll(() => admin.from('client_companies').select('id,name,status')
     .eq('organization_id', organizationId), 'id');
   const projectRows = await readAll(() => admin.from('client_projects').select('id,company_id,name,status,start_date,end_date')
-    .eq('organization_id', organizationId), 'id');
+    .eq('organization_id', organizationId).not('company_id', 'is', null), 'id'); // 미배정 프로젝트는 진단 링크 대상이 아니다
   const companies = new Map<string, any>(companyRows.map(c => [c.id, c]));
   const projects = new Map<string, any>(projectRows.map(p => [p.id, p]));
   const links = rows.map(row => {

@@ -160,7 +160,7 @@ function classificationForm(p,data,disabled,draft){
       ${companies.map(c=>option(c.id,c.label,company)).join('')}</select></label>
     <label>프로젝트 선택 <select class="in" name="project" ${disabled||!activeCompany?'disabled':''}>
       ${option('','미분류',selected)}${selected&&!projects.some(project=>project.id===selected)?unavailable(selected,projectName(p)):''}
-      ${projects.map(project=>option(project.id,projectLabel(project),selected)).join('')}</select></label>
+      ${projects.map(project=>option(project.id,project.name,selected)).join('')}</select></label>
     <button class="btn sm" ${disabled||(company&&!activeCompany)||(company===currentCompany&&selected===currentProject)?'disabled':''}>분류 저장</button>
   </form>`;
 }

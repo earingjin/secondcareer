@@ -44,40 +44,60 @@ export async function handleAdminProjects(req: Request) {
   if (req.method === 'OPTIONS') return new Response(null, {status:204, headers:cors});
   if (!['GET','POST','PATCH'].includes(req.method)) return reply({error:'METHOD_NOT_ALLOWED'}, 405);
   try {
-    const {profile, admin, params} = await authenticateAdmin(req, ['id','companyId','search','status','page','pageSize','view']);
+    const {profile, admin, params} = await authenticateAdmin(req, ['id','companyId','search','status','page','pageSize','view','scope']);
     const org = profile.organization_id, id = params.get('id'), companyId = params.get('companyId');
     // 6-C6: ?id=&view=impact (GET only) returns the counts shown before a deactivation.
     const impactView = params.has('view');
     if (impactView && (params.get('view') !== 'impact' || req.method !== 'GET' || !params.has('id'))) throw new APIError('INVALID_REQUEST');
 
     if (req.method === 'GET' && !params.has('id')) {
-      if (!companyId || !UUID.test(companyId)) throw new APIError('INVALID_REQUEST');
+      // scope=all|unassigned|assigned: organization-wide project list (project management menu, company import).
+      // Without scope the list stays company-bound (companyId required) as before.
+      const scope = params.get('scope');
+      if (scope !== null ? (!['all','unassigned','assigned'].includes(scope) || companyId !== null)
+        : (!companyId || !UUID.test(companyId))) throw new APIError('INVALID_REQUEST');
       const search = (params.get('search') || '').trim().replace(/\s+/gu, ' '), status = params.get('status') || 'all';
       const pageText = params.get('page') ?? '1', sizeText = params.get('pageSize') ?? '20';
       const page = Number(pageText), pageSize = Number(sizeText);
       if (search.length > 200 || /[\u0000-\u001f\u007f]/u.test(search) || !['all','active','inactive'].includes(status) ||
           !/^[1-9][0-9]{0,4}$/.test(pageText) || !['10','20','50'].includes(sizeText)) throw new APIError('INVALID_REQUEST');
-      await companyStatus(admin, org, companyId);
-      let query = admin.from('client_projects').select(LIST, {count:'exact'}).eq('organization_id', org).eq('company_id', companyId);
+      if (scope === null) await companyStatus(admin, org, companyId!);
+      let query = admin.from('client_projects').select(LIST, {count:'exact'}).eq('organization_id', org);
+      if (scope === null) query = query.eq('company_id', companyId);
+      else if (scope === 'unassigned') query = query.is('company_id', null);
+      else if (scope === 'assigned') query = query.not('company_id', 'is', null);
       if (status !== 'all') query = query.eq('status', status);
       if (search) query = query.ilike('name', '%' + search.replace(/[\\%_]/g, '\\$&') + '%');
       const {data, count, error} = await query.order('created_at', {ascending:false}).order('id', {ascending:false})
         .range((page - 1) * pageSize, page * pageSize - 1);
       dbError(error);
       if (!Array.isArray(data) || !Number.isSafeInteger(count) || count < 0 || data.length > pageSize) throw new APIError('PROJECT_QUERY_FAILED', 503);
+      if (scope !== null) {
+        const ids = [...new Set(data.map((p: any) => p.company_id).filter((v: unknown) => typeof v === 'string'))];
+        const names = new Map<string, string>();
+        if (ids.length) {
+          const {data:companies, error:companyError} = await admin.from('client_companies').select('id,name').eq('organization_id', org).in('id', ids);
+          dbError(companyError);
+          for (const c of companies ?? []) names.set(c.id, c.name);
+        }
+        const projects = data.map((p: any) => ({...p, companyName:p.company_id ? names.get(p.company_id) ?? null : null}));
+        return reply({projects, scope, total:count, page, pageSize, search, status});
+      }
       return reply({projects:data, companyId, total:count, page, pageSize, search, status});
     }
 
     if (req.method === 'POST') {
       if (params.size) throw new APIError('INVALID_REQUEST');
       const body = await readBody(req);
-      if (typeof body.companyId !== 'string' || !UUID.test(body.companyId) ||
+      // companyId is optional: a project may be registered first and assigned to a company later (company_id null).
+      const withCompany = 'companyId' in body;
+      if ((withCompany && (typeof body.companyId !== 'string' || !UUID.test(body.companyId))) ||
           Object.keys(body).some(k => k !== 'companyId' && !FIELDS.includes(k as any)) ||
           !initialTypes.includes(body.project_type)) throw new APIError('INVALID_REQUEST');
       const fields = clean(body);
-      if (await companyStatus(admin, org, body.companyId) !== 'active') throw new APIError('PROJECT_COMPANY_INACTIVE', 409);
+      if (withCompany && await companyStatus(admin, org, body.companyId) !== 'active') throw new APIError('PROJECT_COMPANY_INACTIVE', 409);
       const {data, error} = await admin.from('client_projects').insert({
-        ...fields, project_type:body.project_type, organization_id:org, company_id:body.companyId
+        ...fields, project_type:body.project_type, organization_id:org, company_id:withCompany ? body.companyId : null
       }).select(DETAIL).single();
       dbError(error);
       if (!data) throw new APIError('PROJECT_QUERY_FAILED', 503);
@@ -96,7 +116,20 @@ export async function handleAdminProjects(req: Request) {
     }
     if (req.method === 'GET') return reply({project:previous});
 
-    const body = await readBody(req), keys = Object.keys(body).filter(k => k !== 'expectedUpdatedAt' && k !== 'confirmedImpact');
+    const body = await readBody(req);
+    if ('assignCompanyId' in body) {
+      // First company assignment only: one company per project, never reassigned or cleared (the DB trigger enforces it too).
+      if (Object.keys(body).some(k => k !== 'assignCompanyId' && k !== 'expectedUpdatedAt') || typeof body.assignCompanyId !== 'string' ||
+          !UUID.test(body.assignCompanyId) || !timestamp(body.expectedUpdatedAt)) throw new APIError('INVALID_REQUEST');
+      if (previous.company_id !== null) throw new APIError('PROJECT_ALREADY_ASSIGNED', 409);
+      if (await companyStatus(admin, org, body.assignCompanyId) !== 'active') throw new APIError('PROJECT_COMPANY_INACTIVE', 409);
+      const {data, error} = await admin.from('client_projects').update({company_id:body.assignCompanyId}).eq('organization_id', org)
+        .eq('id', id).is('company_id', null).eq('updated_at', body.expectedUpdatedAt).select(DETAIL).maybeSingle();
+      dbError(error);
+      if (!data) throw new APIError('PROJECT_CONFLICT', 409);
+      return reply({project:data});
+    }
+    const keys = Object.keys(body).filter(k => k !== 'expectedUpdatedAt' && k !== 'confirmedImpact');
     if (!keys.length || keys.some(k => ![...FIELDS,'status'].includes(k as any)) || !timestamp(body.expectedUpdatedAt) ||
         ('status' in body && !['active','inactive'].includes(body.status)) ||
         ('project_type' in body && body.project_type !== previous.project_type && !initialTypes.includes(body.project_type))) {
@@ -112,12 +145,13 @@ export async function handleAdminProjects(req: Request) {
         status:previous.status, updatedAt:previous.updated_at, endDate:previous.end_date, ...fresh}, 409);
     }
     const canonical = clean({...previous, ...body});
-    if (body.status === 'active' && previous.status === 'inactive' &&
+    if (body.status === 'active' && previous.status === 'inactive' && previous.company_id !== null &&
         await companyStatus(admin, org, previous.company_id) !== 'active') throw new APIError('PROJECT_COMPANY_INACTIVE', 409);
     // The parent status is read separately. A concurrent parent deactivation is not locked by this API.
     const patch = Object.fromEntries(keys.map(k => [k, k === 'status' || k === 'project_type' ? body[k] : (canonical as any)[k]]));
-    const {data, error} = await admin.from('client_projects').update(patch).eq('organization_id', org)
-      .eq('company_id', previous.company_id).eq('id', id).eq('updated_at', body.expectedUpdatedAt).select(DETAIL).maybeSingle();
+    const update = admin.from('client_projects').update(patch).eq('organization_id', org).eq('id', id).eq('updated_at', body.expectedUpdatedAt);
+    const {data, error} = await (previous.company_id === null ? update.is('company_id', null) : update.eq('company_id', previous.company_id))
+      .select(DETAIL).maybeSingle();
     dbError(error);
     if (!data) throw new APIError('PROJECT_CONFLICT', 409);
     return reply({project:data});

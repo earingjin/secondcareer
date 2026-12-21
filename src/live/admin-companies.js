@@ -22,7 +22,7 @@ export function createAdminCompanies({api,canUse,onOpenDashboard}){
     managers.unmount();
     const s=state,off=s.working?'disabled':'',showManagers=canManageCompanyManagers();
     const fields=group=>group.map(([key,label,type,max])=>`<div class="field"><label for="company-${key}">${label} *</label><input class="in" id="company-${key}" data-company-field="${key}" type="${type}" ${max?`maxlength="${max}"`:''} required value="${esc(s.form[key])}" ${off}></div>`).join('');
-    container.innerHTML=`<h2 tabindex="-1">${s.detail?'고객사 설정':'고객사·프로젝트 관리'}</h2>
+    container.innerHTML=`<h2 tabindex="-1">${s.detail?'고객사 설정':'고객사 관리'}</h2>
       <p class="hintline" data-company-intro>고객사별 기본 정보와 소속 프로젝트를 관리합니다.</p>
       <div data-company-list-view ${s.form?'hidden':''}><p class="hintline" data-company-separation>고객사를 선택해 진단 현황을 보거나, 설정에서 사업 기간과 담당 PM 정보를 관리할 수 있습니다. 내담자가 입력한 기업명이 같아도 고객사로 자동 분류되지 않습니다.</p>
       <form data-company-search><div class="admin-form-toolbar"><label for="company-search">고객사명 검색 <input class="in" id="company-search" maxlength="200" value="${esc(s.search)}" ${off}></label><label for="company-status">운영 상태 <select class="in" id="company-status" ${off}>${[['all','전체'],['active','활성'],['inactive','비활성']].map(([v,l])=>`<option value="${v}" ${v===s.status?'selected':''}>${l}</option>`).join('')}</select></label><div class="acts"><button class="btn ghost" ${off}>고객사 목록 조회</button><button class="btn" type="button" data-company-action="new" ${off}>고객사 등록</button></div></div></form>
@@ -38,10 +38,10 @@ export function createAdminCompanies({api,canUse,onOpenDashboard}){
           ${s.linkage?`<p class="hintline" data-company-linkage>이 고객사에 분류된 내담자 ${s.linkage.linkedParticipants}명 · 조직 전체 미분류 ${s.linkage.unlinkedParticipants}명. 미분류 내담자는 자동 이관되지 않습니다.</p>`:''}
         </fieldset>
         <fieldset class="admin-settings-group"><legend>담당 PM 정보</legend><div class="admin-settings-fields">${fields(PM_FIELDS)}</div></fieldset>
-        ${s.firstProject?`<fieldset class="admin-settings-group"><legend>최초 프로젝트</legend><div class="admin-settings-fields">
-          <div class="field"><label for="company-project-name">최초 프로젝트명 *</label><input class="in" id="company-project-name" data-first-project-field="name" maxlength="200" required value="${esc(s.firstProject.name)}" ${off}></div>
-          <div class="field"><label for="company-project-type">최초 프로젝트 유형 *</label><select class="in" id="company-project-type" data-first-project-field="project_type" required ${off}>${projectTypeOptions(s.firstProject.project_type)}</select></div>
-          </div><p class="hintline">입력한 사업 기간과 PM 정보를 최초 프로젝트에도 적용합니다.</p></fieldset>`:''}
+        ${s.firstProject?`<fieldset class="admin-settings-group"><legend>최초 프로젝트 (선택)</legend><div class="admin-settings-fields">
+          <div class="field"><label for="company-project-name">최초 프로젝트명</label><input class="in" id="company-project-name" data-first-project-field="name" maxlength="200" value="${esc(s.firstProject.name)}" ${off}></div>
+          <div class="field"><label for="company-project-type">최초 프로젝트 유형</label><select class="in" id="company-project-type" data-first-project-field="project_type" ${off}>${projectTypeOptions(s.firstProject.project_type)}</select></div>
+          </div><p class="hintline">최초 프로젝트는 입력하지 않아도 됩니다. 입력하면 프로젝트명과 유형을 모두 채워야 하며, 입력한 사업 기간과 PM 정보를 최초 프로젝트에도 적용합니다. 나중에 프로젝트 관리에서 등록·배정할 수 있습니다.</p></fieldset>`:''}
         <div class="acts admin-settings-actions"><button class="btn" ${s.creationUnconfirmed?'disabled':off}>${s.detail?'고객사 정보 저장':'고객사 저장'}</button></div>
       </form>`:''}
       ${s.detail?`<section class="admin-settings-group" data-project-host></section>
@@ -79,7 +79,9 @@ export function createAdminCompanies({api,canUse,onOpenDashboard}){
     if(event.target.matches('[data-company-search]')){await list({...state.query,search:state.search.trim().replace(/\s+/gu,' '),status:state.status,page:1});return}
     if(!event.target.matches('[data-company-form]')||!state.form||state.creationUnconfirmed||(event.target.dataset.id||'')!==(state.detail?.id||''))return;
     if(state.form.end_date<state.form.start_date){state.message='종료일은 시작일보다 빠를 수 없습니다.';draw();return}
-    const id=state.detail?.id,body={...state.form,...(id?{expectedUpdatedAt:state.detail.updated_at}:{firstProject:{...state.firstProject}})};
+    const id=state.detail?.id,fp=state.firstProject,fpName=(fp?.name||'').trim(),fpType=fp?.project_type||'';
+    if(!id&&(!fpName)!==(!fpType)){state.message='최초 프로젝트는 프로젝트명과 유형을 모두 입력하거나 모두 비워 주세요.';draw();return}
+    const body={...state.form,...(id?{expectedUpdatedAt:state.detail.updated_at}:fpName?{firstProject:{name:fp.name,project_type:fpType}}:{})};
     await operate(async run=>{
       let data;
       try{
