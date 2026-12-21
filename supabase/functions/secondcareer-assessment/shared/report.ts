@@ -14,8 +14,9 @@ export const agreed=p=>!!p.reg&&(p.reg.a1==='동의'||(p.reg.a1==null&&p.reg.con
 const seoulDate=value=>{const date=new Date(value);if(!value||!Number.isFinite(date.getTime()))return '';return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(date)};
 const sheetHead=(t)=>`<div class="sh-head"><span>일을통한행복한삶 (The better life, The Better Career)</span><span>${t||'Second Planning Leading Guide'}</span></div>`;
 const sheetFoot=(n,m)=>`<div class="sh-foot"><span class="ft-l">${hdcLogo()}</span><span>Copyright © 2026 JMCAREER All rights reserved. / www.humandc.co.kr</span><span>${n} / ${m}</span></div>`;
-const jmLogo=()=>`<span class="logo-jm"><svg viewBox="0 0 30 34" width="22" height="26" aria-hidden="true"><path d="M3 3h6v20c0 4 2.5 6 6 6s6-2 6-6V3h6v21c0 8-5 11-12 11S3 32 3 24z" fill="#17488F"/><path d="M11 9h4v18h-4z" fill="#2F7C82"/></svg>제이엠커리어</span>`;
-const hdcLogo=()=>`<span class="logo-hdc"><svg viewBox="0 0 28 22" width="26" height="20" aria-hidden="true"><path d="M2 4h24M2 11h24M2 18h24" stroke="#2F7C82" stroke-width="4" stroke-linecap="round"/><path d="M6 4h6M12 11h8M8 18h10" stroke="#9FC4C7" stroke-width="4" stroke-linecap="round"/></svg>The Human<br>Data Center</span>`;
+// 로고 이미지는 프런트가 data-report-logo 자리에 연결한다(src/live/report-logos.js). 서버는 빌드 해시 경로를 모른다.
+const jmLogo=()=>`<span class="logo-jm"><img class="logo-img" data-report-logo="jm" alt="제이엠커리어" decoding="async"></span>`;
+const hdcLogo=()=>`<span class="logo-hdc"><img class="logo-img" data-report-logo="hdc" alt="The Human Data Center" decoding="async"></span>`;
 const leafSVG=(c)=>`<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 19C5 9 11 4 20 4c0 9-5 15-15 15z" fill="${c||'#6FB39A'}"/><path d="M5 19L14 10" stroke="#fff" stroke-width="1.5" fill="none"/></svg>`;
 // 평가기준표 표시 구간(표시 전용): 엑셀 원본 2차 환산점수 평가기준표(평가기준!O14:R18)를 근거로,
 // 각 등급의 실제 산출 가능 점수(최솟값~최댓값)가 아니라 연속 구간(이전 등급 상한+0.1 ~ 해당 등급 상한)으로 표시한다.

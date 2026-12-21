@@ -59,7 +59,7 @@
     }
     & .sh-foot > span:last-child { font-weight: 800; color: #497b82; white-space: nowrap; }
     & .logo-hdc { font-size: 9px; font-weight: 900; color: #247a90; }
-    & .logo-hdc svg { width: 22px; height: 17px; }
+    & .logo-hdc img { display: block; height: 18px; width: auto; }
 
     /* 쪽 제목, 영역 제목 */
     & .report-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0 6px; }
@@ -96,7 +96,7 @@
     & .cv-top { left: 16mm; right: 16mm; top: 17mm; align-items: center; color: #2c758a; }
     & .cv-guide { font-size: 9px; color: #2c758a; }
     & .logo-jm { font-size: 12px; font-weight: 800; color: #2c758a; gap: 6px; }
-    & .logo-jm svg { width: 15px; height: 18px; }
+    & .logo-jm img { display: block; height: 30px; width: auto; }
     & .cv-diamond {
       width: 77mm; top: 39%; left: 50%; border: 3px solid #77afa9; opacity: .54;
       transform: translate(-50%, -50%) rotate(45deg);
@@ -119,6 +119,7 @@
       background: rgba(255, 255, 255, .93);
     }
     & .cv-foot .logo-hdc { font-size: 9px; }
+    & .cv-foot .logo-hdc img { height: 26px; mix-blend-mode: multiply; }
   }
 
   /* ---- 2쪽 밸런스 ---- */
@@ -234,7 +235,7 @@
   }
   & .ccard .cc-top { margin-bottom: 4px; }
   & .ccard .logo-jm { font-size: 10px; color: #17488f; }
-  & .ccard .logo-jm svg { width: 12px; height: 14px; }
+  & .ccard .logo-jm img { display: block; height: 24px; width: auto; }
   & .ccard > div { margin: 0 0 4px; }
   & .ci { gap: 6px; margin: 3px 0; font-size: 9.8px; font-weight: 750; color: #385f66; }
   & .ci i { width: 18px; height: 18px; background: #5da6aa; }
