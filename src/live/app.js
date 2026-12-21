@@ -73,11 +73,11 @@ window.addEventListener('pagehide',()=>counselorAccounts.reset());
 // Scoped link management owns the settings slot; its input state survives repaints and timers.
 const intakeManager=createIntakeLinkManager({api,canUse:()=>profile?.role==='admin'&&!mustChangePassword,ctx:()=>publicIntakeLinks,reload:options=>loadPublicIntakeLinks(options),apply:applyIntakeLink,markStale:markIntakeStale});
 let selectedAdminCompany=null,adminCompanyTab='progress';
-const companyTabs=[['progress','진단 진행 현황'],['operations','내담자 관리'],['aggregate','통합 분석보고서']];
+const companyTabs=[['progress','진단 진행 현황'],['operations','진단 결과 관리'],['aggregate','통합 분석보고서']];
 let adminScope='organization',adminMenu='admin-dashboard';
 const adminMenuGroups=[
   ['운영 업무',[
-    ['admin-dashboard','운영 대시보드'],['admin-directory','내담자 관리'],['admin-companies','고객사 관리'],
+    ['admin-dashboard','운영 대시보드'],['admin-directory','진단 결과 관리'],['admin-companies','고객사 관리'],
     ['admin-counselors','상담사 관리'],['admin-assessment-url','진단 링크 관리']
   ]],
   ['통계 및 분석',[
@@ -828,7 +828,7 @@ function adminReportToolbar(){
     `<button class="btn ghost" aria-pressed="${S.res?.role===kind}" onclick="openAdminReport('${esc(S.res?.id)}','${kind}')">${label}</button>`).join('');
   return `<div class="wrap admin-report-tools noprint"><div class="toolbar" id="admin-report-kind" role="group" aria-label="보고서 종류">
     <div class="acts">${buttons}</div>
-    <button class="btn ghost" onclick="nav('admin')">${adminScope==='company'?'고객사 운영 관리':'내담자 관리'}</button>
+    <button class="btn ghost" onclick="nav('admin')">${adminScope==='company'?'고객사 운영 관리':'진단 결과 관리'}</button>
   </div></div>`;
 }
 function render(){
@@ -858,7 +858,7 @@ function render(){
   else if(profile.role==='admin')html=`<div class="wrap admin-workspace">
     <button class="btn ghost" onclick="logout()">로그아웃</button>
     <section id="admin-dashboard" aria-label="운영 대시보드">${adminDashboardView(directory)}</section>
-    <section class="card sec" id="admin-directory" aria-label="내담자 관리">${adminDirectoryView(directory)}</section>
+    <section class="card sec" id="admin-directory" aria-label="진단 결과 관리">${adminDirectoryView(directory)}</section>
     <section class="card sec noprint" id="admin-companies"></section>
     <section class="card sec noprint" id="admin-counselors"></section>
     <section class="card sec" id="admin-progress" aria-label="진단 진행 현황">${adminProgressView(progress)}</section>

@@ -96,7 +96,7 @@ test.describe('administrator: post status and comparison',()=>{
   await expect(page.locator('#cmp-items tbody tr[data-item="0"]')).toContainText('+4');
   await expect(page.locator('#cmp-sat')).toContainText('만족도 의견');
   expect(calls.filter(c=>c.includes('post-compare')).length).toBe(1);expect(calls.find(c=>c.includes('post-compare'))).toContain('id='+P.both);
-  await page.getByRole('button',{name:'내담자 관리로 돌아가기'}).click();
+  await page.getByRole('button',{name:'진단 결과 관리로 돌아가기'}).click();
   await expect(page.locator('#live-compare')).toHaveCount(0);await expect(page.locator('#dir-name')).toHaveValue('양쪽');
  });
  test('a failed comparison shows the reason on the list and no half-drawn screen',async({page})=>{

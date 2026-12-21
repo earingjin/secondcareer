@@ -305,7 +305,7 @@ test.describe('admin link screens',()=>{
     await open(page,h,options);await login(page);
     await expect(dashboard(page)).toContainText('공용 사전진단 링크를 불러오지 못했습니다.');
     await expect(page.locator('[data-admin-dashboard-kpi="participants"]')).toBeVisible();
-    await page.getByRole('link',{name:'내담자 관리',exact:true}).click();
+    await page.getByRole('link',{name:'진단 결과 관리',exact:true}).click();
     await expect(page.locator('#admin-directory [data-dir-participant]')).toHaveCount(1);
     await page.getByRole('link',{name:'진단 링크 관리',exact:true}).click();
     const retry=settings(page).getByRole('button',{name:'다시 조회'});
@@ -341,7 +341,7 @@ test.describe('admin link screens',()=>{
     const calls=await open(page,h,options);await login(page);
     await expect(dashboard(page)).toContainText('공용 사전진단 링크를 불러오지 못했습니다.');
     await expect(page.locator('[data-admin-dashboard-kpi="participants"]')).toBeVisible();
-    await page.getByRole('link',{name:'내담자 관리',exact:true}).click();
+    await page.getByRole('link',{name:'진단 결과 관리',exact:true}).click();
     await expect(page.locator('#admin-directory [data-dir-participant]')).toHaveCount(1);
     expect(calls.filter(path=>path.endsWith('/secondcareer-account'))).toHaveLength(2);
     options.override=null;

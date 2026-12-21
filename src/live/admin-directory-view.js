@@ -195,7 +195,7 @@ export function validCompanyDirectory(d,id){
 export function adminCompanyDirectoryView(state){return adminDirectoryView({...state,data:state.data?companyDirectory(state.data):null,companyScoped:true}).replace('data-admin-directory="refresh"','data-company-directory-refresh').replace('id="admin-directory-status"','id="company-directory-status"')}
 
 export function adminDirectoryView({data,loading=false,message='',editorNotice='',filter=NO_FILTER,companyScoped=false}){
-  const head=`<div class="admin-section-head"><h2>내담자 관리</h2><button class="btn ghost" data-admin-directory="refresh" ${loading?'disabled aria-busy="true"':''}>관리 목록 다시 불러오기</button></div>`;
+  const head=`<div class="admin-section-head"><h2>진단 결과 관리</h2><button class="btn ghost" data-admin-directory="refresh" ${loading?'disabled aria-busy="true"':''}>관리 목록 다시 불러오기</button></div>`;
   const status=`<p role="status" class="hintline" id="admin-directory-status">${esc(loading?'운영 관리 목록을 조회하고 있습니다.':message)}</p>`;
   const notice=editorNotice?`<p class="hintline" role="status">${esc(editorNotice)}</p>`:'';
   if(!data)return head+status+notice;

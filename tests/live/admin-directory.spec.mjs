@@ -275,7 +275,7 @@ test.describe('admin screen',()=>{
   test('dashboard uses the verified directory once, deduplicates work and opens the selected row',async({page})=>{
     const calls=await open(page,dashboardFixture());await login(page,'admin01',null);
     await expect(dashboard(page)).toBeVisible();
-    await expect(page.getByRole('navigation',{name:'운영 업무'}).getByRole('link')).toHaveText(['운영 대시보드','내담자 관리','고객사 관리','상담사 관리','진단 링크 관리']);
+    await expect(page.getByRole('navigation',{name:'운영 업무'}).getByRole('link')).toHaveText(['운영 대시보드','진단 결과 관리','고객사 관리','상담사 관리','진단 링크 관리']);
     await expect(page.getByRole('navigation',{name:'통계 및 분석'}).getByRole('link')).toHaveText(['진단 진행 현황','통합 분석보고서']);
     for(const [key,value] of [['participants','5'],['submitted','3'],['unclassified','3'],['unassigned','2']]){
       await expect(dashboardKpi(page,key)).toHaveText(value);
@@ -288,8 +288,8 @@ test.describe('admin screen',()=>{
     await dashboard(page).getByRole('button',{name:'내담자 목록',exact:true}).click();
     await page.locator('#dir-status').selectOption('draft');
     await page.getByRole('link',{name:'운영 대시보드',exact:true}).click();
-    await work.first().getByRole('button',{name:'내담자 관리',exact:true}).click();
-    await expect(page.getByRole('link',{name:'내담자 관리',exact:true})).toHaveAttribute('aria-current','page');
+    await work.first().getByRole('button',{name:'진단 결과 관리',exact:true}).click();
+    await expect(page.getByRole('link',{name:'진단 결과 관리',exact:true})).toHaveAttribute('aria-current','page');
     await expect(page.getByRole('dialog',{name:'참여-d3'})).toBeVisible();
     await expect(page.locator('#dir-status')).toHaveValue('all');
     await page.keyboard.press('Escape');
@@ -376,7 +376,7 @@ test.describe('admin screen',()=>{
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       if(width===1440||mobile)await page.screenshot({path:testInfo.outputPath(`dashboard-${width}.png`)});
       if(mobile)await toggle.click();
-      await page.getByRole('link',{name:'내담자 관리',exact:true}).click();
+      await page.getByRole('link',{name:'진단 결과 관리',exact:true}).click();
       const scroll=page.locator('#admin-directory .admin-table-scroll');
       const dimensions=await scroll.evaluate(el=>({client:el.clientWidth,table:el.scrollWidth,columns:[...el.querySelectorAll('tr')].map(r=>r.cells.length)}));
       expect(dimensions.columns).toEqual([8,8,8,8,8,8]);
@@ -475,7 +475,7 @@ test.describe('admin screen',()=>{
     await panel.getByRole('button',{name:'닫기'}).click();await page.getByRole('link',{name:'운영 대시보드',exact:true}).click();
     await expect(dashboardKpi(page,'unclassified')).toHaveText('5');
     await expect(dashboardKpi(page,'unassigned')).toHaveText('2');
-    await page.getByRole('link',{name:'내담자 관리',exact:true}).click();
+    await page.getByRole('link',{name:'진단 결과 관리',exact:true}).click();
     await page.locator('[data-directory-filter="project"]').selectOption(projectId);
     await expect(row).toHaveCount(0);
     await page.locator('[data-directory-filter="company"]').selectOption(secondCompany);

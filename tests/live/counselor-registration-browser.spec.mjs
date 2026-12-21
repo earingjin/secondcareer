@@ -63,7 +63,7 @@ test('live admin issues counselor, company-wide assignment controls are absent, 
   expect(await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}))).not.toContain(pw);
   await shown.getByRole('button',{name:'비밀번호 숨기기'}).click();await expect(shown).toHaveCount(0);await expect(page.locator('body')).not.toContainText(pw);
   await issued.getByRole('button',{name:'닫기'}).click();await expect(issued).toHaveCount(0);
-  await page.getByRole('link',{name:'내담자 관리',exact:true}).click();
+  await page.getByRole('link',{name:'진단 결과 관리',exact:true}).click();
   await page.getByRole('button',{name:'관리',exact:true}).first().click();
   await expect(page.getByLabel('상담사 선택').locator('option').filter({hasText:'합성'})).not.toHaveCount(0);
   await page.getByRole('button',{name:'닫기',exact:true}).click();
@@ -133,7 +133,7 @@ test('admin suspends and deletes a counselor; deleted accounts leave the default
   await expect(section.locator('section li')).toHaveText([/비활성 → 삭제/,/활성 → 비활성/]);
   const patches=calls.filter(c=>c.path.endsWith('secondcareer-admin-counselors')&&c.body?.status);
   expect(patches.map(c=>c.body.status)).toEqual(['suspended','deleted']);
-  await page.getByRole('link',{name:'내담자 관리',exact:true}).click();
+  await page.getByRole('link',{name:'진단 결과 관리',exact:true}).click();
   await expect(page.locator('#admin-directory')).toContainText('(재배정 필요)');
   await page.getByRole('button',{name:'관리',exact:true}).first().click();
   const select=page.getByLabel('상담사 선택');

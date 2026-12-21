@@ -133,7 +133,7 @@ test('admin starts with the dashboard, opens a customer by name and returns with
   await expect(page.locator('#admin-progress')).toBeHidden();
   await sec(page).locator(`[data-company-id="${a.id}"]`).getByRole('button',{name:'운영 현황 보기',exact:true}).click();
   await expect(page.getByRole('heading',{name:a.name,exact:true})).toBeVisible();await expect(page.locator('#app')).not.toContainText(a.id);
-  for(const [id,label] of [['progress','진단 진행 현황'],['operations','내담자 관리'],['aggregate','통합 분석보고서']]){
+  for(const [id,label] of [['progress','진단 진행 현황'],['operations','진단 결과 관리'],['aggregate','통합 분석보고서']]){
     const button=page.locator(`[data-company-dashboard-tab="${id}"]`);await expect(button).toHaveText(label);await button.click();await expect(button).toHaveAttribute('aria-pressed','true');await expect(page.locator('.admin-company-view').getByRole('heading',{name:label,exact:true})).toHaveCount(1);
   }
   await expect(page.locator('.admin-sidebar [data-company-dashboard-tab]')).toHaveCount(0);
@@ -179,7 +179,7 @@ test('company selection restores after reload, rejects revoked access and clears
 
 test('company dashboard keeps the selected ID across tabs and switches without mixing companies',async({page})=>{
   const h=harness(),[a,b]=await seedAssignmentCompanies(h),calls=await open(page,h);expect(a.id).not.toBe(b.id);await login(page);await openCompanies(page);
-  const tabs=[['progress','진단 진행 현황'],['operations','내담자 관리'],['aggregate','통합 분석보고서']];
+  const tabs=[['progress','진단 진행 현황'],['operations','진단 결과 관리'],['aggregate','통합 분석보고서']];
   const select=async company=>{await sec(page).locator(`[data-company-id="${company.id}"]`).getByRole('button',{name:company.name,exact:true}).click()};
   const verify=async(company,other)=>{
     for(const [id,label] of tabs){
@@ -334,7 +334,7 @@ test('mobile sidebar opens and closes after navigation',async({page})=>{
   await page.locator('a[href="#admin-progress"]').click();await expect(toggle).toHaveAttribute('aria-expanded','false');await expect(page.locator('#admin-progress')).toBeVisible();
   await toggle.click();await page.locator('a[href="#admin-companies"]').click();await sec(page).getByRole('button',{name:a.name,exact:true}).click();
   await expect(page.locator('.admin-content')).toContainText(a.name);await page.locator('[data-company-dashboard-tab="operations"]').click();
-  await expect(toggle).toHaveAttribute('aria-expanded','false');await expect(page.locator('.admin-company-view').getByRole('heading',{name:'내담자 관리',exact:true})).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded','false');await expect(page.locator('.admin-company-view').getByRole('heading',{name:'진단 결과 관리',exact:true})).toBeVisible();
 });
 
 test('company list, operations and settings fit desktop and mobile viewports',async({page},testInfo)=>{

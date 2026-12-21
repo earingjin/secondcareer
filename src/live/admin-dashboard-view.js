@@ -26,7 +26,7 @@ export function adminDashboardView({data,loading,message}){
     <td>${submittedDate(p.submittedAt)}</td>
     <td><span class="admin-status-chip ${p.companyId===null?'needs-action':''}">${esc(officialCompanyLabel(p))}</span></td>
     <td><span class="admin-status-chip ${p.assignment==='assigned'?'':'needs-action'}">${assignment[p.assignment]}</span></td>
-    <td><button class="btn ghost sm" data-admin-menu="admin-directory" data-admin-work-participant="${esc(p.id)}">내담자 관리</button></td>
+    <td><button class="btn ghost sm" data-admin-menu="admin-directory" data-admin-work-participant="${esc(p.id)}">진단 결과 관리</button></td>
   </tr>`).join('');
   return heading+`<div class="admin-dashboard-kpis">${counts.map(([key,label,value])=>`<button type="button" data-admin-dashboard-kpi="${key}" data-admin-menu="admin-directory" data-directory-preset="${key}">
     <span class="admin-kpi-label">${label}</span><span class="admin-kpi-value"><b>${value.toLocaleString('ko-KR')}</b> 명</span>
