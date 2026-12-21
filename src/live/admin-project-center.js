@@ -8,7 +8,7 @@ const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 const SCOPES=[['all','전체'],['unassigned','고객사 미배정'],['assigned','고객사 배정 완료']];
 const STATUSES=[['all','전체'],['active','활성'],['inactive','비활성']];
 const statusLabel=s=>s==='active'?'활성':'비활성';
-const fresh=()=>({data:null,detail:null,form:null,message:'',working:false,query:{search:'',status:'all',scope:'all',page:1,pageSize:20}});
+const fresh=()=>({data:null,detail:null,form:null,savedNew:false,message:'',working:false,query:{search:'',status:'all',scope:'all',page:1,pageSize:20}});
 const values=p=>Object.fromEntries(FIELDS.map(([k])=>[k,p?.[k]??'']));
 const rowOK=r=>r&&uuid(r.id)&&(r.company_id===null||uuid(r.company_id))&&(r.companyName===null||typeof r.companyName==='string')&&
   (r.company_id!==null||r.companyName===null)&&['name','project_type','start_date','end_date','pm_name','created_at'].every(k=>typeof r[k]==='string')&&['active','inactive'].includes(r.status);
@@ -37,6 +37,7 @@ export function createAdminProjectCenter({api,canUse}){
       '<p role="status" data-pc-message>',esc(s.working?'처리 중입니다.':s.message),'</p>',
       s.form?[
         '<button class="btn ghost" type="button" data-pc-action="close" ',off,'>프로젝트 목록으로</button>',
+        s.detail&&s.savedNew?'<button class="btn" type="button" data-pc-action="new" '+off+'>계속 등록하기</button>':'',
         '<form data-pc-form><fieldset class="admin-settings-group"><legend>',s.detail?'프로젝트 설정':'새 프로젝트 등록 (고객사 미배정)','</legend>',
         s.detail?'<p class="hintline" data-pc-company>고객사: '+(s.detail.company_id===null?'미배정':esc(state.companyName??'배정됨'))+'</p>':'',
         '<div class="admin-settings-fields">',FIELDS.map(field).join(''),'</div>',
@@ -83,7 +84,7 @@ export function createAdminProjectCenter({api,canUse}){
       if(result===null){state.message=`프로젝트 ${off?'비활성화':'재활성화'}를 취소했습니다. 변경한 내용은 없습니다.`;return}
       if(!detailOK(result?.project)||(id&&result.project.id!==id)||(!id&&result.project.company_id!==null)||(body.status&&result.project.status!==body.status))
         throw Error('프로젝트 저장 결과를 확인하지 못했습니다. 목록을 다시 조회해 주세요.');
-      state.detail=result.project;state.form=values(result.project);state.data=null;
+      state.detail=result.project;state.form=values(result.project);state.data=null;state.savedNew=!id;
       state.message=id?'프로젝트를 저장했습니다.':'프로젝트를 고객사 미배정 상태로 등록했습니다.';
       try{await load(run,{...state.query,page:1})}catch{if(current(run))state.message='프로젝트는 저장했지만 목록을 불러오지 못했습니다. 목록을 다시 조회해 주세요.'}
     });
@@ -104,8 +105,8 @@ export function createAdminProjectCenter({api,canUse}){
     const b=e.target.closest('[data-pc-action]');
     if(!b||b.disabled||state.working||!canUse())return;
     const a=b.dataset.pcAction;
-    if(a==='new'){state.detail=null;state.form=values();state.message='';draw();return}
-    if(a==='close'){state.detail=null;state.form=null;draw();return}
+    if(a==='new'){state.detail=null;state.form=values();state.savedNew=false;state.message='';draw();return}
+    if(a==='close'){state.detail=null;state.form=null;state.savedNew=false;draw();return}
     if(a==='previous'||a==='next'){await list({...state.query,page:state.query.page+(a==='next'?1:-1)});return}
     if(a==='detail'&&uuid(b.dataset.id)){
       const id=b.dataset.id,row=state.data?.projects.find(p=>p.id===id);
@@ -113,7 +114,7 @@ export function createAdminProjectCenter({api,canUse}){
         const r=await api.project(id);
         if(!current(run))return;
         if(!detailOK(r?.project)||r.project.id!==id)throw Error('프로젝트 상세 응답을 확인하지 못했습니다.');
-        state.detail=r.project;state.form=values(r.project);state.companyName=row?.companyName??null;
+        state.savedNew=false;state.detail=r.project;state.form=values(r.project);state.companyName=row?.companyName??null;
       });
       return;
     }
