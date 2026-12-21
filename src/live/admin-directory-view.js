@@ -124,7 +124,7 @@ const reportCell=p=>p.preStatus==='submitted'
     `<button type="button" class="btn ghost sm" data-admin-report="${esc(p.id)}" data-kind="${kind}">${name} (${ADMIN_REPORT_PAGES[kind]}페이지)</button>`).join('')}</div></details>`
   :`<span class="hintline">${p.preStatus==='draft'?'임시저장 상태':'미시작'} · 최종 제출 후 조회 가능</span>`;
 // REQ-C-010: the comparison needs both final submissions. The server re-checks scope and state on every request.
-const postCell=p=>`<span class="badge-s s-${p.postStatus==='submitted'?'pre':p.postStatus==='draft'?'prog':'new'}" data-post-status="${esc(p.postStatus)}">${POST_LABEL[p.postStatus]}</span> ${p.postStatus==='submitted'&&p.preStatus==='submitted'?`<button type="button" class="btn ghost sm" data-admin-compare="${esc(p.id)}">사후 응답·비교 보기</button>`:''}`;
+const postCell=p=>`<span class="badge-s s-${p.postStatus==='submitted'?'pre':p.postStatus==='draft'?'prog':'new'}" data-post-status="${esc(p.postStatus)}">${POST_LABEL[p.postStatus]}</span> ${p.postStatus==='submitted'&&p.preStatus==='submitted'?`<button type="button" class="btn ghost sm admin-compare-btn" data-admin-compare="${esc(p.id)}"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor"><rect x="2" y="8" width="3" height="6" rx=".5"/><rect x="6.5" y="3" width="3" height="11" rx=".5"/><rect x="11" y="6" width="3" height="8" rx=".5"/></svg>응답·비교 보기</button>`:''}`;
 const assignmentLabel=(p,byId)=>{
   if(p.assignment!=='assigned')return p.assignment==='unassigned'?'미배정':'담당 확인 필요';
   const c=byId.get(p.counselorId);
@@ -196,14 +196,18 @@ export function adminCompanyDirectoryView(state){return adminDirectoryView({...s
 
 // REQ-UX-01: company/counselor status tables. Built from the same directory data; the admin dashboard shows both,
 // the company-scoped operations view keeps only the counselor table (as before).
-function directoryCounselorsTable(data){
+// Status tables list only active counselors and active companies (the server marks them: accountStatus, assignmentCompanies); responses without those fields stay unfiltered.
+const activeCounselors=data=>data.counselors.filter(c=>c.accountStatus===undefined||c.accountStatus==='active');
+export function directoryCounselorsTable(data){
   const t=data.totals;
   const extra=[t.unassigned?`<tr data-counselor-row="unassigned"><td>담당 상담사 미배정</td><td>-</td><td>${t.unassigned}</td></tr>`:'',t.unknownCounselor?`<tr data-counselor-row="unknown"><td>담당 확인 필요</td><td>-</td><td>${t.unknownCounselor}</td></tr>`:''].join('');
-  return `<h3>상담사 현황</h3><div class="scroll"><table class="t zebra" data-dir-counselors><thead><tr><th scope="col">상담사</th><th scope="col">로그인 아이디</th><th scope="col">담당 참여자</th></tr></thead><tbody>${data.counselors.map(c=>`<tr data-counselor-row="counselor"><td>${esc(c.name)}</td><td>${esc(c.loginId||'-')}</td><td>${c.assigned}</td></tr>`).join('')}${extra}${data.counselors.length||extra?'':'<tr><td colspan="3" class="empty">등록된 상담사가 없습니다.</td></tr>'}</tbody></table></div>
+  return `<h3>상담사 현황</h3><div class="scroll"><table class="t zebra" data-dir-counselors><thead><tr><th scope="col">상담사</th><th scope="col">로그인 아이디</th><th scope="col">담당 참여자</th></tr></thead><tbody>${activeCounselors(data).map(c=>`<tr data-counselor-row="counselor"><td>${esc(c.name)}</td><td>${esc(c.loginId||'-')}</td><td>${c.assigned}</td></tr>`).join('')}${extra}${activeCounselors(data).length||extra?'':'<tr><td colspan="3" class="empty">등록된 상담사가 없습니다.</td></tr>'}</tbody></table></div>
   ${t.unknownCounselor?'<p class="hintline" data-unknown-note>담당 확인 필요: 담당 상담사로 연결된 계정이 이 조직의 상담사 목록에 없습니다. 계정 상태를 운영자에게 확인해 주세요.</p>':''}`;
 }
 export function directoryCompaniesTable(data){
-  return `<h3>고객사 현황</h3><div class="scroll"><table class="t zebra" data-dir-companies><thead><tr><th scope="col">고객사</th><th scope="col">참여자</th><th scope="col">담당 상담사 수</th></tr></thead><tbody>${data.officialCompanies.map(c=>`<tr><td>${esc(officialCompanyLabel({companyId:c.id,officialCompanyName:c.name}))}</td><td>${c.total}</td><td>${c.counselors}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">등록된 참여자가 없습니다.</td></tr>'}</tbody></table></div>`;
+  const live=data.assignmentCompanies?new Set(data.assignmentCompanies.map(c=>c.id)):null,on=new Set(activeCounselors(data).map(c=>c.id));
+  const rows=live?data.officialCompanies.filter(c=>c.id===null||live.has(c.id)).map(c=>({...c,counselors:new Set(data.participants.filter(p=>p.companyId===c.id&&on.has(p.counselorId)).map(p=>p.counselorId)).size})):data.officialCompanies;
+  return `<h3>고객사 현황</h3><div class="scroll"><table class="t zebra" data-dir-companies><thead><tr><th scope="col">고객사</th><th scope="col">참여자</th><th scope="col">담당 상담사 수</th></tr></thead><tbody>${rows.map(c=>`<tr><td>${esc(officialCompanyLabel({companyId:c.id,officialCompanyName:c.name}))}</td><td>${c.total}</td><td>${c.counselors}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">등록된 참여자가 없습니다.</td></tr>'}</tbody></table></div>`;
 }
 export function directoryStatusTables(data){return directoryCompaniesTable(data)+directoryCounselorsTable(data)}
 

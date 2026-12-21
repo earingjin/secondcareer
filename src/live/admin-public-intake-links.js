@@ -39,6 +39,7 @@ export function publicIntakeStatus(data,link,now){
   return data.baseUrl?'active':'invalid';
 }
 
+const COPY_ICON='<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>';
 export function publicIntakeUrl(data,link,now){
   if(!data||!link)return null;
   const status=publicIntakeStatus(data,link,now);
@@ -77,9 +78,9 @@ export function publicIntakeView({data,loading,error,feedback},now,{dashboard=fa
         ${link.expiresAt===null?'':`<span>유효기간 (한국시간) <time datetime="${esc(link.expiresAt)}">${format(link.expiresAt)}</time></span>`}</div>
         ${dashboard?'':`<p class="hintline">등록 시각 (한국시간) ${format(link.createdAt)} ${url?'':`· 링크 ID ${esc(link.id)}`}</p>`}
         ${url?`<label for="intake-url-${key}">공용 설문 URL</label>
-        <input type="text" id="intake-url-${key}" class="in admin-intake-url" data-intake-url readonly spellcheck="false" value="${esc(url)}">
-        <div class="acts"><button type="button" class="btn ghost sm" data-intake-copy>복사</button>
-        ${dashboard?'':`<a class="btn ghost sm" data-intake-open href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-describedby="intake-open-notice">설문 새 탭에서 열기</a>`}</div>`:''}
+        <div class="admin-intake-copyrow"><input type="text" id="intake-url-${key}" class="in admin-intake-url" data-intake-url readonly spellcheck="false" value="${esc(url)}">
+        <div class="acts"><button type="button" class="btn ghost sm" data-intake-copy>${dashboard?COPY_ICON:''}복사</button>
+        ${dashboard?'':`<a class="btn ghost sm" data-intake-open href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-describedby="intake-open-notice">설문 새 탭에서 열기</a>`}</div></div>`:''}
       </article>`;
     }).join('')+`<p role="status" data-intake-feedback>${esc(feedback||'')}</p>`;
 }

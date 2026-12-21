@@ -488,3 +488,58 @@ body:has(#app > .admin-workspace) .nav-inner,
 .admin-analysis-basis .hintline { margin: 6px 0 0; }
 @media (max-width: 900px) { .admin-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 420px) { .admin-kpis { grid-template-columns: minmax(0, 1fr); } }
+
+.btn.admin-compare-btn { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; background: #E0EFED; color: #286B72; border: 0; border-radius: 5px; }
+
+/* ===== 운영 대시보드 UI 개선 (#admin-dashboard 안에서만 적용) ===== */
+#admin-dashboard { --db-brand: #287A7C; --db-line: #DFE7E7; --db-warn: #B7791F; }
+#admin-dashboard .admin-section-head h2 { font-size: 1.15rem; font-weight: 600; }
+#admin-dashboard .card { padding: 22px; border: 1px solid var(--db-line); border-radius: 12px; box-shadow: none; background: #fff; }
+#admin-dashboard .card h3 { margin: 0; font-size: 1.05rem; font-weight: 600; }
+#admin-dashboard .admin-dashboard-kpis { gap: 16px; margin-bottom: 16px; }
+#admin-dashboard .admin-dashboard-kpis > button { display: grid; gap: 8px; padding: 20px; border: 1px solid var(--db-line); border-radius: 12px; box-shadow: none; background: #fff; }
+#admin-dashboard .admin-dashboard-kpis > button:enabled:hover { border-color: var(--db-brand); }
+#admin-dashboard .admin-kpi-label { display: flex; align-items: center; gap: 8px; font-size: .92rem; font-weight: 600; color: #4b5d60; }
+#admin-dashboard .admin-kpi-icon { flex: 0 0 auto; color: var(--db-brand); }
+#admin-dashboard .admin-kpi-value { color: #4b5d60; font-size: .95rem; line-height: 1.1; }
+#admin-dashboard .admin-dashboard-kpis b { font-size: 2rem; font-weight: 700; color: var(--db-brand); }
+#admin-dashboard .admin-dashboard-kpis > button.is-alert .admin-kpi-icon,
+#admin-dashboard .admin-dashboard-kpis > button.is-alert b { color: var(--db-warn); }
+#admin-dashboard .admin-dashboard-kpis > button.is-alert { border-color: #E9CF9F; }
+#admin-dashboard .admin-dashboard-work,
+#admin-dashboard .admin-dashboard-status-tables .card,
+#admin-dashboard .admin-intake-section { margin: 0 0 16px; }
+#admin-dashboard .admin-dashboard-work h3 .admin-work-badge { display: inline-block; margin-left: 8px; padding: 1px 10px; border-radius: 999px; background: #FBF1DC; color: var(--db-warn); font-size: .85rem; font-weight: 700; vertical-align: 1px; }
+#admin-dashboard .admin-dashboard-work td:last-child .btn { border-color: var(--db-brand); color: var(--db-brand); background: #fff; }
+#admin-dashboard .admin-dashboard-work td:last-child .btn:hover { background: #EAF4F4; }
+#admin-dashboard .admin-status-chip { background: #EAF4F4; color: #1F5F61; }
+#admin-dashboard .admin-status-chip.needs-action { background: #FBF1DC; color: var(--db-warn); }
+#admin-dashboard table.t { font-size: .875rem; }
+#admin-dashboard table.t th { background: #EEF5F5; color: #33474A; text-align: start; font-weight: 600; }
+#admin-dashboard table.t th, #admin-dashboard table.t td { height: 44px; padding: 8px 12px; vertical-align: middle; }
+/* 현황 표 두 개: 독립 카드를 좌우 2단으로, 좁으면 상하 */
+#admin-dashboard .admin-dashboard-status-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; align-items: start; margin-bottom: 16px; }
+#admin-dashboard .admin-dashboard-status-tables .card { min-width: 0; margin: 0; }
+#admin-dashboard .admin-dashboard-status-tables h3 { margin-bottom: 12px; }
+#admin-dashboard .admin-dashboard-status-tables td { overflow-wrap: anywhere; }
+#admin-dashboard .admin-dashboard-status-tables th:last-child,
+#admin-dashboard .admin-dashboard-status-tables td:last-child,
+#admin-dashboard [data-dir-companies] th:nth-child(2), #admin-dashboard [data-dir-companies] td:nth-child(2) { text-align: right; font-variant-numeric: tabular-nums; }
+/* 공용 사전진단 링크 */
+#admin-dashboard .admin-intake-section .admin-intake-link { padding: 16px; border-color: var(--db-line); border-radius: 12px; }
+#admin-dashboard .admin-intake-copyrow { display: flex; align-items: center; gap: 10px; }
+#admin-dashboard .admin-intake-copyrow .admin-intake-url { flex: 1 1 auto; width: auto; }
+#admin-dashboard .admin-intake-copyrow .acts { flex: 0 0 auto; margin: 0; }
+#admin-dashboard [data-intake-copy] { display: inline-flex; align-items: center; gap: 6px; background: var(--db-brand); border-color: var(--db-brand); color: #fff; white-space: nowrap; }
+#admin-dashboard [data-intake-copy]:hover { background: #1F6567; }
+#admin-dashboard .admin-intake-section .admin-section-head > .btn { border-color: var(--db-brand); color: var(--db-brand); background: #fff; }
+@media (max-width: 560px) { #admin-dashboard .admin-intake-copyrow { flex-wrap: wrap; } #admin-dashboard .admin-intake-copyrow .admin-intake-url { flex-basis: 100%; } }
+@media (max-width: 560px) {
+  #admin-dashboard .admin-dashboard-kpis { gap: 8px; }
+  #admin-dashboard .admin-dashboard-kpis > button { padding: 12px; min-width: 0; }
+  #admin-dashboard .admin-kpi-label { gap: 6px; font-size: .85rem; align-items: flex-start; }
+  #admin-dashboard .admin-kpi-icon { width: 18px; height: 18px; }
+  #admin-dashboard .card { padding: 14px; }
+}
+#admin-dashboard .admin-kpi-icon { width: 22px; height: 22px; max-width: none; }
+#admin-dashboard [data-intake-copy] svg { width: 15px; height: 15px; max-width: none; flex: 0 0 auto; }

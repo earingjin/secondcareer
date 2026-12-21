@@ -17,7 +17,10 @@ const sheetFoot=(n,m)=>`<div class="sh-foot"><span class="ft-l">${hdcLogo()}</sp
 const jmLogo=()=>`<span class="logo-jm"><svg viewBox="0 0 30 34" width="22" height="26" aria-hidden="true"><path d="M3 3h6v20c0 4 2.5 6 6 6s6-2 6-6V3h6v21c0 8-5 11-12 11S3 32 3 24z" fill="#17488F"/><path d="M11 9h4v18h-4z" fill="#2F7C82"/></svg>제이엠커리어</span>`;
 const hdcLogo=()=>`<span class="logo-hdc"><svg viewBox="0 0 28 22" width="26" height="20" aria-hidden="true"><path d="M2 4h24M2 11h24M2 18h24" stroke="#2F7C82" stroke-width="4" stroke-linecap="round"/><path d="M6 4h6M12 11h8M8 18h10" stroke="#9FC4C7" stroke-width="4" stroke-linecap="round"/></svg>The Human<br>Data Center</span>`;
 const leafSVG=(c)=>`<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 19C5 9 11 4 20 4c0 9-5 15-15 15z" fill="${c||'#6FB39A'}"/><path d="M5 19L14 10" stroke="#fff" stroke-width="1.5" fill="none"/></svg>`;
-function bandCells(ai){const c=GRADE_SETS[ACTIVE_GRADE].cut[ai],cv=r=>toScore(r).toFixed(1),b=[[RAW_MIN,c[0]],[c[0]+1,c[1]],[c[1]+1,c[2]],[c[2]+1,RAW_MAX]];return b.map(([x,y])=>`<td>${cv(x)}~${cv(y)}<br><span class="hintline">원점수 ${x}~${y}</span></td>`).join('')}
+// 평가기준표 표시 구간(표시 전용): 엑셀 원본 2차 환산점수 평가기준표(평가기준!O14:R18)를 근거로,
+// 각 등급의 실제 산출 가능 점수(최솟값~최댓값)가 아니라 연속 구간(이전 등급 상한+0.1 ~ 해당 등급 상한)으로 표시한다.
+// 점수 계산·등급 판정(gradeOf/cut)에는 관여하지 않는다. 원점수 안내 문구는 기존 그대로 유지한다.
+function bandCells(ai){const c=GRADE_SETS[ACTIVE_GRADE].cut[ai],cv=r=>toScore(r).toFixed(1),b=[[RAW_MIN,c[0]],[c[0]+1,c[1]],[c[1]+1,c[2]],[c[2]+1,RAW_MAX]];return b.map(([x,y],i)=>{const lo=i===0?cv(x):(Number(cv(b[i-1][1]))+0.1).toFixed(1);return `<td>${lo}~${cv(y)}<br><span class="hintline">원점수 ${x}~${y}</span></td>`}).join('')}
 
 const qLabel=(path,i,o)=>{const labels=qdOptions(path,'screen');return labels?.[i]||o};
 export function ansText(p,code){
