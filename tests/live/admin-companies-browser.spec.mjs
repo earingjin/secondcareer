@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {modalOn,modalOnce} from './modal-dialog.mjs';
 import {createRequire} from 'node:module';
 import {serve} from '../tools/serve-static.mjs';
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
@@ -79,16 +80,16 @@ test('company settings create, edit and change project status independently and 
   await projects.getByRole('button',{name:'프로젝트 저장'}).click();
   await expect(projects.locator('[data-project-message]')).toHaveText('프로젝트를 저장했습니다.');
   expect(a.pm_name).toBe('합성 PM');
-  page.once('dialog',dialog=>dialog.accept());
+  modalOnce(page,dialog=>dialog.accept());
   await projects.getByRole('button',{name:'프로젝트 비활성화'}).click();
   await expect(projects.getByRole('button',{name:'프로젝트 재활성화'})).toBeEnabled();
   // 6-C6 follow-up: the reactivation is confirmed with the server's reopening counts; cancelling changes nothing.
-  let prompt='';page.once('dialog',dialog=>{prompt=dialog.message();dialog.dismiss()});
+  let prompt='';modalOnce(page,dialog=>{prompt=dialog.message();dialog.dismiss()});
   await projects.getByRole('button',{name:'프로젝트 재활성화'}).click();
   await expect(projects.locator('[data-project-message]')).toHaveText('프로젝트 재활성화를 취소했습니다. 변경한 내용은 없습니다.');
   expect(prompt).toContain('[프로젝트 재활성화 영향 확인] 독립 프로젝트');expect(prompt).toContain('진단 링크 0개 / 전체 0개가 재활성화 즉시 다시 접수');
   expect(h.state.tables.client_projects[0].status).toBe('inactive');
-  page.once('dialog',dialog=>dialog.accept());
+  modalOnce(page,dialog=>dialog.accept());
   await projects.getByRole('button',{name:'프로젝트 재활성화'}).click();
   await expect(projects.getByRole('button',{name:'프로젝트 비활성화'})).toBeEnabled();
   await sec(page).getByRole('button',{name:'고객사 목록으로'}).click();
@@ -280,15 +281,15 @@ test('admin registers first and subsequent masters with zero participants, edits
   await expect(sec(page).locator('[data-company-target]')).toHaveText(a.name);await expect(sec(page).locator('[data-company-form]')).toHaveAttribute('data-id',a.id);await field(page,'pm_name').fill('수정 PM');
   await sec(page).getByRole('button',{name:'고객사 정보 저장'}).click();await expect(current(page)).toHaveText('고객사 정보를 저장했습니다.');expect(a.pm_name).toBe('수정 PM');expect(b.pm_name).toBe('가상 PM');
   // 6-C6: the confirmation now follows the server impact read; it names the counts and keeps the data.
-  let prompt='';page.once('dialog',dialog=>{prompt=dialog.message();dialog.dismiss()});await sec(page).getByRole('button',{name:'고객사 비활성화'}).click();
+  let prompt='';modalOnce(page,dialog=>{prompt=dialog.message();dialog.dismiss()});await sec(page).getByRole('button',{name:'고객사 비활성화'}).click();
   await expect(current(page)).toHaveText('고객사 비활성화를 취소했습니다. 변경한 내용은 없습니다.');expect(a.status).toBe('active');
   expect(prompt).toContain('연결된 내담자 0명');expect(prompt).toContain('그대로 보존됩니다');
-  page.once('dialog',dialog=>dialog.accept());await sec(page).getByRole('button',{name:'고객사 비활성화'}).click();await expect(sec(page).getByRole('button',{name:'고객사 재활성화'})).toBeVisible();expect(a.status).toBe('inactive');
+  modalOnce(page,dialog=>dialog.accept());await sec(page).getByRole('button',{name:'고객사 비활성화'}).click();await expect(sec(page).getByRole('button',{name:'고객사 재활성화'})).toBeVisible();expect(a.status).toBe('inactive');
   // 6-C6 follow-up: reactivation shows the reopening counts first; cancel keeps the company inactive.
-  page.once('dialog',dialog=>{prompt=dialog.message();dialog.dismiss()});await sec(page).getByRole('button',{name:'고객사 재활성화'}).click();
+  modalOnce(page,dialog=>{prompt=dialog.message();dialog.dismiss()});await sec(page).getByRole('button',{name:'고객사 재활성화'}).click();
   await expect(current(page)).toHaveText('고객사 재활성화를 취소했습니다. 변경한 내용은 없습니다.');expect(a.status).toBe('inactive');
   expect(prompt).toContain('[고객사 재활성화 영향 확인] 합성 고객사 A');expect(prompt).toContain('진단 링크 0개 / 전체 0개');
-  page.once('dialog',dialog=>dialog.accept());
+  modalOnce(page,dialog=>dialog.accept());
   await sec(page).getByRole('button',{name:'고객사 재활성화'}).click();await expect(sec(page).getByRole('button',{name:'고객사 비활성화'})).toBeVisible();expect(a.status).toBe('active');
   await expect(sec(page).getByRole('button',{name:/삭제/})).toHaveCount(0);
   await expect(page.locator('#admin-progress [data-kpi="total"] b')).toHaveText('0');await expect(page.locator('#admin-directory')).not.toContainText('합성 고객사 A');
@@ -383,4 +384,23 @@ test('the project-management shortcut opens the right company detail at its proj
   await sec(page).getByRole('button',{name:'고객사 목록으로'}).click();
   await sec(page).locator(`[data-company-id="${a.id}"]`).getByRole('button',{name:'고객사 설정'}).click();
   await expect(sec(page).locator('[data-company-target]')).toHaveText(a.name);await expect(projects).toContainText('A 전용 프로젝트');
+});
+
+test('a confirmation left open when the session ends (or the target changes) runs nothing; Escape cancels without a write',async({page})=>{
+  const h=harness(),[a]=await seedAssignmentCompanies(h);
+  const calls=await open(page,h);await login(page);await openCompanies(page);
+  const writes=()=>companyCalls(calls).filter(c=>c.method!=='GET').length;
+  await sec(page).locator(`[data-company-id="${a.id}"]`).getByRole('button',{name:'고객사 설정'}).click();
+  const toggle=sec(page).getByRole('button',{name:'고객사 비활성화'});
+  const before=writes();
+  await toggle.click();
+  const modal=page.locator('dialog[data-confirm-modal]');await expect(modal).toBeVisible();
+  await expect(modal).toContainText('연결된 내담자');await page.keyboard.press('Escape');
+  await expect(modal).toHaveCount(0);await expect(toggle).toBeFocused();expect(writes()).toBe(before);expect(a.status).toBe('active');
+  await expect(current(page)).toHaveText('고객사 비활성화를 취소했습니다. 변경한 내용은 없습니다.');
+  // Session ends while the modal is open: the pending action must not run.
+  await toggle.click();await expect(modal).toBeVisible();
+  await page.evaluate(()=>logout());
+  await expect(modal).toHaveCount(0);await expect(page.locator('#lg-id')).toBeVisible();
+  expect(writes()).toBe(before);expect(a.status).toBe('active');
 });

@@ -67,14 +67,17 @@ export function impactText(kind,name,i,includeCompanyManagers=false){
   return lines.join('\n');
 }
 
+import {confirmModal} from './confirm-modal.js';
 // load() → impact response; execute(key) → result. Shows the counts, asks, executes; on IMPACT_CHANGED shows the
 // fresh counts and asks again (at most twice more). Returns null when the administrator cancels.
-export async function confirmImpact({kind,name,load,execute,ask=text=>window.confirm(text),question,onConfirmed=()=>{},includeCompanyManagers=false}){
+export async function confirmImpact({kind,name,load,execute,ask=text=>confirmModal({title:'영향 범위 확인',message:text,tone:kind.endsWith('-reactivate')?'caution':'danger'}),question,onConfirmed=()=>{},includeCompanyManagers=false,stillValid=()=>true}){
   let d=await load();
   for(let round=0;round<3;round++){
     if(!validImpact(kind,d))throw Error('영향 범위를 확인하지 못했습니다. 다시 조회해 주세요.');
     const prefix=round?'영향 범위가 바뀌었습니다. 최신 내용을 다시 확인해 주세요.\n\n':'';
-    if(!ask(prefix+impactText(kind,name,d.impact,includeCompanyManagers)+'\n\n'+question))return null;
+    if(!await ask(prefix+impactText(kind,name,d.impact,includeCompanyManagers)+'\n\n'+question))return null;
+    // The administrator may have left the screen, logged out or switched target while the modal was open: run nothing then.
+    if(!stillValid())return null;
     onConfirmed(d.impact);
     try{return await execute(d.impactKey)}
     catch(error){if(error.code!=='IMPACT_CHANGED'||!error.data)throw error;d=error.data}

@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {modalOn,modalOnce} from './modal-dialog.mjs';
 import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
 import {serve} from '../tools/serve-static.mjs';
@@ -121,16 +122,21 @@ test('admin suspends and deletes a counselor; deleted accounts leave the default
   await row().getByRole('button',{name:'비활성화'}).click();
   await expect(section.getByRole('status')).toContainText('상담사 계정 상태를 변경했습니다.');
   await expect(row()).toContainText('비활성');await expect(row().getByRole('button',{name:'재활성화'})).toBeVisible();
-  let prompt='';page.once('dialog',d=>{prompt=d.message();d.dismiss()});
+  let prompt='';modalOnce(page,d=>{prompt=d.message();d.dismiss()});
   await row().getByRole('button',{name:'삭제'}).click();
   await expect.poll(()=>prompt).toContain('배정된 내담자가 1명');expect(prompt).toContain('다른 상담사에게 재배정');expect(h.state.tables.counselor_access_events).toHaveLength(1);
-  page.once('dialog',d=>d.accept());await row().getByRole('button',{name:'삭제'}).click();
+  modalOnce(page,d=>d.accept());await row().getByRole('button',{name:'삭제'}).click();
   await expect(section.getByRole('status')).toContainText('상담사 계정 상태를 변경했습니다.');await expect(row()).toHaveCount(0);
   await section.locator('[data-counselor-filter]').selectOption('deleted');
   await expect(row()).toContainText('삭제');await expect(row().getByRole('button',{name:/활성화|삭제/})).toHaveCount(0);
   await row().getByRole('button',{name:'변경 이력'}).click();
-  await expect(section.locator('section h3')).toContainText('최근 변경 이력');
-  await expect(section.locator('section li')).toHaveText([/비활성 → 삭제/,/활성 → 비활성/]);
+  const modal=page.locator('dialog[data-counselor-modal="history"]');
+  await expect(modal).toBeVisible();await expect(modal.locator('h3')).toContainText('최근 변경 이력');
+  await expect(modal.locator('tbody tr')).toHaveCount(2);await expect(modal.locator('tbody tr').nth(0)).toContainText('비활성 → 삭제');await expect(modal.locator('tbody tr').nth(1)).toContainText('활성 → 비활성');
+  await expect(modal.locator('thead')).toContainText('변경 일시');await expect(section.locator('[data-counselor-history-view]')).toHaveCount(0);   // never rendered under the table
+  await page.keyboard.press('Escape');await expect(page.locator('dialog[data-counselor-modal]')).toHaveCount(0);
+  await expect(row().getByRole('button',{name:'변경 이력'})).toBeFocused();
+  await row().getByRole('button',{name:'변경 이력'}).click();await modal.getByRole('button',{name:'닫기',exact:true}).click();await expect(page.locator('dialog[data-counselor-modal]')).toHaveCount(0);
   const patches=calls.filter(c=>c.path.endsWith('secondcareer-admin-counselors')&&c.body?.status);
   expect(patches.map(c=>c.body.status)).toEqual(['suspended','deleted']);
   await page.getByRole('link',{name:'진단 결과 관리',exact:true}).click();
@@ -148,7 +154,7 @@ test('deletion checks zero assignments and blocks deletion if the count cannot b
   await login(page);
   const section=page.locator('#admin-counselors'),row=section.locator('tbody tr').filter({hasText:'consult01'});
   await section.getByRole('button',{name:'새로고침',exact:true}).click();
-  let prompt='';page.once('dialog',d=>{prompt=d.message();d.dismiss()});
+  let prompt='';modalOnce(page,d=>{prompt=d.message();d.dismiss()});
   await row.getByRole('button',{name:'삭제'}).click();
   await expect.poll(()=>prompt).toContain('현재 배정된 내담자가 없습니다');
   expect(calls.filter(c=>c.body?.status==='deleted')).toHaveLength(0);
@@ -174,11 +180,11 @@ test('admin reissues a temporary password: confirmation, lookup on request, same
   await section.getByRole('button',{name:'새로고침',exact:true}).click();
   const button=row().getByRole('button',{name:'임시비밀번호 재발급'});await expect(button).toBeVisible();
   // declining the confirmation sends nothing
-  let prompt='';page.once('dialog',d=>{prompt=d.message();d.dismiss()});
+  let prompt='';modalOnce(page,d=>{prompt=d.message();d.dismiss()});
   await button.click();await expect.poll(()=>prompt).toContain('즉시 사용할 수 없게');
   expect(prompt).toContain('조회 버튼으로만');expect(prompt).toContain('내담자 배정과 이력은 유지');
   expect(calls.filter(c=>c.path.endsWith('secondcareer-admin-counselors')&&c.body?.requestId&&!c.body.name)).toHaveLength(0);
-  page.once('dialog',d=>d.accept());await button.click();
+  modalOnce(page,d=>d.accept());await button.click();
   const issued=section.locator('[data-counselor-issued]');
   await expect(issued).toContainText('임시 비밀번호 재발급 완료');await expect(issued).toContainText('consult01');
   await expect(issued.locator('code')).toHaveCount(0);
@@ -202,7 +208,7 @@ test('an unclear reissue outcome is not repeated automatically; the same request
   await section.getByRole('button',{name:'새로고침',exact:true}).click();
   const puts=()=>calls.filter(c=>c.body?.counselorId&&c.body?.requestId&&!c.body.status&&!c.body.name);
   h.state.failUpdate=true;
-  page.once('dialog',d=>d.accept());await row().getByRole('button',{name:'임시비밀번호 재발급'}).click();
+  modalOnce(page,d=>d.accept());await row().getByRole('button',{name:'임시비밀번호 재발급'}).click();
   await expect(section.getByRole('status')).toContainText('자동으로 반복하지 않습니다');
   await expect(section.locator('[data-counselor-issued]')).toHaveCount(0);
   await page.waitForTimeout(400);expect(puts()).toHaveLength(1);
@@ -210,7 +216,7 @@ test('an unclear reissue outcome is not repeated automatically; the same request
   // the button now re-checks the same request instead of starting a new one
   await expect(row().getByRole('button',{name:'재발급 결과 확인'})).toBeVisible();
   h.state.failUpdate=false;
-  page.once('dialog',d=>d.accept());await row().getByRole('button',{name:'재발급 결과 확인'}).click();
+  modalOnce(page,d=>d.accept());await row().getByRole('button',{name:'재발급 결과 확인'}).click();
   await expect(section.locator('[data-counselor-issued]')).toContainText('임시 비밀번호 재발급 완료');
   expect(puts()).toHaveLength(2);expect(puts()[1].body.requestId).toBe(key);
   // an already processed request cannot be shown again and the next click starts a new request

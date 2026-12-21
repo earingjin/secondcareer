@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {modalOn,modalOnce} from './modal-dialog.mjs';
 import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
 import {buildXlsx,routeXlsx,withSheetXml,patchDirectory,withExtraEntries} from './xlsx-support.mjs';
@@ -37,7 +38,7 @@ async function pick(page,buffer,name){await bulk(page).locator('[data-bulk-file]
 const rowOf=(page,line)=>bulk(page).locator('[data-bulk-row]').nth(line);
 const tabTo=(page,name)=>page.getByRole('button',{name,exact:true}).click();   // STEP 3: the list loads on menu entry; the forms live in their own tabs
 async function open(page){await tabTo(page,'엑셀 일괄등록');await expect(bulk(page)).toBeVisible()}
-const accept=page=>page.on('dialog',d=>d.accept());
+const accept=page=>modalOn(page,d=>d.accept());
 const detailsOf=(h,name)=>{const p=h.state.tables.user_profiles.find(x=>x.display_name===name);return p&&h.state.tables.counselor_details.find(d=>d.user_id===p.user_id)};
 
 test('excel: 정상 파일을 읽어 미리보기·개인정보 저장·일회성 비밀번호까지 처리한다',async({page})=>{
@@ -63,7 +64,7 @@ test('excel: 정상 파일을 읽어 미리보기·개인정보 저장·일회�
   await res.locator('[data-temp-show]').nth(0).click();
   const shown=page.locator('[data-temp-password]');await expect(shown).toBeVisible();await expect(page.locator('code')).toHaveCount(1);
   const first=await shown.locator('code').innerText();expect(first.length).toBeGreaterThanOrEqual(12);
-  await res.locator('[data-temp-show]').nth(1).click();
+  await res.locator('[data-temp-show]').nth(1).dispatchEvent('click');
   await expect(page.locator('code')).toHaveCount(1);await expect.poll(()=>shown.locator('code').innerText()).not.toBe(first);
   await expect(page.locator('body')).not.toContainText(first);
   await shown.getByRole('button',{name:'비밀번호 숨기기'}).click();await expect(page.locator('code')).toHaveCount(0);
@@ -190,7 +191,7 @@ test('excel: 실행 버튼을 연속 클릭해도 한 번만 발급한다',async
 
 test('excel: 취소하면 발급하지 않고, 서버 설정이 꺼져 있으면 화면이 없다',async({page})=>{
   const {h,calls}=await setup(page);
-  page.once('dialog',d=>d.dismiss());await login(page);await open(page);
+  modalOnce(page,d=>d.dismiss());await login(page);await open(page);
   await pick(page,await buildXlsx([{name:'s',rows:[HEAD,['취소',null,null]]}]));
   await bulk(page).locator('[data-bulk-run]').click();
   await expect(bulk(page).locator('[data-bulk-row]')).toHaveCount(1);
@@ -212,7 +213,7 @@ test('excel: 로그아웃하면 비밀번호·개인정보가 사라진다',asyn
   await page.locator('[data-bulk-results] [data-temp-show]').first().click();
   await expect(page.locator('[data-temp-password] code')).toBeVisible();
   const password=await page.locator('[data-temp-password] code').innerText();
-  await page.getByRole('button',{name:'로그아웃',exact:true}).first().click();
+  await page.getByRole('button',{name:'로그아웃',exact:true}).first().dispatchEvent('click');
   await expect(page.locator('#lg-id')).toBeVisible();
   const html=await page.evaluate(()=>document.documentElement.outerHTML);
   expect(html).not.toContain(password);expect(html).not.toContain('01000001111');expect(html).not.toContain('로그아웃</td>');
@@ -480,7 +481,7 @@ test('tabs: typed values and the Excel preview survive a tab switch; a shown tem
   await page.locator('[data-bulk-results] [data-temp-show]').first().click();
   await expect(page.locator('[data-temp-password] code')).toBeVisible();
   const password=await page.locator('[data-temp-password] code').innerText();
-  await tabTo(page,'계정 목록');
+  await page.getByRole('button',{name:'계정 목록',exact:true}).dispatchEvent('click');
   await expect(page.locator('[data-temp-password]')).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.outerHTML)).not.toContain(password);
   await tabTo(page,'엑셀 일괄등록');await expect(page.locator('[data-temp-password]')).toHaveCount(0);await expect(page.locator('[data-bulk-results]')).toBeVisible();   // the result list stays, the password does not

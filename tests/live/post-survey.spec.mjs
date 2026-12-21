@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {modalOn,modalOnce} from './modal-dialog.mjs';
 import {serve} from '../tools/serve-static.mjs';
 
 // The gate is replaced only in this isolated browser test. Every Supabase
@@ -332,9 +333,9 @@ test('counselor allows the post assessment after confirmation, then the notice c
  const {writes}=await setup(page,{...NOTICE_OPTIONS,postAssessments:[],postApprovals:[]});
  const row=page.locator('tr[data-participant="fixture"]'),notice=row.getByRole('button',{name:'사후진단 안내'});
  await expect(notice).toHaveCount(0);await expect(row).toContainText('허용 대기');
- page.once('dialog',dialog=>dialog.dismiss());await row.getByRole('button',{name:'사후진단 허용'}).click();
+ modalOnce(page,dialog=>dialog.dismiss());await row.getByRole('button',{name:'사후진단 허용'}).click();
  await expect(row.getByRole('button',{name:'사후진단 허용'})).toBeEnabled();expect(writes.filter(w=>w.action==='post-approve')).toHaveLength(0);
- let message='';page.once('dialog',dialog=>{message=dialog.message();dialog.accept()});await row.getByRole('button',{name:'사후진단 허용'}).click();
+ let message='';modalOnce(page,dialog=>{message=dialog.message();dialog.accept()});await row.getByRole('button',{name:'사후진단 허용'}).click();
  await expect(page.locator('#copy-notice-status')).toContainText('사후진단을 허용했습니다');expect(message).toContain('취소할 수 없습니다');
  expect(writes.filter(w=>w.action==='post-approve')).toEqual([{action:'post-approve',participantId:'fixture'}]);
  await expect(row.locator('[data-post-approval]')).toHaveCount(0);await expect(row.getByRole('button',{name:'사후진단 허용'})).toHaveCount(0);
@@ -350,7 +351,7 @@ test('allow button is disabled before pre submission and after post submission; 
 });
 test('a refused approval is shown and nothing is marked approved',async({page})=>{
  const {state}=await setup(page,{...NOTICE_OPTIONS,postAssessments:[],postApprovals:[]});state.approveStatus=409;
- page.once('dialog',dialog=>dialog.accept());await page.locator('tr[data-participant="fixture"]').getByRole('button',{name:'사후진단 허용'}).click();
+ modalOnce(page,dialog=>dialog.accept());await page.locator('tr[data-participant="fixture"]').getByRole('button',{name:'사후진단 허용'}).click();
  await expect(page.getByRole('alert')).toContainText('이미 사후진단을 제출한 내담자입니다');expect(state.postApprovals).toEqual([]);
  await expect(page.locator('tr[data-participant="fixture"]').getByRole('button',{name:'사후진단 안내'})).toHaveCount(0);
 });

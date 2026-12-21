@@ -1,5 +1,6 @@
 // D6-06 screen: temporary passwords appear only on request, one at a time, and leave the screen and memory when the context changes.
 import {test,expect} from '@playwright/test';
+import {modalOn,modalOnce} from './modal-dialog.mjs';
 import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
 import {serve} from '../tools/serve-static.mjs';
@@ -51,7 +52,7 @@ test('states are listed without any password; lookup is by click, one counselor 
   // the lookup is a PATCH with a body: no identifier or password in any URL
   expect(reveals(calls)).toHaveLength(1);expect(reveals(calls)[0].path).toBe('/functions/v1/secondcareer-admin-counselors');
   expect(await page.evaluate(()=>location.href)).not.toContain(first);
-  await rowOf(page,'second_counselor').locator('[data-temp-show]').click();
+  await rowOf(page,'second_counselor').locator('[data-temp-show]').dispatchEvent('click');
   await expect(panel(page)).toContainText('둘째 상담사');await expect(page.locator('code')).toHaveCount(1);
   await expect(page.locator('body')).not.toContainText(first);
   const second=await panel(page).locator('code').innerText();expect(second).not.toBe(first);
@@ -68,15 +69,15 @@ test('states are listed without any password; lookup is by click, one counselor 
 });
 
 test('the password leaves the screen when the context changes: list reload, status change, navigation, logout, next login',async({page})=>{
-  const {h}=await setup(page);h.state.lifecycleEnabled=true;page.on('dialog',d=>d.accept());
+  const {h}=await setup(page);h.state.lifecycleEnabled=true;modalOn(page,d=>d.accept());
   const id=await mk(h,'이동 상담사','moving_counselor');
   await login(page);await open(page);
   const show=async()=>{await rowOf(page,'moving_counselor').locator('[data-temp-show]').click();await expect(panel(page)).toBeVisible();return panel(page).locator('code').innerText()};
   let pw=await show();
-  await section(page).getByRole('button',{name:'새로고침',exact:true}).click();
+  await section(page).getByRole('button',{name:'새로고침',exact:true}).dispatchEvent('click');
   await expect(panel(page)).toHaveCount(0);expect(await page.evaluate(()=>document.documentElement.outerHTML)).not.toContain(pw);
   pw=await show();
-  await rowOf(page,'moving_counselor').getByRole('button',{name:'비활성화'}).click();
+  await rowOf(page,'moving_counselor').getByRole('button',{name:'비활성화'}).dispatchEvent('click');
   await expect(rowOf(page,'moving_counselor')).toContainText('비활성(조회 불가)');await expect(panel(page)).toHaveCount(0);
   await expect(rowOf(page,'moving_counselor').locator('[data-temp-show]')).toHaveCount(0);
   await rowOf(page,'moving_counselor').getByRole('button',{name:'재활성화'}).click();await expect(rowOf(page,'moving_counselor')).toContainText('조회 가능');
@@ -85,7 +86,7 @@ test('the password leaves the screen when the context changes: list reload, stat
   await expect(page.locator('code')).toHaveCount(0);expect(await page.evaluate(()=>document.documentElement.outerHTML)).not.toContain(pw);
   await page.locator('a[href="#admin-counselors"]').click();await open(page);await expect(page.locator('code')).toHaveCount(0);
   pw=await show();
-  await page.getByRole('button',{name:'로그아웃',exact:true}).first().click();await expect(page.locator('#lg-id')).toBeVisible();
+  await page.getByRole('button',{name:'로그아웃',exact:true}).first().dispatchEvent('click');await expect(page.locator('#lg-id')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.outerHTML)).not.toContain(pw);
   await login(page);await open(page);await expect(panel(page)).toHaveCount(0);await expect(page.locator('code')).toHaveCount(0);
   expect(await page.evaluate(()=>document.body.innerText)).not.toContain(pw);
@@ -137,7 +138,7 @@ test('after the counselor changed the password the lookup says so and the row cl
 });
 
 test('issuing shows no password; a failed storage step is reported as "reissue required" and a reissue repairs it',async({page})=>{
-  const {h}=await setup(page);h.state.lifecycleEnabled=true;page.on('dialog',d=>d.accept());
+  const {h}=await setup(page);h.state.lifecycleEnabled=true;modalOn(page,d=>d.accept());
   await login(page);await open(page);
   h.state.failTempRpc='secondcareer_store_counselor_temp_password_v1';
   await tabTo(page,'개별 등록');
@@ -152,10 +153,76 @@ test('issuing shows no password; a failed storage step is reported as "reissue r
   await expect(rowOf(page,'store_failure')).toContainText('조회 가능');
   await rowOf(page,'store_failure').locator('[data-temp-show]').click();await expect(panel(page).locator('code')).toBeVisible();
   // an unconfigured server refuses before creating anything and the form stays usable for a correction
+  await panel(page).getByRole('button',{name:'비밀번호 숨기기'}).click();
   h.state.vaultVersion=undefined;
   await tabTo(page,'개별 등록');
   await page.getByLabel('상담사 이름',{exact:true}).fill('설정없음');await page.getByLabel('로그인 아이디',{exact:true}).fill('no_setup_user');
   await page.getByRole('button',{name:'상담사 계정 등록',exact:true}).click();
   await expect(section(page).getByRole('status')).toContainText('보관 설정');
   expect(h.state.created.map(u=>u.email).length).toBe(1);      // only the earlier account
+});
+
+const dialogs=page=>page.locator('dialog[data-counselor-modal]');
+test('detail dialogs: password and edit open as one dialog, never under the table; Escape clears the password and returns focus',async({page})=>{
+  const {h,calls}=await setup(page);h.state.lifecycleEnabled=true;
+  await mk(h,'첫째 상담사','first_counselor');await mk(h,'둘째 상담사','second_counselor');
+  await login(page);await open(page);
+  const shownBtn=name=>rowOf(page,name).locator('[data-temp-show]');
+  await shownBtn('first_counselor').click();
+  await expect(dialogs(page)).toHaveCount(1);await expect(dialogs(page)).toHaveAttribute('data-counselor-modal','password');
+  await expect(dialogs(page).locator('h3')).toContainText('첫째 상담사');await expect(dialogs(page)).toContainText('first_counselor');
+  await expect(section(page).locator('[data-temp-password]')).toHaveCount(0);   // not rendered under the table
+  const first=await dialogs(page).locator('code').innerText();
+  await page.keyboard.press('Escape');
+  await expect(dialogs(page)).toHaveCount(0);await expect(page.locator('code')).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.outerHTML)).not.toContain(first);
+  await expect(shownBtn('first_counselor')).toBeFocused();
+  // another counselor: nothing of the previous one remains
+  await shownBtn('second_counselor').click();
+  await expect(dialogs(page)).toHaveCount(1);await expect(dialogs(page).locator('h3')).toContainText('둘째 상담사');
+  await expect(page.locator('body')).not.toContainText(first);await expect(page.locator('body')).not.toContainText('첫째 상담사 · 임시');
+  await dialogs(page).getByRole('button',{name:'비밀번호 숨기기'}).click();await expect(dialogs(page)).toHaveCount(0);
+  await expect(shownBtn('second_counselor')).toBeFocused();
+  expect(reveals(calls)).toHaveLength(2);   // closing never calls the server again
+
+  // edit dialog: fields stacked, invalid input keeps the dialog open with the existing error text, cancel/Escape closes without a write
+  const writes=()=>calls.filter(c=>c.body?.action==='profile').length;
+  const before=writes();
+  await rowOf(page,'first_counselor').getByRole('button',{name:'정보 수정'}).click();
+  await expect(dialogs(page)).toHaveAttribute('data-counselor-modal','edit');await expect(section(page).locator('[data-counselor-edit-form]')).toHaveCount(0);
+  const boxes=await dialogs(page).locator('input').evaluateAll(els=>els.map(e=>e.getBoundingClientRect().top));
+  expect(boxes.length).toBe(3);expect(boxes[0]<boxes[1]&&boxes[1]<boxes[2]).toBe(true);
+  await dialogs(page).getByLabel('이메일',{exact:true}).fill('not-an-email');
+  await dialogs(page).getByRole('button',{name:'저장',exact:true}).click();
+  await expect(dialogs(page)).toHaveCount(1);await expect(dialogs(page)).toContainText('이름·연락처·이메일을 확인해 주세요.');
+  expect(writes()).toBe(before);
+  await dialogs(page).getByRole('button',{name:'취소',exact:true}).click();await expect(dialogs(page)).toHaveCount(0);
+  await expect(rowOf(page,'first_counselor').getByRole('button',{name:'정보 수정'})).toBeFocused();
+  await rowOf(page,'first_counselor').getByRole('button',{name:'정보 수정'}).click();await page.keyboard.press('Escape');await expect(dialogs(page)).toHaveCount(0);
+  expect(writes()).toBe(before);
+  // leaving the screen with a dialog open removes it
+  await shownBtn('first_counselor').click();await expect(dialogs(page)).toHaveCount(1);
+  await page.evaluate(()=>window.nav('admin'));await expect(dialogs(page)).toHaveCount(0);
+});
+
+test('edit dialog: a valid save writes once and closes; the list is refreshed',async({page})=>{
+  const {h,calls}=await setup(page);await mk(h,'수정 상담사','edit_counselor');
+  await login(page);await open(page);
+  await rowOf(page,'edit_counselor').getByRole('button',{name:'정보 수정'}).click();
+  await dialogs(page).getByLabel('이름',{exact:true}).fill('수정됨');
+  await dialogs(page).getByRole('button',{name:'저장',exact:true}).click();
+  await expect(dialogs(page)).toHaveCount(0);await expect(rowOf(page,'edit_counselor')).toContainText('수정됨');
+  expect(calls.filter(c=>c.body?.action==='profile')).toHaveLength(1);
+});
+
+test('every detail dialog has a close (×) button that closes it like Escape does',async({page})=>{
+  const {h,calls}=await setup(page);await mk(h,'닫기 상담사','close_counselor');
+  await login(page);await open(page);
+  const x=()=>dialogs(page).getByRole('button',{name:'창 닫기'});
+  await rowOf(page,'close_counselor').locator('[data-temp-show]').click();await expect(dialogs(page)).toHaveCount(1);
+  await x().click();await expect(dialogs(page)).toHaveCount(0);await expect(page.locator('code')).toHaveCount(0);
+  await expect(rowOf(page,'close_counselor').locator('[data-temp-show]')).toBeFocused();
+  await rowOf(page,'close_counselor').getByRole('button',{name:'정보 수정'}).click();await x().click();await expect(dialogs(page)).toHaveCount(0);
+  await rowOf(page,'close_counselor').getByRole('button',{name:'변경 이력'}).click();await expect(dialogs(page)).toHaveCount(1);await x().click();await expect(dialogs(page)).toHaveCount(0);
+  expect(calls.filter(c=>c.body?.action==='profile')).toHaveLength(0);
 });

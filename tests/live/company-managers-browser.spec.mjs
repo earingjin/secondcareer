@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {modalOn,modalOnce} from './modal-dialog.mjs';
 import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
 import {serve} from '../tools/serve-static.mjs';
@@ -103,7 +104,7 @@ test('6-C6 account deletion: hidden until the DB change exists, shows the impact
   h.state.managerDeleteApplied=true;
   await host.getByRole('button',{name:'담당자 목록 조회'}).click();
   await expect(host.locator('[data-manager-delete-unavailable]')).toHaveCount(0);
-  const asked=[];let answer=false;page.on('dialog',d=>{asked.push(d.message());answer?d.accept():d.dismiss()});
+  const asked=[];let answer=false;modalOn(page,d=>{asked.push(d.message());answer?d.accept():d.dismiss()});
   await host.getByRole('button',{name:'계정 삭제'}).click();
   await expect(host.locator('[role="status"]')).toContainText('계정 삭제를 취소했습니다');
   expect(asked[0]).toContain('영구적으로 회수');expect(asked[0]).toContain('보존');expect(asked[0]).toContain('계정 정지');

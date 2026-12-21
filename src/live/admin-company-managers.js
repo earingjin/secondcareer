@@ -49,7 +49,7 @@ export function createAdminCompanyManagers({api,canUse}){
       if(action==='delete'){
         const key=m.id+':'+m.status,id=deleteRequests.get(key)||crypto.randomUUID();deleteRequests.set(key,id);
         let d;
-        try{d=await confirmImpact({kind:'manager',name:`${m.name} (${m.loginId})`,load:()=>api.companyManagerImpact(companyId,m.id),
+        try{d=await confirmImpact({kind:'manager',name:`${m.name} (${m.loginId})`,load:()=>api.companyManagerImpact(companyId,m.id),stillValid:()=>current(),
           execute:impact=>api.manageCompanyManager(companyId,{action:'delete',managerId:m.id,requestId:id,expectedStatus:m.status,confirmedImpact:impact}),
           question:'고객사 담당자 계정을 삭제(접근권한 회수)하시겠습니까?'})}
         catch(error){if(error.code&&!['MANAGER_OUTCOME_UNKNOWN','QUERY_FAILED'].includes(error.code))deleteRequests.delete(key);throw error}

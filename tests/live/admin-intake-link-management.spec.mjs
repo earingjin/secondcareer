@@ -1,5 +1,6 @@
 // STEP 3-C scoped assessment link management: server contract (mock protocol) and admin screen.
 import {test,expect} from '@playwright/test';
+import {modalOn,modalOnce} from './modal-dialog.mjs';
 import {randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {serve} from '../tools/serve-static.mjs';
@@ -357,7 +358,7 @@ test.describe('link management screen',()=>{
   const posts=calls=>mutations(calls).filter(c=>c.method==='POST');
   // 6-C6: the list opens on "in use" links; tests that manage disabled or expired links switch to "all".
   const showAll=page=>settings(page).locator('[data-intake-filter-status="all"]').click();
-  const acceptConfirms=page=>{const asked=[];page.on('dialog',d=>{asked.push(d.message());d.accept()});return asked};
+  const acceptConfirms=page=>{const asked=[];modalOn(page,d=>{asked.push(d.message());d.accept()});return asked};
   // Navigation helpers: tab -> "새 링크 만들기" -> create screen; list row -> "상세 관리" -> detail screen.
   const tabButton=(page,key)=>settings(page).locator(`[data-intake-tab="${key}"]`);
   async function newLink(page,tab='pre'){
@@ -504,7 +505,7 @@ test.describe('link management screen',()=>{
     await expect(form.getByLabel('고객사',{exact:true})).toBeVisible();
     await expect(form.getByLabel('프로젝트',{exact:true})).toBeDisabled();
     expect(mutations(calls)).toHaveLength(0);
-    page.once('dialog',d=>d.accept());
+    modalOnce(page,d=>d.accept());
     await form.getByRole('button',{name:'취소'}).click();
   });
 
@@ -586,13 +587,13 @@ test.describe('link management screen',()=>{
     await form.getByLabel('링크 이름').fill('작성 중인 이름');
     await form.getByLabel('고객사').selectOption(C1);
     let asked='';
-    page.once('dialog',d=>{asked=d.message();d.dismiss()});
+    modalOnce(page,d=>{asked=d.message();d.dismiss()});
     await form.getByRole('button',{name:'취소'}).click();
     expect(asked).toContain('작성 중인 내용');
     await expect(form).toBeVisible();
     await expect(form.getByLabel('링크 이름')).toHaveValue('작성 중인 이름');
     await expect(form.getByLabel('고객사')).toHaveValue(C1);
-    page.once('dialog',d=>d.accept());
+    modalOnce(page,d=>d.accept());
     await form.getByRole('button',{name:'취소'}).click();
     await expect(settings(page).locator('[data-intake-create]')).toHaveCount(0);
     await expect(tabButton(page,'pre')).toHaveAttribute('aria-pressed','true');
@@ -610,8 +611,9 @@ test.describe('link management screen',()=>{
     await form2.getByLabel('링크 이름').fill('닫기 보호');
     const prevented=await page.evaluate(()=>{const event=new Event('beforeunload',{cancelable:true});window.dispatchEvent(event);return event.defaultPrevented});
     expect(prevented).toBe(true);
-    page.once('dialog',d=>d.accept());
+    modalOnce(page,d=>d.accept());
     await form2.getByRole('button',{name:'취소'}).click();
+    await expect(settings(page).locator('[data-intake-create]')).toHaveCount(0);
     expect(await page.evaluate(()=>{const event=new Event('beforeunload',{cancelable:true});window.dispatchEvent(event);return event.defaultPrevented})).toBe(false);
   });
 
@@ -1018,7 +1020,7 @@ test.describe('link management screen',()=>{
     await expect(list).not.toContainText('종료 사업 꺼짐');await expect(list).not.toContainText('고객사 링크');
     expect(mutations(calls)).toEqual([]);
     // Each link is handled one by one: deactivating still goes through its own impact confirmation (detail screen).
-    let asked='';page.once('dialog',d=>{asked=d.message();d.accept()});
+    let asked='';modalOnce(page,d=>{asked=d.message();d.accept()});
     const detail1=await openDetail(page,open1.id);
     await expect(detail1.locator('[data-intake-ended-flag]')).toContainText('2020-01-31');
     await detail1.locator('[data-intake-toggle="disable"]').click();
@@ -1029,12 +1031,12 @@ test.describe('link management screen',()=>{
     // Reopening a link of an ended project asks separately; cancelling sends nothing.
     await showAll(page);
     const detail2=await openDetail(page,off.id);
-    page.once('dialog',d=>{asked=d.message();d.dismiss()});
+    modalOnce(page,d=>{asked=d.message();d.dismiss()});
     await detail2.locator('[data-intake-toggle="enable"]').click();
     await expect(settings(page).locator('[data-intake-feedback]')).toHaveText('활성화를 취소했습니다. 변경한 내용은 없습니다.');
     expect(asked).toContain('프로젝트 종료일(2020-01-31)이 지났습니다');
     expect(mutations(calls)).toHaveLength(1);expect(row(h,off.id).enabled).toBe(false);
-    page.once('dialog',d=>d.accept());
+    modalOnce(page,d=>d.accept());
     await detail2.locator('[data-intake-toggle="enable"]').click();
     await expect(settings(page).locator('[data-intake-feedback]')).toHaveText('링크를 활성화했습니다.');
     expect(row(h,off.id).enabled).toBe(true);
@@ -1044,7 +1046,7 @@ test.describe('link management screen',()=>{
     await form.getByLabel('고객사').selectOption(C1);await form.getByLabel('프로젝트').selectOption(P1);
     await expect(form.getByLabel('유효기간')).toHaveValue('none');
     await expect(form.locator('[data-intake-end-default]')).toContainText('생성 전에 한 번 더 확인');
-    page.once('dialog',d=>{asked=d.message();d.dismiss()});
+    modalOnce(page,d=>{asked=d.message();d.dismiss()});
     await form.getByRole('button',{name:'링크 생성'}).click();
     await expect(settings(page).locator('[data-intake-feedback]')).toHaveText('링크 생성을 취소했습니다. 만든 링크는 없습니다.');
     expect(asked).toContain('무기한 링크로 만들어집니다');expect(posts(calls)).toEqual([]);
@@ -1057,7 +1059,7 @@ test.describe('link management screen',()=>{
     const form2=await newLink(page);
     await form2.getByLabel('고객사').selectOption(C1);await form2.getByLabel('프로젝트').selectOption(P1);
     await form2.getByLabel('유효기간').selectOption('none');
-    page.once('dialog',d=>d.accept());
+    modalOnce(page,d=>d.accept());
     await form2.getByRole('button',{name:'링크 생성'}).click();
     await expect.poll(()=>posts(calls).length).toBe(2);
     expect(posts(calls).at(-1).body).toMatchObject({projectId:P1,expiresAt:null});
@@ -1142,14 +1144,14 @@ test.describe('link management screen',()=>{
     const pre=await newLink(page);
     await pre.getByLabel('고객사').selectOption(C1);await pre.getByLabel('프로젝트').selectOption(P1);
     await fits();
-    page.once('dialog',d=>d.accept());
+    modalOnce(page,d=>d.accept());
     await pre.getByRole('button',{name:'취소'}).click();
     await expect(settings(page).locator('[data-intake-create]')).toHaveCount(0);
     const post=await newLink(page,'post');
     await post.locator('[data-intake-extra] summary').click();
     await post.getByLabel('특정 프로젝트로 접수 범위 제한').check();
     await fits();
-    page.once('dialog',d=>d.accept());
+    modalOnce(page,d=>d.accept());
     await post.getByRole('button',{name:'취소'}).click();
     await tabButton(page,'pre').click();
     await openDetail(page,link.id);

@@ -1,6 +1,7 @@
 import {esc} from './fields.js';
 import {publicIntakeStatus,publicIntakeUrl,statusLabels,validManagedLink} from './admin-public-intake-links.js';
 import {confirmImpact} from './impact-confirm.js';
+import {confirmModal} from './confirm-modal.js';
 
 // Management UI for scoped assessment links (create, rename, expiry, enable/disable, copy/open).
 // Screens: list (default, one tab per assessment type) -> create | detail; a created link lands on a confirmation screen.
@@ -452,9 +453,13 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
     applyDefaults();
     go('create');
   }
-  function leaveCreate(){
+  async function leaveCreate(){
     if(busy)return;
-    if(dirty()&&!window.confirm('작성 중인 내용이 있습니다. 저장하지 않고 목록으로 돌아가시겠습니까?'))return;
+    const run=generation;
+    if(dirty()){
+      const leave=await confirmModal({title:'작성 중인 내용',tone:'caution',confirmLabel:'목록으로 돌아가기',cancelLabel:'계속 작성',message:'작성 중인 내용이 있습니다. 저장하지 않고 목록으로 돌아가시겠습니까?'});
+      if(!leave||run!==generation||busy||view!=='create')return;
+    }
     if(!pending)form=blankForm(tab);
     go('list');
   }
@@ -486,9 +491,14 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
       // A project whose end date passed never gets an unlimited link silently: no default is filled, and an unlimited
       // choice is confirmed separately (6-C6 follow-up). Cancelling creates nothing.
       const project=form.scope==='project'&&state().data.projects.find(p=>p.id===result.value.projectId);
-      if(project?.endDate&&project.endDate<todayKst()&&result.value.expiresAt===null&&
-        !window.confirm(`[종료일이 지난 프로젝트의 무기한 링크 확인] ${project.name}\n· 프로젝트 종료일(${project.endDate})이 지났습니다. 유효기간을 지정하지 않아 무기한 링크로 만들어집니다.\n· 기간을 정하려면 취소한 뒤 "종료일 지정"을 선택해 주세요. 새 사업이면 새 프로젝트를 등록해 주세요.\n\n무기한 링크로 만드시겠습니까?`)){
-        setNote('링크 생성을 취소했습니다. 만든 링크는 없습니다.');return;
+      if(project?.endDate&&project.endDate<todayKst()&&result.value.expiresAt===null){
+        const askRun=generation;
+        const ok=await confirmModal({title:'종료일이 지난 프로젝트의 무기한 링크',tone:'caution',confirmLabel:'무기한 링크 만들기',message:`[종료일이 지난 프로젝트의 무기한 링크 확인] ${project.name}\n· 프로젝트 종료일(${project.endDate})이 지났습니다. 유효기간을 지정하지 않아 무기한 링크로 만들어집니다.\n· 기간을 정하려면 취소한 뒤 "종료일 지정"을 선택해 주세요. 새 사업이면 새 프로젝트를 등록해 주세요.\n\n무기한 링크로 만드시겠습니까?`});
+        // Left the screen / logged out / another request started while the modal was open: nothing is created.
+        if(askRun!==generation||busy||!canUse()||view!=='create')return;
+        if(!ok){
+          setNote('링크 생성을 취소했습니다. 만든 링크는 없습니다.');return;
+        }
       }
       pending={body:{linkId:crypto.randomUUID(),...result.value}};
     }
@@ -537,7 +547,7 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
       const body={linkId:link.id,expectedUpdatedAt:link.updatedAt,...changes};
       // 6-C6: a deactivation shows the server's impact first and sends the confirmed impact key.
       const result=impact
-        ?await confirmImpact({kind:'link',name:link.name,load:()=>api.intakeLinkImpact(link.id),execute:key=>api.updateIntakeLink({...body,confirmedImpact:key}),question:'이 링크를 비활성화하시겠습니까?'})
+        ?await confirmImpact({kind:'link',name:link.name,load:()=>api.intakeLinkImpact(link.id),stillValid:()=>run===generation&&canUse(),execute:key=>api.updateIntakeLink({...body,confirmedImpact:key}),question:'이 링크를 비활성화하시겠습니까?'})
         :await api.updateIntakeLink(body);
       if(run!==generation)return;
       if(result===null){busy=false;note='비활성화를 취소했습니다. 변경한 내용은 없습니다.';renderAll();return}
@@ -617,7 +627,7 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
       return;
     }
     if(target.closest('[data-intake-new-link]')){openCreate();return}
-    if(target.closest('[data-intake-back]')){if(view==='create')leaveCreate();else if(!busy)go('list');return}
+    if(target.closest('[data-intake-back]')){if(view==='create')void leaveCreate();else if(!busy)go('list');return}
     const detail=target.closest('[data-intake-detail-open]');
     if(detail){
       const id=detail.closest('[data-intake-link]')?.dataset.intakeLink||detailId;
@@ -637,9 +647,18 @@ export function createIntakeLinkManager({api,canUse,ctx,reload,apply,markStale})
       if(!link)return;
       const enable=toggle.dataset.intakeToggle==='enable';
       // Reopening a link of a project whose end date passed needs its own confirmation (6-C6 follow-up).
-      if(enable&&typeof link.projectEndDate==='string'&&link.projectEndDate<todayKst()&&
-        !window.confirm(`[종료일이 지난 프로젝트의 링크 활성화 확인] ${link.name}\n· 프로젝트 종료일(${link.projectEndDate})이 지났습니다. 활성화하면 이 링크로 다시 접수를 받습니다.\n· 같은 고객사의 새 사업이면 새 프로젝트를 등록하고 새 링크를 만들어 주세요.\n\n이 링크를 활성화하시겠습니까?`)){
-        setNote('활성화를 취소했습니다. 변경한 내용은 없습니다.');return;
+      if(enable&&typeof link.projectEndDate==='string'&&link.projectEndDate<todayKst()){
+        const askRun=generation;
+        void (async()=>{
+          const ok=await confirmModal({title:'종료일이 지난 프로젝트의 링크 활성화',tone:'caution',confirmLabel:'활성화',message:`[종료일이 지난 프로젝트의 링크 활성화 확인] ${link.name}\n· 프로젝트 종료일(${link.projectEndDate})이 지났습니다. 활성화하면 이 링크로 다시 접수를 받습니다.\n· 같은 고객사의 새 사업이면 새 프로젝트를 등록하고 새 링크를 만들어 주세요.\n\n이 링크를 활성화하시겠습니까?`});
+          // The screen may have changed meanwhile: activate only the same, still disabled link, and only if nothing else runs.
+          if(askRun!==generation||busy||!canUse())return;
+          const fresh=lookup(link.id);
+          if(!fresh||fresh.enabled!==link.enabled)return;
+          if(!ok){setNote('활성화를 취소했습니다. 변경한 내용은 없습니다.');return}
+          void patchLink(fresh,{enabled:true},'링크를 활성화했습니다.',{impact:false});
+        })();
+        return;
       }
       void patchLink(link,{enabled:enable},enable?'링크를 활성화했습니다.':'링크를 비활성화했습니다.',{impact:!enable});
       return;

@@ -134,7 +134,7 @@ export function createAdminCompanies({api,canUse,onOpenDashboard}){
         // 6-C6: a deactivation (business end) and a reactivation show the server's impact counts first and send the
         // confirmed impact. The reactivation counts also tell which existing links accept again (nothing is changed in bulk).
         const off=body.status==='inactive';let reopenEnded=0;
-        const d=await confirmImpact({kind:off?'company':'company-reactivate',name,includeCompanyManagers:canManageCompanyManagers(),load:()=>api.companyImpact(id),
+        const d=await confirmImpact({kind:off?'company':'company-reactivate',name,includeCompanyManagers:canManageCompanyManagers(),load:()=>api.companyImpact(id),stillValid:()=>current(run),
           execute:key=>api.saveCompany(id,{...body,confirmedImpact:key}),question:off?'고객사를 비활성화(업무 종료)하시겠습니까?':'고객사를 재활성화하시겠습니까?',
           onConfirmed:i=>{reopenEnded=i.reopenEndedLinks||0}});
         if(!current(run))return;

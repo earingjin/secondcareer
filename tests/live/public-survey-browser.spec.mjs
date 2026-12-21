@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {modalOn,modalOnce} from './modal-dialog.mjs';
 import {serve} from '../tools/serve-static.mjs';
 import fs from 'node:fs';
 let server;
@@ -18,7 +19,7 @@ test('submission remains locked across render and unlocks on failure',async({pag
  await page.route('**/functions/v1/secondcareer-public-assessment',async route=>{const b=route.request().postDataJSON();if(b.action==='submit'){submissions++;await waiting;return route.abort('failed')}await route.fulfill({json:{intakeId:b.intakeId,status:'draft',version:0,expiresAt:'2099-01-01T00:00:00Z'}})});
  await page.goto(server.url+'/?entry=pre&linkId='+link);await page.getByRole('button',{name:'사전진단 시작하기'}).click();
  const fixture=JSON.parse(fs.readFileSync('tests/snapshot/fixture.json','utf8')).db[0];await page.evaluate(async f=>{const {S}=await import('/shared/state.js');Object.assign(S.user,{reg:f.reg,goal:f.goal,expect:f.expect,done:f.done,pre:f.pre});goStep(5)},fixture);
- page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'바로 제출하기'}).click();await expect.poll(()=>submissions).toBe(1);
+ modalOnce(page,dialog=>dialog.accept());await page.getByRole('button',{name:'바로 제출하기'}).click();await expect.poll(()=>submissions).toBe(1);
  await page.evaluate(()=>{render();mobilePreviousOrStep();mobilePrevious();mobileNext();publicReviewBack();setF('reg.name','변조');submitPre();publicRetry()});
  await expect(page.getByRole('button',{name:'바로 제출하기'})).toBeDisabled();expect(await page.evaluate(async()=>{const {S}=await import('/shared/state.js');return [S.step,S.user.reg.name]})).toEqual([5,fixture.reg.name]);expect(submissions).toBe(1);
  release();await expect(page.getByRole('button',{name:'바로 제출하기'})).toBeEnabled();await expect(page.locator('#public-save')).toContainText('제출 결과를 확인하지 못했습니다');
@@ -163,7 +164,7 @@ test('review choice, correction, direct confirmation and duplicate submission gu
  await page.evaluate(async()=>{const {S}=await import('/shared/state.js');S.user.reg.email='invalid'});
  await page.getByRole('button',{name:'바로 제출하기'}).click();await expect(page.locator('#q-EM')).toBeVisible();expect(submissions).toBe(0);
  await page.getByLabel('이메일').fill('fixture@example.invalid');await page.evaluate(()=>goStep(5));
- page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'바로 제출하기'}).click();
+ modalOnce(page,dialog=>dialog.accept());await page.getByRole('button',{name:'바로 제출하기'}).click();
  await expect(page.getByRole('button',{name:'바로 제출하기'})).toBeDisabled();await expect(page.locator('#public-save')).toContainText('제출');
  await expect.poll(()=>submissions).toBe(1);release();await expect(page.getByText('제출 후에는 직접 수정할 수 없습니다.',{exact:false})).toBeVisible();
 });

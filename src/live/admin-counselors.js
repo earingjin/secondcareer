@@ -1,3 +1,4 @@
+import {confirmModal} from './confirm-modal.js';
 import {esc} from './fields.js';
 import {FIELDS,MAX_ROWS,autoMap,generateLoginId,buildRows,checkFile,checkRows,columnLetter,existingOf,normalizeEmail,normalizePhone,ready,PHONE,EMAIL} from './counselor-excel.js';
 import {READ_ERRORS,startRead} from './counselor-excel-reader.js';
@@ -42,8 +43,6 @@ export function createAdminCounselors({api,canUse,onIssued}){
         ${data.lifecycleAvailable&&data.temporaryPasswordAvailable&&c.status==='active'?`<button class="btn ghost sm" type="button" data-counselor-reissue data-id="${esc(c.id)}" ${busy?'disabled':''}>${reissueRetries.has(c.id)?'재발급 결과 확인':'임시비밀번호 재발급'}</button>
         `:''}</div>${data.lifecycleAvailable&&c.status!=='deleted'?`<div class="admin-counselor-row"><button class="btn ghost sm admin-counselor-warn" type="button" data-counselor-status="${c.status==='active'?'suspended':'active'}" data-id="${esc(c.id)}" ${busy?'disabled':''}>${c.status==='active'?'비활성화':'재활성화'}</button>
         <button class="btn ghost sm admin-counselor-danger" type="button" data-counselor-status="deleted" data-id="${esc(c.id)}" ${busy?'disabled':''}>삭제</button></div>`:''}</div></td></tr>`).join('')||'<tr><td colspan="7">조건에 맞는 상담사가 없습니다.</td></tr>'}</tbody></table></div>`:''}
-      ${history?`<section><h3>${esc(history.name)} · 최근 변경 이력 (최대 50건)</h3><ul>${history.rows.map(row=>`<li>${esc(new Date(row.changed_at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}))} · ${statusLabel[row.before_status]} → ${statusLabel[row.after_status]}</li>`).join('')||'<li>변경 이력이 없습니다.</li>'}</ul></section>`:''}
-      ${editing?editHtml():''}
       ${issued?.reissued?issuedHtml():''}`;
   }
   function issuedHtml(){
@@ -53,8 +52,48 @@ export function createAdminCounselors({api,canUse,onIssued}){
     if(!host)return;
     host.innerHTML=`<h2>상담사 계정 관리</h2>${tabsHtml()}<p role="status">${esc(message)}</p>
       ${left?leftHtml():pending?`<p class="hintline">처리 결과 확인 전 다시 발급하지 마세요. 확인용 요청 ID: ${esc(pending)}</p>`:''}
-      <div data-counselor-panel="${tab}">${panelHtml()}</div>
-      ${shownHtml()}`;
+      <div data-counselor-panel="${tab}">${panelHtml()}</div>`;
+    syncModal();
+  }
+  // Detail work areas (change history, basic-information edit, one temporary password) are shown in ONE <dialog> kept in document.body,
+  // never under the table. The state variables (history, editing, shown) are unchanged; the dialog only displays them.
+  let dlg=null,dlgKind=null,opener='';
+  const historyHtml=()=>'<section data-counselor-history-view><h3 id="counselor-modal-title">'+esc(history.name)+' · 최근 변경 이력 (최대 50건)</h3><div class="counselor-modal-scroll"><table class="t counselor-history-table"><thead><tr><th>변경 일시</th><th>변경 내용</th></tr></thead><tbody>'
+    +(history.rows.map(row=>'<tr><td>'+esc(new Date(row.changed_at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}))+'</td><td>'+statusLabel[row.before_status]+' → '+statusLabel[row.after_status]+'</td></tr>').join('')||'<tr><td colspan="2">변경 이력이 없습니다.</td></tr>')
+    +'</tbody></table></div><div class="counselor-modal-actions"><button class="btn ghost" type="button" data-counselor-history-close>닫기</button></div></section>';
+  const wantKind=()=>shown?'password':editing?'edit':history?'history':null;
+  const modalHtml=kind=>'<button class="counselor-modal-x" type="button" data-counselor-modal-close aria-label="창 닫기" '+(kind==='edit'&&(busy||pending)?'disabled':'')+'>×</button>'+(kind==='password'?shownHtml():kind==='edit'?editHtml():historyHtml());
+  function closeDialog(){if(!dlg)return;const d=dlg;dlg=null;dlgKind=null;if(d.open)d.close();d.remove()}
+  function dismiss(kind){   // the one way every close path (button, Escape) ends: state first, then redraw and focus back to the opener
+    if(kind==='edit'){if(busy||pending||!editing)return false;editing=null}
+    else if(kind==='password'){if(!shown)return false;dropShown();message='임시 비밀번호를 숨겼습니다.'}
+    else if(kind==='history'){if(!history)return false;history=null}
+    else return false;
+    draw();
+    if(opener&&host)host.querySelector(opener)?.focus();
+    return true;
+  }
+  function paintMessage(){
+    for(const el of [host?.querySelector('[role="status"]'),dlg?.querySelector('[data-counselor-modal-message]')])if(el)el.textContent=message;
+  }
+  function syncModal(){
+    const kind=host?wantKind():null;
+    if(!kind){closeDialog();return}
+    if(dlg&&dlgKind!==kind)closeDialog();
+    if(dlg){      // same kind redrawn (busy, message): refresh the content and keep the focused field
+      const keep=dlg.contains(document.activeElement)?document.activeElement.id:'';
+      dlg.innerHTML=modalHtml(kind);
+      if(keep){dlg.querySelector('#'+keep)?.focus();if(!dlg.contains(document.activeElement))dlg.querySelector('button,input')?.focus()}
+      return;
+    }
+    const d=document.createElement('dialog');dlg=d;dlgKind=kind;
+    d.className='counselor-modal';d.dataset.counselorModal=kind;d.setAttribute('aria-labelledby','counselor-modal-title');
+    d.innerHTML=modalHtml(kind);
+    d.addEventListener('cancel',e=>{e.preventDefault();if(d===dlg)dismiss(dlgKind)});
+    d.addEventListener('close',()=>{if(d!==dlg)return;if(!dismiss(dlgKind)&&!d.open)try{d.showModal()}catch{}});   // a close that skipped the cancel event
+    d.addEventListener('submit',submit);d.addEventListener('input',input);d.addEventListener('click',click);
+    document.body.append(d);d.showModal();
+    (d.querySelector('input:not([disabled])')||d.querySelector('button'))?.focus();
   }
   function passwordCell(c){
     if(!data?.temporaryPasswordAvailable||!c.passwordState)return '-';
@@ -63,9 +102,9 @@ export function createAdminCounselors({api,canUse,onIssued}){
   }
   function shownHtml(){
     if(!shown)return '';
-    return '<section data-temp-password aria-label="임시 비밀번호"><h3>'+esc(shown.name)+' · 임시 비밀번호</h3><p>로그인 아이디: '+esc(shown.loginId)+'</p><p>임시 비밀번호: <code>'+esc(shown.password)+'</code></p>'
+    return '<section data-temp-password aria-label="임시 비밀번호"><h3 id="counselor-modal-title">'+esc(shown.name)+' · 임시 비밀번호</h3><p>로그인 아이디: '+esc(shown.loginId)+'</p><p>임시 비밀번호: <code>'+esc(shown.password)+'</code></p>'
       +'<p>안전한 경로로 전달하세요. 상담사가 직접 비밀번호를 변경하면 더 이상 조회할 수 없고, 조회 기록(누가·언제)이 남습니다. 한 번에 한 명의 비밀번호만 표시하며 화면을 벗어나면 지워집니다.</p>'
-      +'<button class="btn ghost" type="button" data-temp-copy>복사</button> <button class="btn ghost" type="button" data-temp-hide>비밀번호 숨기기</button></section>';
+      +'<p role="status" data-counselor-modal-message class="hintline">'+esc(message)+'</p><div class="counselor-modal-actions"><button class="btn ghost" type="button" data-temp-copy>복사</button> <button class="btn ghost" type="button" data-temp-hide>비밀번호 숨기기</button></div></section>';
   }
   function leftHtml(){
     const text={
@@ -79,10 +118,10 @@ export function createAdminCounselors({api,canUse,onIssued}){
   const stateLabel={idle:'발급 대기',running:'발급 중',done:'발급 완료',failed:'발급 실패',unknown:'결과 불명확'};
   function editHtml(){
     const off=busy||pending?'disabled':'';
-    return '<form data-counselor-edit-form class="admin-settings-group"><h3>기본정보 수정</h3><div class="row3"><div class="field"><label for="edit-name">이름</label><input class="in" id="edit-name" name="editName" maxlength="100" required value="'+esc(editing.name)+'" '+off+'></div>'
+    return '<form data-counselor-edit-form class="counselor-modal-form"><h3 id="counselor-modal-title">기본정보 수정</h3><div class="counselor-modal-fields"><div class="field"><label for="edit-name">이름</label><input class="in" id="edit-name" name="editName" maxlength="100" required value="'+esc(editing.name)+'" '+off+'></div>'
       +'<div class="field"><label for="edit-phone">연락처</label><input class="in" id="edit-phone" name="editPhone" maxlength="40" value="'+esc(editing.phone)+'" '+off+'></div>'
       +'<div class="field"><label for="edit-email">이메일</label><input class="in" id="edit-email" name="editEmail" maxlength="254" value="'+esc(editing.email)+'" '+off+'></div></div>'
-      +'<p class="hintline">로그인 아이디와 계정 상태는 여기서 바꾸지 않습니다. 비우면 저장된 연락처·이메일이 지워집니다.</p><button class="btn" '+off+'>저장</button> <button class="btn ghost" type="button" data-counselor-edit-cancel '+off+'>취소</button></form>';
+      +'<p class="hintline">로그인 아이디와 계정 상태는 여기서 바꾸지 않습니다. 비우면 저장된 연락처·이메일이 지워집니다.</p><p role="alert" data-counselor-modal-message class="hintline">'+esc(message)+'</p><div class="counselor-modal-actions"><button class="btn" '+off+'>저장</button> <button class="btn ghost" type="button" data-counselor-edit-cancel '+off+'>취소</button></div></form>';
   }
   function rowStatusHtml(r){
     const lines=[];
@@ -187,7 +226,10 @@ export function createAdminCounselors({api,canUse,onIssued}){
     if(busy||pending||!bulk?.rows?.length||!data?.registrationAvailable||!canUse())return;
     recheck();const todo=bulk.rows.filter(ready);
     if(!todo.length){draw();return}
-    if(!window.confirm(todo.length+'명의 상담사 개인정보를 등록하고 계정을 발급합니다.\n\n한 명씩 차례로 처리하며, 결과가 불명확한 행이 생기면 즉시 중단하고 자동으로 다시 발급하지 않습니다. 임시 비밀번호는 발급 결과에 자동으로 표시되지 않고, 조회 버튼을 눌렀을 때만 표시됩니다.\n\n계속하시겠습니까?'))return;
+    const askRun=generation;
+    if(!await confirmModal({title:'상담사 일괄 등록',tone:'caution',confirmLabel:'계속',message:todo.length+'명의 상담사 개인정보를 등록하고 계정을 발급합니다.\n\n한 명씩 차례로 처리하며, 결과가 불명확한 행이 생기면 즉시 중단하고 자동으로 다시 발급하지 않습니다. 임시 비밀번호는 발급 결과에 자동으로 표시되지 않고, 조회 버튼을 눌렀을 때만 표시됩니다.\n\n계속하시겠습니까?'}))return;
+    // Anything may have changed while the modal was open (screen left, logout, another run): then nothing is issued.
+    if(!current(askRun)||busy||pending||!bulk?.rows?.length||!data?.registrationAvailable||!canUse())return;
     dropShown();const run=generation;busy=true;issued=null;message='일괄 발급 중입니다.';let created=0,stopped='';draw();
     try{
       for(const r of todo){
@@ -306,7 +348,7 @@ export function createAdminCounselors({api,canUse,onIssued}){
         const notice=count.assignedCount
           ? `해당 상담사에게 배정된 내담자가 ${count.assignedCount}명 있습니다.\n\n상담사 계정을 삭제하면 접근권한이 영구적으로 회수되며 기존 내담자 배정 및 상담·진단 이력은 유지됩니다. 삭제한 계정은 복구할 수 없으며 로그인 아이디도 재사용할 수 없습니다.\n\n업무 공백이 발생하지 않도록 내담자를 다른 상담사에게 재배정해 주세요. 자동으로 이관되지 않습니다.\n재배정 방법: 진단 결과 관리 목록의 '담당 상담사' 필터에서 이 상담사를 선택 → 내담자 상세에서 새 상담사를 고른 뒤 '상담사 저장'을 누릅니다.`
           : '현재 배정된 내담자가 없습니다.\n\n상담사 계정을 삭제하면 접근권한이 영구적으로 회수됩니다. 기존 이력은 유지되며 삭제한 계정은 복구할 수 없고 로그인 아이디도 재사용할 수 없습니다.';
-        if(!window.confirm(notice+'\n\n상담사 계정을 삭제하시겠습니까?'))return;
+        if(!await confirmModal({title:'상담사 계정 삭제',tone:'danger',confirmLabel:'삭제',message:notice+'\n\n상담사 계정을 삭제하시겠습니까?'})||!current(run))return;
       }
       const requestId=statusRetries.get(key)||crypto.randomUUID();
       statusRetries.set(key,requestId);
@@ -358,7 +400,9 @@ export function createAdminCounselors({api,canUse,onIssued}){
     const notice=resuming
       ? '이전 재발급 요청의 결과를 확인합니다. 같은 요청이 이미 처리됐다면 목록의 임시 비밀번호 조회 버튼으로 확인하세요.'
       : `${c.name} 상담사의 임시 비밀번호를 재발급합니다.\n\n현재 비밀번호와 기존 로그인 세션은 즉시 사용할 수 없게 되고, 새 임시 비밀번호는 발급 결과에 표시하지 않고 조회 버튼으로만 확인합니다. 상담사는 최초 로그인 때 비밀번호를 변경해야 합니다. 상담사 계정, 로그인 아이디, 내담자 배정과 이력은 유지됩니다.`;
-    if(!window.confirm(notice+'\n\n계속하시겠습니까?'))return;
+    const askRun=generation;
+    if(!await confirmModal({title:'임시 비밀번호 재발급',tone:'caution',confirmLabel:'계속',message:notice+'\n\n계속하시겠습니까?'}))return;
+    if(!current(askRun)||busy||pending||!canUse()||!data?.lifecycleAvailable||data.counselors.find(row=>row.id===id)?.status!=='active')return;
     const run=generation,requestId=reissueRetries.get(id)||crypto.randomUUID();
     reissueRetries.set(id,requestId);
     dropShown();busy=true;issued=null;message='임시 비밀번호를 재발급하고 있습니다.';draw();
@@ -408,22 +452,24 @@ export function createAdminCounselors({api,canUse,onIssued}){
     if(tabBtn){const next=tabBtn.dataset.counselorTab;if(!busy&&TABS.some(t=>t[0]===next)&&next!==tab){tab=next;dropShown();draw();host.querySelector('[data-counselor-tab="'+next+'"]')?.focus()}return}
     if(e.target.closest('[data-counselor-load]'))load();
     if(e.target.closest('[data-counselor-genid]')){form.loginId=generateLoginId();draw();return}
-    const startBtn=e.target.closest('[data-counselor-edit]');if(startBtn)startEdit(startBtn.dataset.id);
-    if(e.target.closest('[data-counselor-edit-cancel]')){editing=null;draw()}
+    const startBtn=e.target.closest('[data-counselor-edit]');if(startBtn){opener='[data-counselor-edit][data-id="'+startBtn.dataset.id+'"]';startEdit(startBtn.dataset.id)}
+    if(e.target.closest('[data-counselor-edit-cancel]'))dismiss('edit');
+    if(e.target.closest('[data-counselor-history-close]'))dismiss('history');
+    if(e.target.closest('[data-counselor-modal-close]')&&dlgKind)dismiss(dlgKind);
     if(e.target.closest('[data-bulk-run]'))void runBulk();
     if(e.target.closest('[data-bulk-reset]')&&!busy){stopReader();fileSeq++;bulk=null;draw()}
     if(e.target.closest('[data-bulk-cancel]')){stopReader();fileSeq++;bulk=null;draw()}
     if(e.target.closest('[data-left-ack]')&&left&&left.state!=='waiting'){left=null;pending=null;draw()}
     if(e.target.closest('[data-bulk-hide]')){results=[];draw()}
-    const show=e.target.closest('[data-temp-show]');if(show)void showPassword(show.dataset.id);
-    if(e.target.closest('[data-temp-hide]')){dropShown();message='임시 비밀번호를 숨겼습니다.';draw()}
-    if(e.target.closest('[data-temp-copy]')&&shown){const run=generation,seq=revealSeq,who=shown.name,text=shown.password;Promise.resolve().then(()=>navigator.clipboard.writeText(text)).then(()=>{if(seq===revealSeq&&current(run)){message=who+' 상담사의 임시 비밀번호를 복사했습니다.';const el=host?.querySelector('[role="status"]');if(el)el.textContent=message}},()=>{if(seq===revealSeq&&current(run)){message='복사하지 못했습니다. 직접 선택해 복사해 주세요.';const el=host?.querySelector('[role="status"]');if(el)el.textContent=message}})}
+    const show=e.target.closest('[data-temp-show]');if(show){opener='[data-temp-show][data-id="'+show.dataset.id+'"]';void showPassword(show.dataset.id)}
+    if(e.target.closest('[data-temp-hide]'))dismiss('password');
+    if(e.target.closest('[data-temp-copy]')&&shown){const run=generation,seq=revealSeq,who=shown.name,text=shown.password;Promise.resolve().then(()=>navigator.clipboard.writeText(text)).then(()=>{if(seq===revealSeq&&current(run)){message=who+' 상담사의 임시 비밀번호를 복사했습니다.';paintMessage()}},()=>{if(seq===revealSeq&&current(run)){message='복사하지 못했습니다. 직접 선택해 복사해 주세요.';paintMessage()}})}
     const regen=e.target.closest('[data-bulk-regen]');
     if(regen&&bulk?.rows){const r=bulk.rows.find(x=>x.id===regen.dataset.id);if(r&&r.state==='idle'&&!busy&&!pending){r.loginId=generateLoginId();r.error='';refreshBulk();const inp=host.querySelector('[data-bulk-field="loginId"][data-id="'+r.id+'"]');if(inp)inp.value=r.loginId}}
     if(e.target.closest('[data-counselor-hide]')){issued=null;draw()}
     const status=e.target.closest('[data-counselor-status]');if(status)void changeStatus(status.dataset.id,status.dataset.counselorStatus);
     const again=e.target.closest('[data-counselor-reissue]');if(again)void reissue(again.dataset.id);
-    const event=e.target.closest('[data-counselor-history]');if(event)void loadHistory(event.dataset.counselorHistory);
+    const event=e.target.closest('[data-counselor-history]');if(event){opener='[data-counselor-history="'+event.dataset.counselorHistory+'"]';void loadHistory(event.dataset.counselorHistory)}
   }
   function change(e){
     if(e.target.matches('[data-counselor-filter]')&&!busy){filter=e.target.value;void load();return}
@@ -441,8 +487,8 @@ export function createAdminCounselors({api,canUse,onIssued}){
     // preview rows and the edit form. If an issue request is still on its way, its form values go too and only its request id and login
     // id survive, so the result can be checked later without a second account (see sent/landed). The loaded list is kept as before.
     if(flight&&!flight.settled){left={requestId:flight.requestId,loginId:flight.loginId,state:'waiting'};pending=flight.requestId;form={name:'',loginId:'',phone:'',email:''}}
-    issued=null;results=[];bulk=null;editing=null;
-    if(host){host.removeEventListener('submit',submit);host.removeEventListener('input',input);host.removeEventListener('click',click);host.removeEventListener('change',change);host.innerHTML=''}host=null;busy=false}
+    issued=null;results=[];bulk=null;editing=null;history=null;
+    if(host){host.removeEventListener('submit',submit);host.removeEventListener('input',input);host.removeEventListener('click',click);host.removeEventListener('change',change);host.innerHTML=''}host=null;busy=false;closeDialog()}
   return {
     mount(el){if(!el||!canUse())return;host=el;host.addEventListener('submit',submit);host.addEventListener('input',input);host.addEventListener('click',click);host.addEventListener('change',change);draw()},
     // A real menu entry (not a re-render): loads the list once. load() already ignores the call while busy or not allowed, and a later unmount makes its answer stale.

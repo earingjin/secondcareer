@@ -63,7 +63,6 @@ body:has(#app > .admin-workspace) .nav-inner,
   background: var(--tint-coral);
   color: var(--coral-deep);
   font-weight: 800;
-  box-shadow: inset 3px 0 var(--coral);
 }
 
 .admin-menu-toggle { display: none; }
@@ -440,3 +439,32 @@ body:has(#app > .admin-workspace) .nav-inner,
   .admin-directory-filters label { max-width: none; }
   .admin-directory-editor { padding: 16px; }
 }
+.confirm-modal { box-sizing: border-box; width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 0; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); box-shadow: 0 12px 32px rgb(23 61 57 / 22%); }
+.confirm-modal::backdrop { background: rgb(23 47 44 / 42%); }
+.confirm-modal-box { padding: 22px 22px 18px; border-top: 5px solid var(--coral-deep); border-radius: 12px; }
+.confirm-modal[data-tone="caution"] .confirm-modal-box { border-top-color: #D9A93B; }
+.confirm-modal[data-tone="danger"] .confirm-modal-box { border-top-color: #B3261E; }
+.confirm-modal h2 { margin: 0 0 12px; font-size: 18px; word-break: keep-all; }
+.confirm-modal-body { margin: 0 0 18px; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.65; font-size: 15px; }
+.confirm-modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.confirm-modal-actions .btn { min-height: 40px; white-space: nowrap; }
+.confirm-modal[data-tone="danger"] .confirm-modal-ok { background: #B3261E; border-color: #B3261E; color: #fff; }
+.confirm-modal[data-tone="caution"] .confirm-modal-ok { background: #B07A00; border-color: #B07A00; color: #fff; }
+
+/* Counselor management detail dialogs (change history, basic-information edit, temporary password). */
+.counselor-modal { box-sizing: border-box; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 0; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); box-shadow: 0 12px 32px rgb(23 61 57 / 22%); }
+.counselor-modal::backdrop { background: rgb(23 47 44 / 42%); }
+.counselor-modal > section, .counselor-modal > form { margin: 0; padding: 22px 22px 18px; border-top: 5px solid var(--coral-deep); border-radius: 12px; }
+.counselor-modal h3 { margin: 0 0 12px; font-size: 18px; overflow-wrap: anywhere; }
+.counselor-modal p { overflow-wrap: anywhere; line-height: 1.6; }
+.counselor-modal code { overflow-wrap: anywhere; }
+.counselor-modal-scroll { max-height: min(50dvh, 420px); overflow: auto; margin-bottom: 14px; }
+.counselor-modal-fields { display: grid; grid-template-columns: 1fr; gap: 12px; margin-bottom: 8px; }
+.counselor-modal-fields .in { width: 100%; box-sizing: border-box; }
+.counselor-modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.counselor-modal-actions .btn { min-height: 40px; white-space: nowrap; }
+.counselor-modal [data-counselor-modal-message]:empty { display: none; }
+.counselor-modal-x { position: absolute; top: 10px; right: 10px; z-index: 1; width: 34px; height: 34px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font-size: 20px; line-height: 1; cursor: pointer; }
+.counselor-modal-x:hover:not(:disabled) { background: rgb(23 61 57 / 8%); }
+.counselor-modal-x:disabled { opacity: .45; cursor: not-allowed; }
+.counselor-modal h3 { padding-right: 40px; }

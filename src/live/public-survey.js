@@ -7,6 +7,7 @@ import {createMobileSurvey} from './mobile-survey.js';
 import {resolveConfig,requestTarget} from './config.js';
 import {esc,getPath,setPath} from './fields.js';
 import {toast} from '../browser/dom.js';
+import {confirmModal} from './confirm-modal.js';
 import {loginView} from './login-view.js';
 
 const linkId=new URLSearchParams(location.search).get('linkId');
@@ -74,7 +75,7 @@ window.publicStart=()=>{if(phase==='welcome'){phase='ready';render()}};
 window.publicShowReview=()=>{if(!submitting){const issue=survey.missing(S.user)[0];if(issue){mobile.goQ(issue.step,issue.code);toast('표시된 문항을 확인해 주세요');return}reviewOpen=true;render();window.scrollTo(0,0)}};
 window.publicReviewBack=()=>{if(submitting)return;reviewOpen=false;render();window.scrollTo(0,0)};
 window.mobilePreviousOrStep=()=>{if(submitting)return;if(mobile.active())mobile.previous();else mobile.goStep(4)};
-window.publicSubmitDirect=()=>{if(submitting)return;const issue=survey.missing(S.user)[0];if(issue){mobile.goQ(issue.step,issue.code);toast('표시된 문항을 확인해 주세요');return}if(window.confirm('제출 후에는 직접 수정할 수 없습니다. 제출하시겠습니까?'))survey.submitPre()};
+window.publicSubmitDirect=()=>{if(submitting)return;const issue=survey.missing(S.user)[0];if(issue){mobile.goQ(issue.step,issue.code);toast('표시된 문항을 확인해 주세요');return}void(async()=>{if(await confirmModal({title:'제출 확인',tone:'caution',confirmLabel:'제출',message:'제출 후에는 직접 수정할 수 없습니다. 제출하시겠습니까?'})&&!submitting&&!survey.missing(S.user).length)survey.submitPre()})()};
 window.publicRetry=()=>{if(submitting)return;if(phase==='error')void initialize();else if(phase==='ready')void flush().catch(()=>{})};
 window.fmtDate=view.fmtDate;window.fmtPhone=view.fmtPhone;
 for(const name of ['setF','setCareer','toggleChip','answer','setConsent','setBirth'])window[name]=(...args)=>{if(phase==='ready'&&!submitting&&(name==='setConsent'||agreed())){if(name==='setConsent'&&args[0]!=='동의'){clearTimeout(timer);dirty=false;pending=null;message='동의하지 않아 임시저장을 중단했습니다.'}return survey[name](...args)}};
