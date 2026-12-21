@@ -267,7 +267,7 @@ test('company operations isolates participants and ignores delayed, mismatched a
 test('admin registers first and subsequent masters with zero participants, edits the exact ID and toggles without changing existing screens',async({page})=>{
   const h=harness();h.state.tables.participants.length=0;const errors=[];page.on('pageerror',e=>errors.push(String(e)));
   const calls=await open(page,h);await login(page);await openCompanies(page);
-  await expect(sec(page).getByRole('heading',{name:'고객사 관리',exact:true})).toBeVisible();await expect(sec(page).locator('[data-company-list]')).toBeVisible();expect(companyCalls(calls).length).toBeGreaterThan(0);
+  await expect(sec(page).getByRole('heading',{name:'고객사·프로젝트 관리',exact:true})).toBeVisible();await expect(sec(page).locator('[data-company-list]')).toBeVisible();expect(companyCalls(calls).length).toBeGreaterThan(0);
   await expect(sec(page).locator('[data-company-separation]')).toContainText('고객사로 자동 분류되지 않습니다.');
   await sec(page).getByRole('button',{name:'고객사 목록 조회'}).click();await expect(sec(page).locator('[data-company-list]')).toContainText('조건에 맞는 고객사가 없습니다');
   for(const name of ['합성 고객사 A','합성 고객사 B']){
@@ -358,4 +358,29 @@ test('company list, operations and settings fit desktop and mobile viewports',as
     await fits('company-settings');
     await sec(page).getByRole('button',{name:'고객사 목록으로'}).click();
   }
+});
+
+test('the project-management shortcut opens the right company detail at its project area and never shows another company\'s projects',async({page})=>{
+  const h=harness(),[a,b]=await seedAssignmentCompanies(h);
+  await open(page,h);await login(page);await openCompanies(page);
+  await expect(sec(page).locator('[data-company-intro]')).toHaveText('고객사별 기본 정보와 소속 프로젝트를 관리합니다.');
+  const shortcut=id=>sec(page).locator(`[data-company-id="${id}"]`).getByRole('button',{name:'프로젝트 관리',exact:true});
+  const projects=sec(page).locator('[data-project-host]');
+  await shortcut(a.id).click();
+  await expect(sec(page).getByRole('heading',{name:'고객사 설정',exact:true})).toBeVisible();
+  await expect(sec(page).locator('[data-company-target]')).toHaveText(a.name);
+  await expect(projects.getByRole('heading',{name:'프로젝트 관리',exact:true})).toBeInViewport();
+  await projects.getByRole('button',{name:'프로젝트 등록',exact:true}).click();
+  for(const [label,value] of [['프로젝트명','A 전용 프로젝트'],['사업 시작일','2026-11-01'],['사업 종료일','2027-01-31'],['PM 이름','프로젝트 PM'],['PM 이메일','pm@example.invalid'],['PM 연락처','010-0000-0000']])await projects.getByLabel(label,{exact:false}).fill(value);
+  await projects.getByLabel('프로젝트 유형').selectOption('outplacement');
+  await projects.getByRole('button',{name:'프로젝트 저장'}).click();
+  await expect(projects.locator('[data-project-message]')).toHaveText('프로젝트를 저장했습니다.');
+  await sec(page).getByRole('button',{name:'고객사 목록으로'}).click();
+  await shortcut(b.id).click();
+  await expect(sec(page).locator('[data-company-target]')).toHaveText(b.name);
+  await expect(projects).not.toContainText('A 전용 프로젝트');await expect(projects.getByRole('heading',{name:'프로젝트 관리',exact:true})).toBeInViewport();
+  // The existing settings entry still opens the same detail without moving to the project area.
+  await sec(page).getByRole('button',{name:'고객사 목록으로'}).click();
+  await sec(page).locator(`[data-company-id="${a.id}"]`).getByRole('button',{name:'고객사 설정'}).click();
+  await expect(sec(page).locator('[data-company-target]')).toHaveText(a.name);await expect(projects).toContainText('A 전용 프로젝트');
 });

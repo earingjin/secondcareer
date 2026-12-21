@@ -39,7 +39,7 @@ async function issue(page,email='synthetic@example.invalid'){
 
 test('admin issues managers once, manages status/access and erases issued secrets on customer/page/logout changes',async({page})=>{
   const browserLogs=[];page.on('console',message=>browserLogs.push(message.text()));page.on('pageerror',error=>browserLogs.push(error.message));
-  const {h,c,b}=await setup(page);await login(page);await page.getByRole('link',{name:'고객사 관리',exact:true}).click();await page.getByRole('button',{name:'고객사 목록 조회',exact:true}).click();await detail(page,c.id);
+  const {h,c,b}=await setup(page);await login(page);await page.getByRole('link',{name:'고객사·프로젝트 관리',exact:true}).click();await page.getByRole('button',{name:'고객사 목록 조회',exact:true}).click();await detail(page,c.id);
   const secret=await issue(page),issued=h.state.tables.company_manager_accounts[0];
   await issueSection(page).click();await expect(page.getByLabel('발급 임시 비밀번호')).toHaveValue(secret);
   await expect(page.locator('[data-manager-issued]')).toContainText('최초 안내문');await expect(page.locator('[data-manager-issued]')).toContainText('entry=company-manager');
@@ -63,7 +63,7 @@ test('admin issues managers once, manages status/access and erases issued secret
   await detail(page,c.id);await page.getByRole('button',{name:'담당자 목록 조회'}).click();await expect(host.locator('tbody tr')).toHaveCount(1);const secondSecret=await issue(page,'second@example.invalid');
   await page.getByRole('link',{name:'운영 대시보드',exact:true}).click();
   expect(await page.content()).not.toContain(secondSecret);
-  await page.getByRole('link',{name:'고객사 관리',exact:true}).click();
+  await page.getByRole('link',{name:'고객사·프로젝트 관리',exact:true}).click();
   await expect(page.getByLabel('발급 임시 비밀번호')).toHaveCount(0);
   const thirdSecret=await issue(page,'third@example.invalid');
   await page.getByRole('button',{name:'로그아웃',exact:true}).click();await expect(page.locator('#lg-id')).toBeVisible();expect(await page.content()).not.toContain(thirdSecret);
@@ -82,7 +82,7 @@ test('company manager uses existing login/session contract, changes temporary pa
 });
 
 test('issuance DB failures and duplicate requests never show success or repeat a secret',async({page})=>{
-  const {h,c}=await setup(page);await login(page);await page.getByRole('link',{name:'고객사 관리',exact:true}).click();await page.getByRole('button',{name:'고객사 목록 조회',exact:true}).click();await detail(page,c.id);
+  const {h,c}=await setup(page);await login(page);await page.getByRole('link',{name:'고객사·프로젝트 관리',exact:true}).click();await page.getByRole('button',{name:'고객사 목록 조회',exact:true}).click();await detail(page,c.id);
   h.state.failManagerComplete=true;await issueSection(page).click();
   for(const [label,value] of [['담당자 이름','합성 담당자'],['담당자 이메일','failure@example.invalid'],['담당자 연락처','01000000000']])await page.getByLabel(label,{exact:true}).fill(value);
   await page.getByRole('button',{name:'담당자 계정 발급',exact:true}).click();await expect(page.getByLabel('발급 임시 비밀번호')).toHaveCount(0);await expect(page.locator('[data-company-manager-host] [role="status"]')).not.toHaveText('처리 중입니다.');
@@ -93,7 +93,7 @@ test('6-C6 account deletion: hidden until the DB change exists, shows the impact
   const {h,c,b}=await setup(page);
   const r=await h.call(h.managers.handleAdminCompanyManagers,ids.admin,{name:'삭제 대상',email:'delete-me@example.invalid',phone:'01000000000',requestId:randomUUID()},'POST','https://fixture.invalid/?companyId='+c.id);
   const account=h.state.tables.company_manager_accounts.find(a=>a.user_id===r.data.managerId)||h.state.tables.company_manager_accounts[0];
-  await login(page);await page.getByRole('link',{name:'고객사 관리',exact:true}).click();await page.getByRole('button',{name:'고객사 목록 조회',exact:true}).click();await detail(page,c.id);
+  await login(page);await page.getByRole('link',{name:'고객사·프로젝트 관리',exact:true}).click();await page.getByRole('button',{name:'고객사 목록 조회',exact:true}).click();await detail(page,c.id);
   const host=page.locator('[data-company-manager-host]');
   await host.getByRole('button',{name:'담당자 목록 조회'}).click();
   await expect(host.locator('tbody')).toContainText('delete-me@example.invalid');
@@ -132,7 +132,7 @@ test('6-C6 account deletion: hidden until the DB change exists, shows the impact
 test('company-manager hold hides the admin controls and blocks the direct login entry',async({page})=>{
   const {h,c,calls}=await setup(page,{enabled:false,realLogin:true});
   await login(page);
-  await page.getByRole('link',{name:'고객사 관리',exact:true}).click();
+  await page.getByRole('link',{name:'고객사·프로젝트 관리',exact:true}).click();
   await page.getByRole('button',{name:'고객사 목록 조회',exact:true}).click();
   await detail(page,c.id);
   await expect(page.getByRole('group',{name:'담당 PM 정보'})).toBeVisible();
@@ -162,7 +162,7 @@ test('company-manager hold hides the admin controls and blocks the direct login 
 test('an older account response without the flag stays closed and never probes manager APIs',async({page})=>{
   const {c,calls}=await setup(page,{withoutCapability:true});
   await login(page);
-  await page.getByRole('link',{name:'고객사 관리',exact:true}).click();
+  await page.getByRole('link',{name:'고객사·프로젝트 관리',exact:true}).click();
   await page.getByRole('button',{name:'고객사 목록 조회',exact:true}).click();
   await detail(page,c.id);
   await expect(page.locator('[data-company-manager-host]')).toHaveCount(0);
@@ -172,7 +172,7 @@ test('an older account response without the flag stays closed and never probes m
 test('a server refusal closes an already-open manager section for the session',async({page})=>{
   const {h,c,b,calls}=await setup(page);
   await login(page);
-  await page.getByRole('link',{name:'고객사 관리',exact:true}).click();
+  await page.getByRole('link',{name:'고객사·프로젝트 관리',exact:true}).click();
   await page.getByRole('button',{name:'고객사 목록 조회',exact:true}).click();
   await detail(page,c.id);
   const host=page.locator('[data-company-manager-host]');

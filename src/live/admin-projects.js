@@ -45,7 +45,7 @@ export function createAdminProjects({api,canUse}){
     ].join('')).join('');
     const lastPage=Math.max(1,Math.ceil((s.data?.total??0)/s.query.pageSize));
     host.innerHTML=[
-      '<h3>프로젝트 관리</h3>',
+      '<h3 tabindex="-1">프로젝트 관리</h3><p class="hintline">이 고객사에 소속된 프로젝트를 등록하고 관리합니다.</p>',
       company.status==='inactive'?'<p class="hintline">비활성 고객사는 프로젝트를 새로 등록하거나 재활성화할 수 없습니다.</p>':'',
       '<p role="status" data-project-message>',esc(s.working?'처리 중입니다.':s.message),'</p>',
       s.form?[
