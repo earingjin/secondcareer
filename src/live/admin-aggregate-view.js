@@ -226,7 +226,7 @@ export function breakdownLabel(row){
 
 // Use the server's r1 figures for both formats. Normalize only the length of bars, with
 // a single scale per breakdown, even when its chart spans multiple pages.
-function breakdownCharts(rows,kind,title){
+function breakdownChartList(rows,kind,title){
   const {scoreMax,rateMax}=rows.reduce((scales,row)=>{
     const r=row.analyses.r1;
     if(r){scales.scoreMax=Math.max(scales.scoreMax,r.totalMax);scales.rateMax=Math.max(scales.rateMax,Math.abs(r.total.rate))}
@@ -262,28 +262,35 @@ function breakdownCharts(rows,kind,title){
       ${items}
     </svg></div>`);
   }
-  return charts.join('');
+  return charts;
 }
+const breakdownCharts=(rows,kind,title)=>breakdownChartList(rows,kind,title).join('');
+const CHART_ROWS=5;
 
 // 6-A and 6-D1-3: print/PPT reuse the same breakdown chart and summary markup as
 // the screen. The screen can additionally open one group's or period's nine analyses.
-export function breakdownSummary(title,rows,kind,{axis,detail}={}){
+export function breakdownSummary(title,rows,kind,{axis,detail,print}={}){
   if(!Array.isArray(rows))return '';
   if(!rows.length)return `<h3>${title}</h3><p>자료 없음</p>`;
   const axisName=comparisonAxes.find(([key])=>key===axis)?.[1];
   const chartTitle=axisName?axisName+' 비교':title;
-  const chart=breakdownCharts(rows,kind,chartTitle);
-  const table=`<table class="t" ${detail===undefined?'data-aggp-summary-table':'data-analysis-summary-table'}="${kind}"><thead><tr><th>대상</th><th>분석 대상</th><th>기준 인원 (8번 유효 사전진단 / 사전·사후 대응 / 만족도)</th><th>사전 합계</th><th>사후 합계</th><th>변화율</th></tr></thead><tbody>${rows.map((row,i)=>{
+  const table=rows=>`<table class="t" ${detail===undefined?'data-aggp-summary-table':'data-analysis-summary-table'}="${kind}"><thead><tr><th>대상</th><th>분석 대상</th><th>기준 인원 (8번 유효 사전진단 / 사전·사후 대응 / 만족도)</th><th>사전 합계</th><th>사후 합계</th><th>변화율</th></tr></thead><tbody>${rows.map((row,i)=>{
     const t=row.analyses.r1?.total,label=esc(breakdownLabel(row)),key=`${kind}:${i}`;
     const heading=detail===undefined?label:`<button type="button" class="btn ghost sm" data-analysis-detail="${key}" aria-pressed="${detail===key}">${label}</button>`;
     return `<tr><td>${heading}</td><td>${row.targetCount}명</td><td>${row.prePopulation.n} / ${row.population.n} / ${row.population.satN}명</td>${t?`<td>${t.pre}</td><td>${t.post}</td><td>${t.rate}%</td>`:`<td colspan="3">${row.status==='no_data'?'자료 없음':'대응 자료 없음'}</td>`}</tr>`;
   }).join('')}</tbody></table>`;
-  return `<h3>${title}</h3>${axisName?`<p class="hintline">비교 기준 · ${esc(axisName)}</p>`:''}${legend2('사전 평균','사후 평균')}${chart}${detail===undefined?table:`<div class="scroll">${table}</div>`}`;
+  // Print/PPT only (detail===undefined, more than one chart): each chart is followed by the table rows it draws, one content group per chart.
+  if(print&&rows.length>CHART_ROWS){
+    const charts=breakdownChartList(rows,kind,chartTitle);
+    return `<h3>${title}</h3>${axisName?`<p class="hintline">비교 기준 · ${esc(axisName)}</p>`:''}${charts.map((chart,i)=>`<div class="aggp-group">${legend2('사전 평균','사후 평균')}${chart}${table(rows.slice(i*CHART_ROWS,(i+1)*CHART_ROWS),i*CHART_ROWS)}</div>`).join('')}`;
+  }
+  const chart=breakdownCharts(rows,kind,chartTitle);
+  return `<h3>${title}</h3>${axisName?`<p class="hintline">비교 기준 · ${esc(axisName)}</p>`:''}${legend2('사전 평균','사후 평균')}${chart}${detail===undefined?table(rows,0):`<div class="scroll">${table(rows,0)}</div>`}`;
 }
 function summaryView(data){
   const groups=data.comparison?.groups,buckets=data.trend?.buckets;
   if(!Array.isArray(groups)&&!Array.isArray(buckets))return '';
-  return `<div class="aggp-summary" data-aggp-summary><h2>집단 비교·기간별 추이 요약</h2>${breakdownSummary('집단 비교',groups,'comparison',{axis:data.comparison?.axis})}${trendOverlap(data.trend)}${breakdownSummary(trendTitle(data.trend),buckets,'trend')}</div>`;
+  return `<div class="aggp-summary" data-aggp-summary><h2>집단 비교·기간별 추이 요약</h2>${breakdownSummary('집단 비교',groups,'comparison',{axis:data.comparison?.axis,print:true})}${trendOverlap(data.trend)}${breakdownSummary(trendTitle(data.trend),buckets,'trend',{print:true})}</div>`;
 }
 export function adminAggregatePrintView(data,{organizationName=''}={}){
   const p=data.population,org=typeof organizationName==='string'&&organizationName.trim()?esc(organizationName.trim()):'관리자 계정의 소속 조직 (조직명 정보 없음)';

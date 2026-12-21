@@ -138,7 +138,18 @@ function placeTable(table,rootLeft,state,newSlide,stats){
   }
 }
 
-function groupSlides(units,title,stats){
+// Content groups: the print CSS keeps a title, its table, chart and legend together with break-after:avoid (the PDF reads it from the same
+// stylesheet). A run of units chained that way moves to the next slide as a whole when it does not fit the rest of this one; a group taller
+// than a slide is placed unit by unit as before. The "aggp-group" wrapper (print-only summary chunks) is transparent for the layout.
+const flatten=units=>units.flatMap(u=>u.classList?.contains('aggp-group')?[...u.children]:[u]);
+function bundleEnd(units,i){
+  let j=i;
+  while(j<units.length-1&&getComputedStyle(units[j]).breakAfter==='avoid')j++;
+  return j;
+}
+
+function groupSlides(allUnits,title,stats){
+  const units=flatten(allUnits);
   const slides=[];
   const state={current:null,gap:0};
   const newSlide=cont=>{
@@ -147,12 +158,17 @@ function groupSlides(units,title,stats){
     slides.push(s);state.current=s;return s;
   };
   newSlide(false);
-  let prevBottom=null;
-  for(const unit of units){
+  let prevBottom=null,bundleLast=-1;
+  for(const [index,unit] of units.entries()){
     const r=unit.getBoundingClientRect(),cs=getComputedStyle(unit);
     if(!visible(unit,cs)||(!r.width&&!r.height))continue;
     state.gap=prevBottom===null?0:Math.max(0,Math.min(GAP_MAX,r.top-prevBottom));
     prevBottom=r.bottom;
+    if(index>bundleLast){
+      bundleLast=bundleEnd(units,index);
+      const cur=state.current,y0=cur.cursor+(cur.hasContent?state.gap:0),h=units[bundleLast].getBoundingClientRect().bottom-r.top;
+      if(bundleLast>index&&cur.hasContent&&y0+h>PAGE_PX&&h<=PAGE_PX-CONT_PX){newSlide(true);state.gap=0}
+    }
     const table=unit.tagName==='TABLE'?unit:unit.matches('.scroll')&&unit.children.length===1&&unit.firstElementChild.tagName==='TABLE'?unit.firstElementChild:null;
     const rootRect=unit.closest('.aggp').getBoundingClientRect();
     if(table){placeTable(table,rootRect.left,state,newSlide,stats);continue}

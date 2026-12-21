@@ -53,3 +53,38 @@
 .aggp .tiles{grid-template-columns:repeat(4,1fr)}
 .aggp .hintline{font-size:11px}
 #admin-aggregate-ppt{position:fixed;left:-20000px;top:0;width:1062px;pointer-events:none}
+
+/* 출력 레이아웃: 제목·표·차트·범례를 콘텐츠 그룹으로 묶는다. PDF 는 이 규칙으로, PPT(report-pptx.js)는 같은 break-after 값을 읽어
+   같은 그룹을 한 슬라이드에 둔다. 분석 안의 요소는 기본으로 다음 요소와 같은 쪽에 두고(break-after:avoid), 그룹 끝(다음 제목 앞,
+   요약 카드 뒤, 마지막 요소)에서만 쪽을 나눈다. 그룹이 한 쪽보다 크면 브라우저가 가장 가까운 그룹 끝에서 나눈다. */
+.aggp-sec>*,.aggp-group>*,.aggp-summary>*{break-after:avoid}
+.aggp-summary>table,.aggp-summary>:last-child,.aggp-sec>:last-child,.aggp-group>:last-child,.aggp-sec>:not(.aggp-h,.rbase):has(+ :is(.qbar,h3.st)){break-after:auto}
+.aggp-sec>.tiles:not(:has(+ :is(.hintline,.hbrow))),.aggp-sec>:is(.sidechart,.sat2):has(+ :is(.sat2,.sidechart)){break-after:auto}
+.aggp-group{break-inside:avoid}
+.aggp .tiles,.aggp .sidechart,.aggp .sat2,.aggp .hbrow{break-inside:avoid}
+/* 여백·차트 크기: 쪽(약 733px 높이)에 표와 차트가 함께 들어가도록 줄인다. 차트는 비율을 유지한 채 높이만 제한한다. */
+.aggp-head{padding-bottom:3mm;margin-bottom:3mm}
+.aggp-head h1{margin-bottom:6px}
+.aggp-h{margin-bottom:4px}
+.aggp .rbase{margin-bottom:6px}
+.aggp .tiles{gap:10px;margin-bottom:10px}
+.aggp .tile{padding:10px 16px;border-radius:14px}
+.aggp .tile b{font-size:26px}
+.aggp .legend{margin:4px 0 2px}
+.aggp .sidechart{margin-top:8px;gap:16px}
+.aggp .sat2{gap:16px}
+.aggp .pie{width:130px;margin:6px auto 2px}
+.aggp .pie-lab{margin-bottom:8px}
+.aggp .hbrow{margin-bottom:5px}
+.aggp .qbar{padding:7px 14px}
+.aggp h3.st{margin:10px 0 4px}
+.aggp-sec>svg{max-height:270px;width:auto;max-width:100%;margin-inline:auto}
+.aggp-sec[data-aggp="r1"]>svg{max-height:380px;width:auto;max-width:100%;margin-inline:auto}
+.aggp .sidechart svg{max-height:290px}
+.aggp .scroll>div svg{max-height:340px;width:auto;max-width:100%;margin-inline:auto}
+/* 비교·기간별 추이 요약: 차트(최대 5행)와 같은 행의 표를 한 그룹으로 출력한다. */
+.aggp-summary h3{margin:10px 0 4px}
+.aggp-summary .admin-breakdown-chart>svg{max-height:340px;margin-inline:auto}
+.aggp-sec[data-aggp="r4"]>svg{max-height:230px}
+.aggp-group+.aggp-group{margin-top:8px}
+.aggp-summary>.aggp-group{break-after:auto}
