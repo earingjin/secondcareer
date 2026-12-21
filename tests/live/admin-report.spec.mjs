@@ -349,7 +349,7 @@ test.describe('admin report screen',()=>{
 
   test('company operations opens the existing printable reports and returns to the selected company',async({page})=>{
     const h=seedCompanies(seed()),calls=await open(page,h);await login(page);
-    await page.getByRole('link',{name:'고객사·프로젝트 관리',exact:true}).click();
+    await page.getByRole('link',{name:'고객사 관리',exact:true}).click();
     await page.locator(`[data-company-id="${COMPANY_A}"]`).getByRole('button',{name:'가 기업',exact:true}).click();
     await page.locator('[data-company-dashboard-tab="operations"]').click();
     const companyRow=page.locator('section[aria-live="polite"] [data-dir-participant]').filter({hasText:'보고서대상'});
@@ -367,7 +367,7 @@ test.describe('admin report screen',()=>{
 
   test('failed company report leaves the selected company and no previous report visible',async({page})=>{
     const h=seedCompanies(seed());await open(page,h,{reportStatus:503});await login(page);
-    await page.getByRole('link',{name:'고객사·프로젝트 관리',exact:true}).click();
+    await page.getByRole('link',{name:'고객사 관리',exact:true}).click();
     await page.locator(`[data-company-id="${COMPANY_A}"]`).getByRole('button',{name:'가 기업',exact:true}).click();
     await page.locator('[data-company-dashboard-tab="operations"]').click();
     await selectResult(page.locator('section[aria-live="polite"] [data-dir-participant]').filter({hasText:'보고서대상'}),'상담사용 세컨플래닝 프로파일');

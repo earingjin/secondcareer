@@ -3,7 +3,7 @@ import {confirmImpact} from './impact-confirm.js';
 import {PROJECT_TYPES,PROJECT_FIELDS as FIELDS,projectTypeOptions} from './admin-projects.js';
 
 // 관리자 '프로젝트 관리' 메뉴: 고객사와 무관하게 프로젝트를 먼저 등록·관리한다.
-// 새로 등록한 프로젝트는 고객사 미배정이며, 고객사 배정은 '고객사·프로젝트 관리'에서 고객사가 가져오는 방식으로만 한다.
+// 새로 등록한 프로젝트는 고객사 미배정이며, 고객사 배정은 '고객사 관리'에서 고객사가 가져오는 방식으로만 한다.
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const SCOPES=[['all','전체'],['unassigned','고객사 미배정'],['assigned','고객사 배정 완료']];
 const STATUSES=[['all','전체'],['active','활성'],['inactive','비활성']];
@@ -33,7 +33,7 @@ export function createAdminProjectCenter({api,canUse}){
     const lastPage=Math.max(1,Math.ceil((s.data?.total??0)/s.query.pageSize));
     host.innerHTML=[
       '<h2 tabindex="-1">프로젝트 관리</h2>',
-      '<p class="hintline">프로젝트를 고객사와 별도로 먼저 등록하고 관리합니다. 고객사는 \'고객사·프로젝트 관리\'에서 미배정 프로젝트를 가져와 한 번만 배정하며, 배정 후에는 변경할 수 없습니다. 미배정 프로젝트는 진단 링크·참여자 배정·통계 분석 대상이 아닙니다.</p>',
+      '<p class="hintline">프로젝트를 고객사와 별도로 먼저 등록하고 관리합니다. 고객사는 \'고객사 관리\'에서 미배정 프로젝트를 가져와 한 번만 배정하며, 배정 후에는 변경할 수 없습니다. 미배정 프로젝트는 진단 링크·참여자 배정·통계 분석 대상이 아닙니다.</p>',
       '<p role="status" data-pc-message>',esc(s.working?'처리 중입니다.':s.message),'</p>',
       s.form?[
         '<button class="btn ghost" type="button" data-pc-action="close" ',off,'>프로젝트 목록으로</button>',

@@ -82,7 +82,7 @@ const companyTabs=[['progress','진단 진행 현황'],['operations','진단 결
 let adminScope='organization',adminMenu='admin-dashboard';
 const adminMenuGroups=[
   ['운영 업무',[
-    ['admin-dashboard','운영 대시보드'],['admin-directory','진단 결과 관리'],['admin-projects','프로젝트 관리'],['admin-companies','고객사·프로젝트 관리'],
+    ['admin-dashboard','운영 대시보드'],['admin-directory','진단 결과 관리'],['admin-projects','프로젝트 관리'],['admin-companies','고객사 관리'],
     ['admin-counselors','상담사 관리'],['admin-assessment-url','진단 링크 관리']
   ]],
   ['통계 및 분석',[

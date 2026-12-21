@@ -71,7 +71,7 @@ const proj=(n,i)=>({project_type:'reemployment',name:n,start_date:'2027-01-01',e
 
 test('menu order, optional first project and continue-registering',async({page})=>{
   const h=harness();await open(page,h);await login(page);
-  await expect(page.getByRole('navigation',{name:'운영 업무'}).getByRole('link')).toHaveText(['운영 대시보드','진단 결과 관리','프로젝트 관리','고객사·프로젝트 관리','상담사 관리','진단 링크 관리']);
+  await expect(page.getByRole('navigation',{name:'운영 업무'}).getByRole('link')).toHaveText(['운영 대시보드','진단 결과 관리','프로젝트 관리','고객사 관리','상담사 관리','진단 링크 관리']);
   // company without a first project
   await page.locator('.admin-sidebar a[href="#admin-companies"]').click();
   const cs=page.locator('#admin-companies');

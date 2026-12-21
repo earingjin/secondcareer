@@ -275,7 +275,7 @@ test.describe('admin screen',()=>{
   test('dashboard uses the verified directory once, deduplicates work and opens the selected row',async({page})=>{
     const calls=await open(page,dashboardFixture());await login(page,'admin01',null);
     await expect(dashboard(page)).toBeVisible();
-    await expect(page.getByRole('navigation',{name:'운영 업무'}).getByRole('link')).toHaveText(['운영 대시보드','진단 결과 관리','프로젝트 관리','고객사·프로젝트 관리','상담사 관리','진단 링크 관리']);
+    await expect(page.getByRole('navigation',{name:'운영 업무'}).getByRole('link')).toHaveText(['운영 대시보드','진단 결과 관리','프로젝트 관리','고객사 관리','상담사 관리','진단 링크 관리']);
     await expect(page.getByRole('navigation',{name:'통계 및 분석'}).getByRole('link')).toHaveText(['진단 진행 현황','통합 분석보고서']);
     for(const [key,value] of [['participants','5'],['submitted','3'],['unclassified','3'],['unassigned','2']]){
       await expect(dashboardKpi(page,key)).toHaveText(value);

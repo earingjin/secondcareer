@@ -22,7 +22,7 @@ export function createAdminCompanies({api,canUse,onOpenDashboard}){
     managers.unmount();
     const s=state,off=s.working?'disabled':'',showManagers=canManageCompanyManagers();
     const fields=group=>group.map(([key,label,type,max])=>`<div class="field"><label for="company-${key}">${label} *</label><input class="in" id="company-${key}" data-company-field="${key}" type="${type}" ${max?`maxlength="${max}"`:''} required value="${esc(s.form[key])}" ${off}></div>`).join('');
-    container.innerHTML=`<h2 tabindex="-1">${s.detail?'고객사 설정':'고객사·프로젝트 관리'}</h2>
+    container.innerHTML=`<h2 tabindex="-1">${s.detail?'고객사 설정':'고객사 관리'}</h2>
       <p class="hintline" data-company-intro>고객사별 기본 정보와 소속 프로젝트를 관리합니다.</p>
       <div data-company-list-view ${s.form?'hidden':''}><p class="hintline" data-company-separation>고객사를 선택해 진단 현황을 보거나, 설정에서 사업 기간과 담당 PM 정보를 관리할 수 있습니다. 내담자가 입력한 기업명이 같아도 고객사로 자동 분류되지 않습니다.</p>
       <form data-company-search><div class="admin-form-toolbar"><label for="company-search">고객사명 검색 <input class="in" id="company-search" maxlength="200" value="${esc(s.search)}" ${off}></label><label for="company-status">운영 상태 <select class="in" id="company-status" ${off}>${[['all','전체'],['active','활성'],['inactive','비활성']].map(([v,l])=>`<option value="${v}" ${v===s.status?'selected':''}>${l}</option>`).join('')}</select></label><div class="acts"><button class="btn ghost" ${off}>고객사 목록 조회</button><button class="btn" type="button" data-company-action="new" ${off}>고객사 등록</button></div></div></form>
