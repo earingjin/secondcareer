@@ -2,7 +2,8 @@
 // module reads the very same DOM that adminAggregatePrintView() renders for printing (same server figures, same renderers, same
 // order) and turns what is drawn into PowerPoint objects. It never reads or recalculates data and shows nothing the print copy does not.
 //  - text, tables and simple bars/tiles/legends become editable PowerPoint text boxes, tables and shapes;
-//  - SVG charts become pictures (design reproduction first);
+//  - charts that carry their figures (data-ppt-chart, written by the aggregate view from the server response) become native PowerPoint
+//    charts whose data can be edited in PowerPoint; an SVG without figures would still become a picture;
 //  - the slide is the printed A4 landscape page (297x210 mm, 8 mm margins), so one DOM pixel is 1/96 inch on the slide.
 // PptxGenJS is loaded by the caller only when a download is requested (see app.js).
 const IN=1/96, PT=.75, MM=1/25.4;
@@ -55,13 +56,26 @@ const isInlineOnly=el=>[...el.children].every(c=>{
 });
 const hasText=el=>/\S/.test(el.textContent||'');
 
+// Native chart specs: the figures come from data-ppt-chart (server response); only the colours are read from what is drawn.
+function cssColor(el,value){const t=document.createElement('span');t.style.color=value;el.parentNode.appendChild(t);const c=colorOf(getComputedStyle(t).color);t.remove();return c&&c.hex}
+function chartSpecOf(svg){
+  let spec;try{spec=JSON.parse(svg.getAttribute('data-ppt-chart')||'null')}catch{spec=null}
+  if(!spec)return null;
+  if(spec.type==='bar')spec.colors=spec.series.map(se=>se.cls.map(c=>colorOf(getComputedStyle(svg.querySelector('rect.'+c)||svg).fill)?.hex||'8FA3A8'));
+  else if(spec.type==='pie'){const [track,fill]=[...svg.querySelectorAll('circle')].map(c=>colorOf(getComputedStyle(c).stroke)?.hex);spec.colors=[fill||'F0705A',track||'E3EAEC']}
+  else if(spec.type==='breakdown')spec.colors={pre:cssColor(svg,'var(--pre)'),post:cssColor(svg,'var(--post)'),up:cssColor(svg,'var(--mint-deep)'),down:cssColor(svg,'var(--coral-deep)')};
+  else return null;
+  return spec;
+}
+
 // Everything is collected as plain commands first (geometry from the DOM), pictures are rendered afterwards, then PptxGenJS is driven.
 function collect(el,ctx,out,stats){
   const cs=getComputedStyle(el);if(!visible(el,cs))return;
   const r=el.getBoundingClientRect();
   const at=rect=>({x:(rect.left-ctx.left)*IN+MARGIN,y:(rect.top-ctx.top+ctx.y)*IN+MARGIN,w:rect.width*IN,h:rect.height*IN});
   const tag=el.tagName.toLowerCase();
-  if(tag==='svg'){if(r.width&&r.height){out.push({type:'svg',el,...at(r),alt:el.getAttribute('aria-label')||'차트'});stats.images++}return}
+  if(tag==='svg'){if(r.width&&r.height){const alt=el.getAttribute('aria-label')||'차트',spec=chartSpecOf(el);
+    if(spec){out.push({type:'chart',spec,...at(r),alt});stats.charts++}else{out.push({type:'svg',el,...at(r),alt});stats.images++}}return}
   if(tag==='table'){tableCmds(el,ctx,out,stats,[...el.rows]);return}
   if(!r.width&&!r.height&&!el.children.length)return;
   const fill=fillOf(cs),radius=Math.min(num(cs.borderTopLeftRadius),r.height/2,r.width/2);
@@ -182,7 +196,7 @@ function groupSlides(allUnits,title,stats){
 }
 
 export function planReport(root){
-  const stats={oversize:0,images:0,texts:0,tables:0};
+  const stats={oversize:0,images:0,charts:0,texts:0,tables:0};
   const head=root.querySelector(':scope > .aggp-head');
   const sections=[...root.querySelectorAll(':scope > .aggp-sec')],summary=root.querySelector(':scope > .aggp-summary');
   const groups=sections.map((sec,i)=>({title:sec.querySelector('.aggp-h')?.textContent.trim()||'',units:[...(i===0&&head?[head]:[]),...sec.children]}));
@@ -203,6 +217,27 @@ async function svgToPng(svg,w,h){
   return canvas.toDataURL('image/png').replace(/^data:/,'');
 }
 
+const AX={fontFace:'Malgun Gothic',color:'5D7074',size:8};
+const barBase=(c,extra)=>({x:c.x,y:c.y,w:c.w,h:c.h,showLegend:false,showTitle:false,catAxisLabelFontFace:AX.fontFace,valAxisLabelFontFace:AX.fontFace,catAxisLabelFontSize:AX.size,valAxisLabelFontSize:AX.size,catAxisLabelColor:AX.color,valAxisLabelColor:AX.color,dataLabelFontFace:AX.fontFace,dataLabelFontSize:AX.size,dataLabelColor:'2B3A3D',valAxisLabelFormatCode:'General',dataLabelFormatCode:'General',valGridLine:{color:'E3EAEC',size:.5},catGridLine:{style:'none'},...extra});
+// One native chart per drawn chart: same series, categories and numbers as the figures above, editable through PowerPoint's "Edit Data".
+function addNativeChart(pptx,slide,c){
+  const {spec}=c,T=pptx.charts;
+  if(spec.type==='bar'){
+    const data=spec.series.map((se,i)=>({name:spec.names[i]||'계열 '+(i+1),labels:spec.labels,values:se.vals}));
+    const single=data.length===1,pts=spec.colors[0],colors=single&&new Set(pts).size>1?pts:spec.colors.map(a=>a[0]);
+    slide.addChart(T.BAR,data,barBase(c,{barDir:'col',barGrouping:'clustered',barGapWidthPct:60,chartColors:colors,showValue:true,dataLabelPosition:'outEnd',valAxisMinVal:0,valAxisMaxVal:spec.max,valAxisMajorUnit:spec.step}));
+  }else if(spec.type==='pie'){
+    slide.addChart(T.PIE,[{name:spec.names[0],labels:spec.labels,values:spec.vals}],{x:c.x,y:c.y,w:c.w,h:c.h,chartColors:spec.colors,showLegend:false,showTitle:false,showLabel:false,showValue:false,showPercent:false,dataBorder:{pt:0,color:'FFFFFF'}});
+  }else if(spec.type==='breakdown'){
+    const rows=spec.rows,k=c.w/925,cut=700*k,labels=rows.map(r=>`${r.label} · 대상 ${r.target}명 · 대응 ${r.matched}명${r.pre==null?' · 사전·사후 대응 자료 없음':''}`);
+    const rateColors=rows.map(r=>(r.rate??0)<0?spec.colors.down:spec.colors.up);
+    slide.addChart(T.BAR,[{name:'사전 평균 합계',labels,values:rows.map(r=>r.pre??0)},{name:'사후 평균 합계',labels,values:rows.map(r=>r.post??0)}],
+      barBase({x:c.x,y:c.y,w:cut,h:c.h},{barDir:'bar',barGrouping:'clustered',barGapWidthPct:60,catAxisOrientation:'maxMin',chartColors:[spec.colors.pre,spec.colors.post],showValue:true,dataLabelPosition:'outEnd',valAxisMinVal:0,valAxisMaxVal:spec.scoreMax>1?spec.scoreMax:undefined,showTitle:true,title:spec.scoreMax>1?`사전·사후 평균 합계 (${spec.scoreMax}점)`:'사전·사후 평균 합계',titleFontSize:9,titleColor:AX.color,titleFontFace:AX.fontFace,layout:{x:.5,y:.14,w:.45,h:.78}}));
+    slide.addChart(T.BAR,[{name:'변화율(%)',labels,values:rows.map(r=>r.rate??0)}],
+      barBase({x:c.x+cut,y:c.y,w:c.w-cut,h:c.h},{barDir:'bar',barGrouping:'clustered',barGapWidthPct:120,catAxisOrientation:'maxMin',catAxisHidden:true,chartColors:rateColors,invertedColors:rateColors,showValue:true,dataLabelPosition:'outEnd',dataLabelFormatCode:'+0.0;-0.0;0.0',valAxisMinVal:-spec.rateMax,valAxisMaxVal:spec.rateMax,showTitle:true,title:'변화율 (%)',titleFontSize:9,titleColor:AX.color,titleFontFace:AX.fontFace,layout:{x:.08,y:.14,w:.84,h:.78}}));
+  }
+}
+
 export async function buildReportPptx(PptxGenJS,root,{title='세컨플래닝 통합 분석보고서'}={}){
   const {slides,stats}=planReport(root);
   // A block taller than one slide would be cut off: never hand out such a file as a normal result.
@@ -217,6 +252,7 @@ export async function buildReportPptx(PptxGenJS,root,{title='세컨플래닝 통
       if(c.type==='cont')slide.addText(c.text,{x:MARGIN,y:MARGIN,w:SLIDE_W-2*MARGIN,h:CONT_PX*IN,fontSize:12,bold:true,color:'5D7074',margin:0,valign:'middle'});
       else if(c.type==='box')slide.addShape(c.radius>0?pptx.ShapeType.roundRect:pptx.ShapeType.rect,{x:c.x,y:c.y,w:c.w,h:c.h,fill:c.fill?{color:c.fill.color,transparency:c.fill.transparency}:{type:'none'},line:c.line?{color:c.line.color,width:c.line.width}:{type:'none'},...(c.radius>0?{rectRadius:c.radius}:{})});
       else if(c.type==='text')slide.addText(c.runs,{x:c.x,y:c.y,w:c.w,h:c.h,margin:0,align:c.align,valign:c.valign,wrap:c.wrap,fit:'none',...(c.lineSpacing?{lineSpacing:c.lineSpacing}:{}),paraSpaceAfter:0,paraSpaceBefore:0});
+      else if(c.type==='chart')addNativeChart(pptx,slide,c);
       else if(c.type==='svg')slide.addImage({data:c.data,x:c.x,y:c.y,w:c.w,h:c.h,altText:c.alt});
       else if(c.type==='table')slide.addTable(c.rows,{x:c.x,y:c.y,w:c.w,colW:c.colW,rowH:c.rowH,autoPage:false,margin:0});
     }

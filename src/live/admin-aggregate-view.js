@@ -75,7 +75,9 @@ const legend2=(a,b)=>`<div class="legend"><span><i class="sw" style="background:
 const hbrow=(l,pct,v,cls)=>`<div class="hbrow ${cls||''}"><div class="hl">${l}</div><div class="hb"><span style="width:${Math.max(0,Math.min(100,pct))}%"></span></div><div class="hv">${v}</div></div>`;
 function gbars(o){
   const W=o.w||720,H=o.h||320,pl=34,pb=o.pb||56,pt=o.pt||34,pr=10,iw=W-pl-pr,ih=H-pt-pb,n=o.labels.length,gw=iw/n,ns=o.series.length,bw=Math.min(o.bw||36,(gw-18)/ns);
-  let s=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.label||'')}">`;
+  // data-ppt-chart: the figures the PPTX download turns into a native (editable) chart; invisible on screen and in print.
+  const spec={type:'bar',names:o.names||(ns===2?['사전','사후']:['응답']),labels:o.labels.map(l=>String(l).split('|').join(' ')),max:o.max,step:o.step,series:o.series.map(se=>({vals:se.vals,cls:o.labels.map((_,i)=>typeof se.cls==='function'?se.cls(i):se.cls)}))};
+  let s=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.label||'')}" data-ppt-chart="${esc(JSON.stringify(spec))}">`;
   for(let v=0;v<=o.max;v+=o.step){const y=pt+ih-v/o.max*ih;s+=`<line x1="${pl}" x2="${W-pr}" y1="${y}" y2="${y}" class="grid"/><text x="${pl-6}" y="${y+4}" class="axis" text-anchor="end">${v}</text>`}
   o.labels.forEach((lb,i)=>{
     const cx=pl+gw*i+gw/2,tw=ns*bw+(ns-1)*5;
@@ -96,7 +98,7 @@ export function r1View(d){
   const top=A.map(a=>({t:`${a.rate}% ${arrow(a.rate)}`,c:a.rate<0?'dn':'',r:a.rank<=3?ORD[a.rank-1]:''}));
   return `<div class="tiles" data-agg-kpis><div class="tile" data-agg-kpi="n"><span>사전·사후 참여자</span><b>${n}명</b></div><div class="tile c3" data-agg-kpi="pre-total"><span>사전 평균 합계 (${r.totalMax}점)</span><b>${r.total.pre}</b></div><div class="tile c2" data-agg-kpi="post-total"><span>사후 평균 합계 (${r.totalMax}점)</span><b>${r.total.post}</b></div><div class="tile c1" data-agg-kpi="rate"><span>전체 변화율</span><b>${r.total.rate}% ${arrow(r.total.rate)}</b></div></div>
   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">${legend2('사전_평균','사후_평균')}<span class="hintline">영역별 원점수(${r.areaMax}점 만점 기준) · 변화율 순위 TOP3 표시</span></div>
-  ${gbars({series:[{vals:A.map(a=>a.pre),cls:'rpre'},{vals:A.map(a=>a.post),cls:'rpost'}],labels:A.map(a=>a.name),max:r.areaMax,step:1,top,pt:50,h:350,label:'영역별 사전 사후 평균 원점수'})}
+  ${gbars({series:[{vals:A.map(a=>a.pre),cls:'rpre'},{vals:A.map(a=>a.post),cls:'rpost'}],labels:A.map(a=>a.name),names:['사전_평균','사후_평균'],max:r.areaMax,step:1,top,pt:50,h:350,label:'영역별 사전 사후 평균 원점수'})}
   <div class="scroll"><table class="t c" data-agg-areas><tr><th>구분</th>${A.map(a=>`<th>${esc(a.name)}</th>`).join('')}<th>합계</th></tr>
   <tr data-row="pre"><th>사전_평균</th>${A.map(a=>`<td>${a.pre}</td>`).join('')}<td>${r.total.pre}</td></tr>
   <tr data-row="post"><th>사후_평균</th>${A.map(a=>`<td>${a.post}</td>`).join('')}<td>${r.total.post}</td></tr>
@@ -117,7 +119,7 @@ export function r2View(d){
   ${row('pre','사전_평균점수',v=>v.toFixed(1),false)}${row('post','사후_평균점수',v=>v.toFixed(1),false)}${row('diff','변화 스코어(Point)',sgn,false)}${row('rate','변화율(%)',sgn,true)}</table></div>
   <p class="fnote">요인은 ${r.scaleMax}점 평균, 종합은 영역별 원점수(${r.areaMax}점 만점) 기준 · 노란색: 요인별 변화율 TOP5, 주황색: 영역 종합 변화율 TOP3</p>
   <div class="legend" style="margin-top:12px"><span><i class="sw" style="background:var(--ink-soft);opacity:.4"></i>사전_평균</span><span><i class="sw" style="background:linear-gradient(90deg,var(--a1),var(--a3),var(--a5))"></i>사후_평균 (영역별 색 구분)</span></div>
-  <div class="scroll"><div style="min-width:880px">${gbars({series:[{vals:F.map(f=>f.pre),cls:'rgray'},{vals:F.map(f=>f.post),cls:i=>'ra'+(F[i].area+1)}],labels:F.map(f=>f.name),max:r.scaleMax,step:1,top,box:F.map((f,i)=>f.rank<=5?i:-1).filter(i=>i>=0),w:1000,h:340,pt:40,bw:24,label:'요인별 사전 사후 평균'})}</div></div>
+  <div class="scroll"><div style="min-width:880px">${gbars({series:[{vals:F.map(f=>f.pre),cls:'rgray'},{vals:F.map(f=>f.post),cls:i=>'ra'+(F[i].area+1)}],labels:F.map(f=>f.name),names:['사전_평균','사후_평균'],max:r.scaleMax,step:1,top,box:F.map((f,i)=>f.rank<=5?i:-1).filter(i=>i>=0),w:1000,h:340,pt:40,bw:24,label:'요인별 사전 사후 평균'})}</div></div>
   <p class="hintline" data-agg-method>계산 기준: 요인은 진단 문항 1개이며 사전·사후 평균은 참여자 응답의 평균(소수 첫째 자리 반올림, ${r.scaleMax}점 척도), 종합은 영역 원점수 평균(${r.areaMax}점 만점)입니다. 변화 스코어는 사후 평균 − 사전 평균, 변화율은 (사후 − 사전) ÷ 사전 × 100(소수 첫째 자리)이며 반올림된 평균으로 계산합니다. 순위는 변화율이 높은 순이고 같으면 표의 앞쪽(요인·영역 순서)이 먼저입니다. 요인은 상위 5개, 영역 종합은 상위 3개를 강조합니다.</p>`;
 }
 
@@ -125,7 +127,7 @@ const SAT_Q1=['매우 만족','만족','보통','불만족','매우 불만족'],
 function satCard(key,title,q,labels){
   const C=2*Math.PI*30,f=Math.min(1,q.avg/SCALE_MAX);
   return `<div data-agg-sat="${key}"><div class="qbar">${title}</div>
-  <div class="pie"><svg viewBox="0 0 100 100" role="img" aria-label="종합평균 ${q.avg}점"><circle cx="50" cy="50" r="30" fill="none" style="stroke:var(--line);stroke-width:60"/><circle cx="50" cy="50" r="30" fill="none" style="stroke:var(--coral);stroke-width:60" stroke-dasharray="${C*f} ${C}" transform="rotate(-90 50 50)"/></svg></div><div class="pie-lab">종합평균 ${q.avg}점</div>
+  <div class="pie"><svg viewBox="0 0 100 100" role="img" aria-label="종합평균 ${q.avg}점" data-ppt-chart="${esc(JSON.stringify({type:'pie',names:['종합평균'],labels:['종합평균','만점 대비 나머지'],vals:[q.avg,Math.max(0,+(SCALE_MAX-q.avg).toFixed(2))]}))}"><circle cx="50" cy="50" r="30" fill="none" style="stroke:var(--line);stroke-width:60"/><circle cx="50" cy="50" r="30" fill="none" style="stroke:var(--coral);stroke-width:60" stroke-dasharray="${C*f} ${C}" transform="rotate(-90 50 50)"/></svg></div><div class="pie-lab">종합평균 ${q.avg}점</div>
   ${hbrow('Total , 전체 긍정 만족도',q.positive.pct,`<b>${q.positive.pct}%</b>${q.positive.count}명`,'tot')}${labels.map((l,i)=>hbrow(`Q${i+1}. ${l}`,q.distribution[i].pct,`<b>${q.distribution[i].pct}%</b>${q.distribution[i].count}명`)).join('')}</div>`;
 }
 export function r3View(d){
@@ -158,7 +160,7 @@ export function r6View(d){
   const r=d.analyses.r6,{q5,q6}=r,m5=mx([...q5.pre,...q5.post]),m6=mx([...q6.pre,...q6.post]),o5=q5.top.map(t=>t.index),o6=q6.top.map(t=>t.index);
   const t5=q5.options.map((o,i)=>o5.includes(i)?{t:'',r:`TOP ${o5.indexOf(i)+1}`}:null),t6=q6.options.map((o,i)=>o6.includes(i)?{t:'',r:`TOP ${o6.indexOf(i)+1}`}:null);
   return `<div class="qbar">Q 5.0 사전(컨설팅 기대), 사후(가장 도움이 된 부분)</div>
-  <div class="sidechart"><div style="padding-top:34px">${sideList(q5.options,q5.top,'명')}</div><div>${legend2('사전응답(기대)','사후응답(도움이 된 부분)')}${gbars({series:[{vals:q5.pre,cls:'rpre'},{vals:q5.post,cls:'rpost'}],labels:q5.labels,max:m5.max,step:m5.step,top:t5,pt:46,h:320,label:'컨설팅 기대와 도움이 된 부분'})}</div></div>
+  <div class="sidechart"><div style="padding-top:34px">${sideList(q5.options,q5.top,'명')}</div><div>${legend2('사전응답(기대)','사후응답(도움이 된 부분)')}${gbars({series:[{vals:q5.pre,cls:'rpre'},{vals:q5.post,cls:'rpost'}],labels:q5.labels,names:['사전응답(기대)','사후응답(도움이 된 부분)'],max:m5.max,step:m5.step,top:t5,pt:46,h:320,label:'컨설팅 기대와 도움이 된 부분'})}</div></div>
   <div class="sat2" style="margin-top:22px">${satCard('q5fit','Q 5.2 컨설팅 전 기대했던 부분의 충족도',r.fit,SAT_Q2)}<div></div></div>
   <div class="qbar" style="margin-top:26px">Q 6.0 사전(경력준비에 장애가 되는 요인), 사후(가장 크게 극복된 장애요인)</div>
   <div class="sidechart"><div style="padding-top:34px">${sideList(q6.options,q6.top,'건',' 극복')}</div><div>${legend2('사전응답','사후응답')}${gbars({series:[{vals:q6.pre,cls:'rpre'},{vals:q6.post,cls:'rpost'}],labels:q6.labels,max:m6.max,step:m6.step,top:t6,box:o6,pt:46,h:320,label:'경력준비 장애요인 사전 사후'})}</div></div>
@@ -255,7 +257,7 @@ function breakdownChartList(rows,kind,title){
         bar(baseline+Math.min(width,0),y+9,Math.abs(width),width<0?'var(--coral-deep)':'var(--mint-deep)')+
         text(851,y+17,sgn(t.rate)+'%');
     }).join('');
-    charts.push(`<div class="scroll admin-breakdown-chart"><svg viewBox="0 0 925 ${height}" width="925" height="${height}" role="img" data-breakdown-chart="${kind}" aria-label="${esc(title+' 차트 · '+labels.join(' / '))}">
+    charts.push(`<div class="scroll admin-breakdown-chart"><svg viewBox="0 0 925 ${height}" width="925" height="${height}" role="img" data-breakdown-chart="${kind}" data-ppt-chart="${esc(JSON.stringify({type:'breakdown',scoreMax,rateMax,rows:page.map(row=>{const t=row.analyses.r1?.total;return {label:String(row.label??row.key??'미분류'),target:row.targetCount,matched:row.population.n,pre:t?t.pre:null,post:t?t.post:null,rate:t?t.rate:null}})}))}" aria-label="${esc(title+' 차트 · '+labels.join(' / '))}">
       ${text(16,21,'대상', 'var(--ink-soft)')}
       ${text(365,21,scoreMax>1?`사전·사후 평균 합계 (${scoreMax}점)`:'사전·사후 평균 합계','var(--ink-soft)')}
       ${text(706,21,'변화율 (%)','var(--ink-soft)')}

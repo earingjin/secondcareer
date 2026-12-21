@@ -28,7 +28,7 @@ export async function readPptx(buffer){
   const target=id=>new RegExp(`Id="${id}"[^>]*Target="([^"]+)"|Target="([^"]+)"[^>]*Id="${id}"`).exec(rels);
   const slides=[];
   for(const id of order){const m=target(id),name='ppt/'+(m[1]||m[2]).replace(/^\//,'').replace(/^ppt\//,'');const xml=await zip.file(name).async('string');
-    slides.push({xml,texts:[...xml.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map(x=>decode(x[1])),tables:(xml.match(/<a:tbl>/g)||[]).length,pictures:(xml.match(/<p:pic>/g)||[]).length,shapes:(xml.match(/<p:sp>/g)||[]).length,rows:(xml.match(/<a:tr /g)||[]).length,boxes:[...xml.matchAll(/<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/g)].map(m=>({x:+m[1],y:+m[2],w:+m[3],h:+m[4]}))});}
+    slides.push({xml,texts:[...xml.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map(x=>decode(x[1])),tables:(xml.match(/<a:tbl>/g)||[]).length,pictures:(xml.match(/<p:pic>/g)||[]).length,charts:(xml.match(/<c:chart /g)||[]).length,shapes:(xml.match(/<p:sp>/g)||[]).length,rows:(xml.match(/<a:tr /g)||[]).length,boxes:[...xml.matchAll(/<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/g)].map(m=>({x:+m[1],y:+m[2],w:+m[3],h:+m[4]}))});}
   let everything='';for(const f of files)if(/\.(xml|rels)$/.test(f))everything+=await zip.file(f).async('string');
-  return {files,width:+size[1],height:+size[2],slides,everything,media:files.filter(f=>f.startsWith('ppt/media/')),text:slides.flatMap(s=>s.texts)};
+  return {files,width:+size[1],height:+size[2],slides,everything,media:files.filter(f=>/^ppt\/media\/.+\.\w+$/.test(f)),chartParts:files.filter(f=>/^ppt\/charts\/chart\d+\.xml$/.test(f)),embeddings:files.filter(f=>/^ppt\/embeddings\/.+\.xlsx$/.test(f)),text:slides.flatMap(s=>s.texts)};
 }

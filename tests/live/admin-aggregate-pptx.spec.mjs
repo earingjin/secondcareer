@@ -133,7 +133,10 @@ test.describe('admin aggregate PPTX download',()=>{
     // Every object lies inside the slide (no clipped table, chart or text box).
     for(const [i,s] of ppt.slides.entries())for(const b of s.boxes)expect(b.x>=0&&b.y>=0&&b.x+b.w<=ppt.width+400&&b.y+b.h<=ppt.height+400,`slide ${i+1} ${JSON.stringify(b)}`).toBe(true);
     expect(ppt.slides.every(s=>s.shapes>=1)).toBe(true);
-    expect(ppt.slides.reduce((n,s)=>n+s.pictures,0)).toBeGreaterThanOrEqual(8);expect(ppt.media.length).toBeGreaterThanOrEqual(1);
+    // Charts are native PowerPoint charts (chart part + embedded workbook for "Edit Data"), no longer chart pictures.
+    const nCharts=ppt.slides.reduce((n,s)=>n+s.charts,0);
+    expect(nCharts).toBeGreaterThanOrEqual(8);expect(ppt.chartParts.length).toBe(nCharts);expect(ppt.embeddings.length).toBe(nCharts);
+    expect(ppt.slides.reduce((n,s)=>n+s.pictures,0)).toBe(0);expect(ppt.media.length).toBe(0);
     expect(ppt.slides.reduce((n,s)=>n+s.texts.length,0)).toBeGreaterThan(200);
     // No personal data or raw opinions, no broken values.
     for(const v of PRIVATE)expect(ppt.everything,v).not.toContain(v);
