@@ -1,5 +1,5 @@
 import {esc} from './fields.js';
-import {officialCompanyLabel, submittedDate, isPending, isUnclassified, latestSubmissions} from './admin-directory-view.js';
+import {officialCompanyLabel, submittedDate, isPending, isUnclassified, latestSubmissions, directoryStatusTables} from './admin-directory-view.js';
 
 export function adminDashboardView({data,loading,message}){
   const heading=`<div class="admin-section-head">
@@ -39,5 +39,6 @@ export function adminDashboardView({data,loading,message}){
     <div class="scroll admin-table-scroll" tabindex="0" role="region" aria-label="처리할 내담자 목록"><table class="t zebra">
       <thead><tr>${['내담자 이름','최종 제출일 (한국시간)','고객사','상담사 배정','업무 이동'].map(label=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
       <tbody>${rows}</tbody></table></div>`:`<p class="admin-dashboard-status" role="status">${!participants.length?'등록된 내담자가 없습니다.':'미분류 또는 미배정 내담자가 없습니다.'}</p>`}
-  </section>`+links;
+  </section>
+  <section class="card sec admin-dashboard-status-tables" data-dashboard-status-tables>${directoryStatusTables(data)}</section>`+links;
 }

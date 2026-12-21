@@ -38,3 +38,8 @@
  .counselor-table table.t td:last-child>*{margin:0}
  .counselor-table .acts{flex-wrap:wrap}
 }
+.notice-preview{width:min(640px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto;padding:20px;border:1px solid #c9dcd9;border-radius:10px;box-shadow:0 12px 32px #173d3933}
+.notice-preview::backdrop{background:rgb(23 47 44 / 42%)}
+.notice-preview-text{white-space:pre-wrap;overflow-wrap:anywhere;word-break:keep-all;margin:12px 0;padding:12px;background:#f4faf9;border:1px solid #d8e8e5;border-radius:8px;font:inherit;line-height:1.6}
+.notice-preview code{overflow-wrap:anywhere}
+.notice-preview .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}

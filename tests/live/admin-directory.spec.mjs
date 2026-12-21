@@ -492,12 +492,16 @@ test.describe('admin screen',()=>{
     await expect(kpi(page,'unassigned')).toHaveText('1');await expect(kpi(page,'unknown')).toHaveText('1');
     await expect(page.locator('#admin-progress [data-kpi="total"] b')).toHaveText('5');
     await expect(page.locator('[data-dir-scope]')).toContainText('운영 조직: 테스트 기업');
-    const counselors=page.locator('[data-dir-counselors] tbody tr');
+    // REQ-UX-01: the company/counselor status tables now live on the operations dashboard, not in 진단 결과 관리.
+    await expect(page.locator('#admin-directory [data-dir-companies],#admin-directory [data-dir-counselors]')).toHaveCount(0);
+    await page.getByRole('link',{name:'운영 대시보드',exact:true}).click();
+    const counselors=page.locator('#admin-dashboard [data-dir-counselors] tbody tr');
     await expect(counselors).toHaveCount(4);
     await expect(counselors.nth(0)).toHaveText(/김상담\s*counsel02\s*1/);await expect(counselors.nth(1)).toHaveText(/상담사\s*consult01\s*2/);
     await expect(counselors.nth(2)).toHaveText(/담당 상담사 미배정\s*-\s*1/);await expect(counselors.nth(3)).toHaveText(/담당 확인 필요\s*-\s*1/);
-    await expect(page.getByRole('heading',{name:'고객사 현황'})).toBeVisible();
+    await expect(page.locator('#admin-dashboard').getByRole('heading',{name:'고객사 현황'})).toBeVisible();
     await expect(page.locator('[data-dir-companies] tbody tr')).toHaveText([/미분류\s*5\s*2/]);
+    await page.getByRole('link',{name:'진단 결과 관리',exact:true}).click();
     const rows=page.locator('[data-dir-participants] tbody tr[data-dir-participant]');
     await expect(rows).toHaveCount(5);
     const unknown=rows.filter({hasText:'참여-d5'}),unassigned=rows.filter({hasText:'참여-d4'});
@@ -512,17 +516,13 @@ test.describe('admin screen',()=>{
     await expect(page.locator('[data-dir-count]')).toHaveText('조건에 맞는 내담자 1명 / 등록 내담자 5명');
     const text=await page.locator('#admin-directory').innerText();
     for(const hidden of ['비밀 기업','other001','01099998888','응답원문'])expect(text).not.toContain(hidden);
-    // URL setting and directory refresh remain available through separate menus.
-    await page.locator('a[href="#admin-assessment-url"]').click();
-    await page.getByLabel('진단 접속 주소 (HTTPS)').fill('https://example.invalid/assessment');
-    await page.getByRole('button',{name:'주소 저장'}).click();await expect(page.getByText('진단 접속 주소를 저장했습니다.')).toBeVisible();
-    await page.getByLabel('진단 접속 주소 (HTTPS)').fill('https://example.invalid/unsaved');
+    // The account-based URL settings are hidden (REQ-UX-02); directory refresh keeps the chosen filters.
+    await page.locator('a[href="#admin-assessment-url"]').click();await expect(page.locator('#assessment-url')).toHaveCount(0);
     await page.locator('a[href="#admin-directory"]').click();
     await page.getByRole('button',{name:'관리 목록 다시 불러오기'}).click();
     await expect(kpi(page,'participants')).toHaveText('5');
     await expect(page.locator('#dir-counselor')).toHaveValue('unassigned');
     await page.locator('#dir-counselor').selectOption(ids.counselor);await expect(rows).toHaveCount(2);
-    await page.locator('a[href="#admin-assessment-url"]').click();await expect(page.getByLabel('진단 접속 주소 (HTTPS)')).toHaveValue('https://example.invalid/unsaved');
     expect(errors).toEqual([]);
   });
 
@@ -592,7 +592,7 @@ test.describe('admin screen',()=>{
     await expect(page.locator('#admin-directory-status')).toHaveText('운영 관리 목록을 조회할 권한이 없습니다.');
     await expect(page.locator('#admin-directory [data-dir-kpi]')).toHaveCount(0);
     await expect(page.locator('#admin-progress [data-kpi="total"] b')).toHaveText('5');
-    await page.locator('a[href="#admin-assessment-url"]').click();await expect(page.getByRole('button',{name:'주소 저장'})).toBeVisible();
+    await page.locator('a[href="#admin-assessment-url"]').click();await expect(page.getByRole('heading',{name:'진단 링크 관리'})).toBeVisible();await expect(page.locator('#assessment-url')).toHaveCount(0);await expect(page.getByRole('button',{name:'주소 저장'})).toHaveCount(0);
   });
 
   test('counselor screen does not call the admin directory',async({page})=>{

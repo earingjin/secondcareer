@@ -289,11 +289,9 @@ test.describe('admin link screens',()=>{
     options.override=result=>({...result,data:{
       ...result.data,serverTime:new Date(Date.parse(result.data.serverTime)+40_000).toISOString()
     }});
-    const next=updatedUrl;
-    await page.locator('#assessment-url').fill(next);
-    await page.getByRole('button',{name:'주소 저장'}).click();
-    await expect(settings(page).getByLabel('설문 URL',{exact:true})).toHaveValue(`${next}?entry=pre&linkId=${stable.id}`);
+    await expect(page.locator('#assessment-url')).toHaveCount(0);
     await settings(page).locator('[data-intake-back]').click();
+    await settings(page).locator('[data-intake-refresh]').first().click();
     await expect(expiredRow).toContainText('만료');
     expect(calls.filter(path=>path===apiPath)).toHaveLength(2);
     expect(calls.filter(path=>path.endsWith('secondcareer-admin-directory'))).toHaveLength(1);
@@ -318,11 +316,11 @@ test.describe('admin link screens',()=>{
     options.override=()=>({status:403,data:{error:'FORBIDDEN'}});
     await retry.click();
     await expect(settings(page)).toContainText('조회할 권한이 없습니다.');
-    await expect(page.locator('#assessment-url')).toBeEnabled();
+    await expect(page.locator('#assessment-url')).toHaveCount(0);await expect(page.locator('#admin-directory')).toHaveCount(1);
     options.override=()=>({status:503,data:{error:'QUERY_FAILED'}});
     await retry.click();
     await expect(settings(page)).toContainText('불러오지 못했습니다.');
-    await expect(page.locator('#assessment-url')).toBeEnabled();
+    await expect(page.locator('#assessment-url')).toHaveCount(0);await expect(page.locator('#admin-directory')).toHaveCount(1);
     options.override=null;h.state.publicIntakeEnabled=false;await retry.click();
     await expect(settings(page)).toContainText('접수가 중지되어 있습니다.');
     await expect(settings(page).locator('[data-intake-copy],[data-intake-open]')).toHaveCount(0);

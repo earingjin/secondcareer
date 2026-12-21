@@ -76,18 +76,13 @@ test('post disabled is explained without a rate; zero participants show "-" inst
   await expect(page.locator('#admin-progress')).not.toContainText('NaN');await expect(page.locator('#admin-progress')).not.toContainText('Infinity');
 });
 
-test('URL settings and organization progress refresh remain available',async({page})=>{
-  const {h,calls}=await setup(page);await login(page);
+test('account-based URL settings are hidden and organization progress refresh remains available',async({page})=>{
+  const {calls}=await setup(page);await login(page);
   await expect(kpi(page,'total')).toHaveText('1');
-  await page.locator('a[href="#admin-assessment-url"]').click();await page.getByLabel('진단 접속 주소 (HTTPS)').fill('https://example.invalid/assessment');
-  await page.getByRole('button',{name:'주소 저장'}).click();await expect(page.getByText('진단 접속 주소를 저장했습니다.')).toBeVisible();
-  expect(h.state.tables.organizations[0].assessment_url).toBe('https://example.invalid/assessment');
-  await page.getByLabel('진단 접속 주소 (HTTPS)').fill('https://example.invalid/unsaved');
+  await page.locator('a[href="#admin-assessment-url"]').click();await expect(page.getByRole('heading',{name:'진단 링크 관리'})).toBeVisible();await expect(page.locator('#assessment-url')).toHaveCount(0);await expect(page.getByRole('button',{name:'주소 저장'})).toHaveCount(0);
   await page.locator('a[href="#admin-progress"]').click();
   await page.getByRole('button',{name:'새로 조회'}).click();
   await expect(kpi(page,'total')).toHaveText('1');
-  await page.locator('a[href="#admin-assessment-url"]').click();
-  await expect(page.getByLabel('진단 접속 주소 (HTTPS)')).toHaveValue('https://example.invalid/unsaved');
   expect(calls.filter(c=>c.startsWith('/functions/v1/secondcareer-admin-progress'))).toEqual(['/functions/v1/secondcareer-admin-progress','/functions/v1/secondcareer-admin-progress']);
 });
 
@@ -96,7 +91,7 @@ test('refused or failed progress reads show a message and no stale counts',async
     await setup(page,{progressStatus:status});await login(page);
     await expect(page.locator('#admin-progress-status')).toContainText(message);
     await expect(page.locator('#admin-progress [data-kpi]')).toHaveCount(0);
-    await page.locator('a[href="#admin-assessment-url"]').click();await expect(page.getByRole('button',{name:'주소 저장'})).toBeVisible();
+    await page.locator('a[href="#admin-assessment-url"]').click();await expect(page.getByRole('heading',{name:'진단 링크 관리'})).toBeVisible();await expect(page.locator('#assessment-url')).toHaveCount(0);await expect(page.getByRole('button',{name:'주소 저장'})).toHaveCount(0);
     await page.getByRole('button',{name:'로그아웃',exact:true}).click();
   }
 });

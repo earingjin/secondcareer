@@ -211,7 +211,7 @@ for(const width of [320,375,430])test(`mobile ${width}px: choices and navigation
 test('counselor list shows post submission status and date only, with no comparison',async({page})=>{
  const {state}=await setup(page,{role:'counselor',postAssessments:[{participant_id:'fixture',status:'submitted',submitted_at:'2026-10-20T00:00:00.000Z'}]});
  const row=page.locator('tr[data-participant="fixture"]');await expect(row.locator('[data-post-status]')).toHaveText('제출 완료');await expect(row).toContainText('2026-10-20');
- await expect(row.getByRole('button',{name:'사후진단 허용'})).toHaveCount(0);await expect(row.getByRole('button',{name:'사후진단 안내 복사'})).toHaveCount(0);await expect(row.locator('[data-post-approval]')).toHaveCount(0);
+ await expect(row.getByRole('button',{name:'사후진단 허용'})).toHaveCount(0);await expect(row.getByRole('button',{name:'사후진단 안내'})).toHaveCount(0);await expect(row.locator('[data-post-approval]')).toHaveCount(0);
  await expect(row.getByRole('button',{name:'비교 결과 보기'})).toHaveCount(0);await expect(row.locator('[data-compare-post]')).toHaveCount(0);
  await expect(row.locator('summary')).toHaveText('결과물 조회');
  // No browser path to the comparison remains, and nothing was requested.
@@ -275,13 +275,25 @@ test('counselor copies the post notice with link, login ID and no password',asyn
  await setup(page,{...NOTICE_OPTIONS,postAssessments:[{participant_id:'fixture',status:'draft',submitted_at:null}]});await mockClipboard(page);
  const row=page.locator('tr[data-participant="fixture"]');await expect(row.getByRole('button',{name:'사전진단 안내 복사'})).toHaveCount(0);
  await expect(page.getByRole('columnheader',{name:'로그인 아이디'})).toHaveCount(0);await expect(row).not.toContainText('client01');
- await row.getByRole('button',{name:'사후진단 안내 복사'}).click();await expect(page.locator('#copy-notice-status')).toHaveText('사후진단 안내문을 복사했습니다.');
- const text=await page.evaluate(()=>window.__copied);
+ const requestsBefore=await page.evaluate(()=>performance.getEntriesByType('resource').length);
+ await row.getByRole('button',{name:'사후진단 안내'}).click();
+ const dialog=page.getByRole('dialog',{name:'사후진단 안내문 미리보기'});await expect(dialog).toBeVisible();
+ await expect(dialog.locator('[data-notice-preview-link]')).toHaveText('https://example.invalid/diagnosis?entry=post');
+ await expect(dialog.locator('[data-notice-preview-text]')).toContainText('아이디: client01');
+ expect(await page.evaluate(()=>window.__copied)).toBe('');
+ // Close button and ESC both close it, and neither copies or writes anything.
+ await dialog.getByRole('button',{name:'닫기'}).click();await expect(dialog).toHaveCount(0);await expect(row.getByRole('button',{name:'사후진단 안내'})).toBeFocused();
+ await row.getByRole('button',{name:'사후진단 안내'}).click();await expect(dialog).toBeVisible();await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
+ expect(await page.evaluate(()=>window.__copied)).toBe('');
+ await row.getByRole('button',{name:'사후진단 안내'}).click();await dialog.getByRole('button',{name:'안내문 복사'}).click();await expect(dialog.locator('[data-notice-preview-status]')).toHaveText('사후진단 안내문을 복사했습니다.');
+ const shown=await dialog.locator('[data-notice-preview-text]').textContent();
+ const text=await page.evaluate(()=>window.__copied);expect(text).toBe(shown);
+ expect(await page.evaluate(()=>performance.getEntriesByType('resource').length)).toBe(requestsBefore);
  expect(text).toContain('가상 참여자님, 사후진단 안내입니다.');expect(text).toContain('접속 링크: https://example.invalid/diagnosis?entry=post');
  expect(text).toContain('아이디: client01');expect(text).toContain('기존 비밀번호');expect(text).toContain('사후진단 15문항과 만족도 조사');
  expect(text).not.toContain('임시 비밀번호');expect(text).not.toContain('fixture');
- await mockClipboard(page,true);await row.getByRole('button',{name:'사후진단 안내 복사'}).click();
- await expect(page.locator('#copy-notice-status')).toHaveText('사후진단 안내문을 복사하지 못했습니다. 클립보드 권한을 확인해 주세요.');
+ await page.keyboard.press('Escape');await mockClipboard(page,true);await row.getByRole('button',{name:'사후진단 안내'}).click();await dialog.getByRole('button',{name:'안내문 복사'}).click();
+ await expect(dialog.locator('[data-notice-preview-status]')).toHaveText('사후진단 안내문을 복사하지 못했습니다. 클립보드 권한을 확인해 주세요.');
 });
 test('post notice copy is disabled before pre submission, after post submission and without an address',async({browser})=>{
  for(const [options,reason] of [
@@ -292,7 +304,7 @@ test('post notice copy is disabled before pre submission, after post submission 
   const page=await browser.newPage();
   try{
    await setup(page,options);await mockClipboard(page);const row=page.locator('tr[data-participant="fixture"]');
-   const button=row.getByRole('button',{name:'사후진단 안내 복사'});if(options.status==='draft'||options.postAssessments[0]?.status==='submitted')await expect(button).toHaveCount(0);else await expect(button).toBeDisabled();await expect(row).toContainText(reason);
+   const button=row.getByRole('button',{name:'사후진단 안내'});if(options.status==='draft'||options.postAssessments[0]?.status==='submitted')await expect(button).toHaveCount(0);else await expect(button).toBeDisabled();await expect(row).toContainText(reason);
    await page.evaluate(()=>document.querySelector('[data-copy-post-notice]')?.dispatchEvent(new MouseEvent('click',{bubbles:true})));
    expect(await page.evaluate(()=>window.__copied)).toBe('');
   }finally{await page.close()}
@@ -300,7 +312,7 @@ test('post notice copy is disabled before pre submission, after post submission 
 });
 test('post notice copy is hidden when the browser gate is off',async({page})=>{
  await setup(page,{...NOTICE_OPTIONS,gate:false,postAssessments:[]});
- await expect(page.getByRole('button',{name:'사전진단 안내 복사'})).toHaveCount(0);await expect(page.getByRole('button',{name:'사후진단 안내 복사'})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'사전진단 안내 복사'})).toHaveCount(0);await expect(page.getByRole('button',{name:'사후진단 안내'})).toHaveCount(0);
 });
 // ---- DEV-014: counselor approval before the post assessment (fixtures only) --------------------
 test('unapproved participant sees a disabled post button and enters after approval and reload',async({page})=>{
@@ -318,7 +330,7 @@ test('post link before approval explains and does not open the post assessment',
 });
 test('counselor allows the post assessment after confirmation, then the notice can be copied',async({page})=>{
  const {writes}=await setup(page,{...NOTICE_OPTIONS,postAssessments:[],postApprovals:[]});
- const row=page.locator('tr[data-participant="fixture"]'),notice=row.getByRole('button',{name:'사후진단 안내 복사'});
+ const row=page.locator('tr[data-participant="fixture"]'),notice=row.getByRole('button',{name:'사후진단 안내'});
  await expect(notice).toHaveCount(0);await expect(row).toContainText('허용 대기');
  page.once('dialog',dialog=>dialog.dismiss());await row.getByRole('button',{name:'사후진단 허용'}).click();
  await expect(row.getByRole('button',{name:'사후진단 허용'})).toBeEnabled();expect(writes.filter(w=>w.action==='post-approve')).toHaveLength(0);
@@ -334,11 +346,11 @@ test('allow button is disabled before pre submission and after post submission; 
   try{await setup(page,{...NOTICE_OPTIONS,...options});await expect(page.locator('tr[data-participant="fixture"]').getByRole('button',{name:'사후진단 허용'})).toHaveCount(0)}finally{await page.close()}
  }
  const page=await browser.newPage();
- try{await setup(page,{...NOTICE_OPTIONS,postAssessments:[],postApprovals:[{participant_id:'fixture',approved_at:'2026-11-05T00:00:00.000Z',source:'backfill'}]});await expect(page.locator('[data-post-status="new"]')).toHaveText('미응답');await expect(page.getByRole('button',{name:'사후진단 안내 복사'})).toBeEnabled()}finally{await page.close()}
+ try{await setup(page,{...NOTICE_OPTIONS,postAssessments:[],postApprovals:[{participant_id:'fixture',approved_at:'2026-11-05T00:00:00.000Z',source:'backfill'}]});await expect(page.locator('[data-post-status="new"]')).toHaveText('미응답');await expect(page.getByRole('button',{name:'사후진단 안내'})).toBeEnabled()}finally{await page.close()}
 });
 test('a refused approval is shown and nothing is marked approved',async({page})=>{
  const {state}=await setup(page,{...NOTICE_OPTIONS,postAssessments:[],postApprovals:[]});state.approveStatus=409;
  page.once('dialog',dialog=>dialog.accept());await page.locator('tr[data-participant="fixture"]').getByRole('button',{name:'사후진단 허용'}).click();
  await expect(page.getByRole('alert')).toContainText('이미 사후진단을 제출한 내담자입니다');expect(state.postApprovals).toEqual([]);
- await expect(page.locator('tr[data-participant="fixture"]').getByRole('button',{name:'사후진단 안내 복사'})).toHaveCount(0);
+ await expect(page.locator('tr[data-participant="fixture"]').getByRole('button',{name:'사후진단 안내'})).toHaveCount(0);
 });

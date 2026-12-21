@@ -16,7 +16,7 @@ export function postNoticeBlocker(p,state,postUrl){
 // ACTIVE post link that covers this participant (project link first, otherwise the organization-wide link).
 function linkGuide(p,linkUrl){
   if(!linkUrl)return '<span class="hintline" data-post-link-none>사용 가능한 사후 링크 없음 (관리자에게 문의)</span>';
-  return `<button class="btn ghost sm" data-copy-post-link="${esc(p.id)}">무로그인 사후링크 안내 복사</button>`;
+  return `<button class="btn ghost sm" data-copy-post-link="${esc(p.id)}">무로그인 사후링크 안내</button>`;
 }
 function postCell(p,state,url,linkOn,assessmentUrl){
   const linkUrl=linkOn?postLinkUrl(assessmentUrl,p.postLinkId):null;
@@ -30,7 +30,7 @@ function postCell(p,state,url,linkOn,assessmentUrl){
   if(!p.legacyPost)return status+link;
   if(!p.postApproved)return `<span class="badge-s s-new">허용 대기</span><button class="btn sm" data-approve-post="${esc(p.id)}">사후진단 허용</button>${link}`;
   const blocker=postNoticeBlocker(p,state,url);
-  return status+`<button class="btn ghost sm" data-copy-post-notice="${esc(p.id)}" ${blocker?'disabled':''}>사후진단 안내 복사</button>${blocker?`<span class="hintline">${esc(blocker)}</span>`:''}${link}`;
+  return status+`<button class="btn ghost sm" data-copy-post-notice="${esc(p.id)}" ${blocker?'disabled':''}>사후진단 안내</button>${blocker?`<span class="hintline">${esc(blocker)}</span>`:''}${link}`;
 }
 export function counselorView({profile,records,counselorFilter,pname,assessmentUrl,postAvailable=false,postLinkOn=false,loadError=false,lastLoadedAt=null}){
   const officialCompanies=new Map();

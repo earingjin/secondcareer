@@ -40,6 +40,9 @@ let counselorReturn=null,counselorLoadError=false,counselorLastLoadedAt=null;
 let mustChangePassword=false,managerCompanies=[];
 const isManagerEntry=new URLSearchParams(location.search).get('entry')==='company-manager';
 let managerEntryAvailable=false;
+// REQ-UX-02: UI for the legacy account-based assessment address is hidden (settings, save logic and URL builders stay; set true to restore).
+const SHOW_ACCOUNT_URL_SETTINGS=false;
+let noticePreview=null;
 let assessmentUrl='',assessmentUrlMessage='',assessmentUrlInput='';
 let publicIntakeLinks={data:null,loading:false,error:'',feedback:''},publicIntakeRun=0,publicIntakeTimer=null;
 // REQ-A-004: update counts without re-rendering the URL input.
@@ -132,7 +135,7 @@ const survey=createSurvey({save:()=>{},render,nav,toast,getPath,setPath,OPT,LIM,
 const mobileSurvey=createMobileSurvey({getProfile:()=>profile,steps:view.WSTEPS,missing:survey.missing,goStep:survey.goStep,goQ:survey.goQ,nextFrom:survey.nextFrom,render,toast});
 const edits=createCounselorEdit({byId,getDB:()=>records,save:()=>{},nav,render,toast,missing:survey.missing,ansText:view.ansText,getWSTEPS:()=>view.WSTEPS,getCounselors:()=>COUNSELORS,persistEdit, EVAL_VERSION:'',toAssessment:()=>null});
 
-function reset(){compareData=null;compareRecord=null;counselorReturn=null;counselorLoadError=false;clearPublicIntakeLinks();assignmentRetries.clear();adminReportReturn=null;clearCompanyProgress();selectedAdminCompany=null;adminCompanyTab='progress';counselorAccounts.reset();managerCompanies=[];managerProgress={companyId:null,data:null,loading:false,message:''};managerRun++;companyManager.reset();clearAggregatePrint();organizationName='';mobileSurvey.reset();progress={data:null,loading:false,message:''};progressRun++;directory={data:null,loading:false,message:'',filter:{...NO_FILTER}};directoryRun++;assessmentUrl='';assessmentUrlInput='';assessmentUrlMessage='';epoch++;clearTimeout(postTimer);postSaving=null;postDirty=false;postUpdatedAt=null;postMessage='';postLocked=false;postSubmitting=false;satIssues=[];postAvailable=false;postApproved=false;profile=null;records=[];participants=[];setCounselors({});S.user=null;S.cedit=null;S.res=null;S.mode='participant';S.mode2='pre';S.view='login';S.step=0;S.showMiss={};busy=false;reportHTML='';counselorFilter={name:'',status:'all',company:'all',page:1}}
+function reset(){closeNoticePreview();compareData=null;compareRecord=null;counselorReturn=null;counselorLoadError=false;clearPublicIntakeLinks();assignmentRetries.clear();adminReportReturn=null;clearCompanyProgress();selectedAdminCompany=null;adminCompanyTab='progress';counselorAccounts.reset();managerCompanies=[];managerProgress={companyId:null,data:null,loading:false,message:''};managerRun++;companyManager.reset();clearAggregatePrint();organizationName='';mobileSurvey.reset();progress={data:null,loading:false,message:''};progressRun++;directory={data:null,loading:false,message:'',filter:{...NO_FILTER}};directoryRun++;assessmentUrl='';assessmentUrlInput='';assessmentUrlMessage='';epoch++;clearTimeout(postTimer);postSaving=null;postDirty=false;postUpdatedAt=null;postMessage='';postLocked=false;postSubmitting=false;satIssues=[];postAvailable=false;postApproved=false;profile=null;records=[];participants=[];setCounselors({});S.user=null;S.cedit=null;S.res=null;S.mode='participant';S.mode2='pre';S.view='login';S.step=0;S.showMiss={};busy=false;reportHTML='';counselorFilter={name:'',status:'all',company:'all',page:1}}
 function hydrate(data){
   counselorLoadError=false;
   if(!data.profile||!['participant','counselor','admin','company_manager'].includes(data.profile.role)||!Array.isArray(data.participants)||!Array.isArray(data.assessments))throw Error('권한 또는 조회 응답이 올바르지 않습니다.');
@@ -866,6 +869,7 @@ function render(){
     <section id="admin-assessment-url">
       <h2>진단 링크 관리</h2>
       <section class="card sec admin-intake-section" data-intake-settings></section>
+      ${SHOW_ACCOUNT_URL_SETTINGS?`
       <section class="card sec admin-intake-section">
         <h3>기존 계정 기반 진단 접속 주소</h3>
         <p class="hintline">이 주소는 로그인과 사후진단 안내에 사용하며, 공용 사전진단 링크의 기준 주소에도 반영됩니다.</p>
@@ -873,6 +877,7 @@ function render(){
         <div class="field"><label for="assessment-url">진단 접속 주소 (HTTPS) · https://로 시작하는 주소</label><input class="in" id="assessment-url" type="url" value="${esc(assessmentUrlInput)}"></div>
         <button class="btn" onclick="saveAssessmentUrl()">주소 저장</button><p role="status">${esc(assessmentUrlMessage)}</p>
       </section>
+      `:''}
     </section></div><dialog class="admin-directory-editor" id="directory-editor" aria-labelledby="directory-editor-title"></dialog>`;
   else if(S.view==='post'&&postAllowed())html=postLocked?postConfirmView():S.pstep===1||!full(S.user.post)?view.vPost(postMessage):S.pstep===2?view.vSat(satIssues,postMessage):postConfirmView();
   else if(S.view==='wizard'&&S.cedit)html=view.vWizard();
@@ -939,25 +944,48 @@ document.addEventListener('keydown',event=>{
 });
 window.addEventListener('resize',()=>closeCounselorMenus());
 document.addEventListener('scroll',event=>{if(event.target===document||event.target.closest?.('.counselor-table')){const menu=document.querySelector('.counselor-result-menu[open]');if(menu)positionCounselorMenu(menu)}},true);
-$('#app').addEventListener('click',async event=>{
+// REQ-UX-03: the counselor's post-assessment buttons open a preview dialog (outside #app so re-renders cannot wipe it).
+// The text comes from the same notice builders and guards as before; opening or closing it sends no request.
+function closeNoticePreview(){const dialog=noticePreview?.dialog;noticePreview=null;if(dialog){if(dialog.open)dialog.close();dialog.remove()}}
+function openNoticePreview(trigger,{url,text,done}){
+  closeNoticePreview();
+  const dialog=document.createElement('dialog');
+  dialog.className='notice-preview';dialog.setAttribute('aria-labelledby','notice-preview-title');
+  dialog.innerHTML=`<h2 id="notice-preview-title" tabindex="-1">사후진단 안내문 미리보기</h2>
+    <p class="hintline">접속 링크: <code data-notice-preview-link>${esc(url)}</code></p>
+    <pre class="notice-preview-text" data-notice-preview-text tabindex="0">${esc(text)}</pre>
+    <p role="status" data-notice-preview-status></p>
+    <div class="acts"><button type="button" class="btn" data-notice-preview-copy>안내문 복사</button><button type="button" class="btn ghost" data-notice-preview-close>닫기</button></div>`;
+  dialog.addEventListener('click',async event=>{
+    if(event.target.closest('[data-notice-preview-close]')){dialog.close();return}
+    if(!event.target.closest('[data-notice-preview-copy]'))return;
+    const status=dialog.querySelector('[data-notice-preview-status]');
+    try{await navigator.clipboard.writeText(text);status.textContent=done}
+    catch{status.textContent='사후진단 안내문을 복사하지 못했습니다. 클립보드 권한을 확인해 주세요.'}
+  });
+  dialog.addEventListener('close',()=>{if(noticePreview?.dialog===dialog)noticePreview=null;dialog.remove();if(trigger?.isConnected)trigger.focus()});
+  document.body.append(dialog);noticePreview={dialog};
+  dialog.showModal();dialog.querySelector('#notice-preview-title').focus();
+}
+$('#app').addEventListener('click',event=>{
   const button=event.target.closest('[data-copy-post-link]');
   if(!button||button.disabled||busy||counselorLoadError||profile?.role!=='counselor'||S.view!=='cns'||!postAvailable||!postLinkOn)return;
   const participant=byId(button.dataset.copyPostLink),status=$('#copy-notice-status');
   if(!status)return;
   const url=participant?postLinkUrl(assessmentUrl,participant.postLinkId):null;
   if(!participant||participant.status!=='submitted'||participant.postStatus==='submitted'||!url){status.textContent='사후진단 링크를 안내할 수 없는 상태입니다. 새로 조회해 주세요.';return}
-  try{await navigator.clipboard.writeText(postLinkNotice({displayName:participant.nick},url,ITEM_COUNT));status.textContent='무로그인 사후진단 안내문을 복사했습니다.'}
-  catch{status.textContent='사후진단 안내문을 복사하지 못했습니다. 클립보드 권한을 확인해 주세요.'}
+  status.textContent='';
+  openNoticePreview(button,{url,text:postLinkNotice({displayName:participant.nick},url,ITEM_COUNT),done:'무로그인 사후진단 안내문을 복사했습니다.'});
 });
-$('#app').addEventListener('click',async event=>{
+$('#app').addEventListener('click',event=>{
   const button=event.target.closest('[data-copy-post-notice]');
   if(!button||button.disabled||busy||counselorLoadError||profile?.role!=='counselor'||S.view!=='cns'||!postAvailable)return;
   const participant=byId(button.dataset.copyPostNotice),status=$('#copy-notice-status'),postUrl=postEntryUrl(assessmentUrl);
   if(!status)return;
   const blocker=participant?postNoticeBlocker(participant,participant.status,postUrl):'담당 내담자를 확인해 주세요.';
   if(blocker||participant?.anonymousIntake){status.textContent=blocker||'사후진단 미지원';return}
-  try{await navigator.clipboard.writeText(postAssessmentNotice({displayName:participant.nick,loginId:participant.loginId},postUrl,ITEM_COUNT));status.textContent='사후진단 안내문을 복사했습니다.'}
-  catch{status.textContent='사후진단 안내문을 복사하지 못했습니다. 클립보드 권한을 확인해 주세요.'}
+  status.textContent='';
+  openNoticePreview(button,{url:postUrl,text:postAssessmentNotice({displayName:participant.nick,loginId:participant.loginId},postUrl,ITEM_COUNT),done:'사후진단 안내문을 복사했습니다.'});
 });
 $('#app').addEventListener('click',event=>{
   const button=event.target.closest('[data-admin-progress="refresh"]');

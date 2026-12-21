@@ -194,6 +194,19 @@ export function validCompanyDirectory(d,id){
 }
 export function adminCompanyDirectoryView(state){return adminDirectoryView({...state,data:state.data?companyDirectory(state.data):null,companyScoped:true}).replace('data-admin-directory="refresh"','data-company-directory-refresh').replace('id="admin-directory-status"','id="company-directory-status"')}
 
+// REQ-UX-01: company/counselor status tables. Built from the same directory data; the admin dashboard shows both,
+// the company-scoped operations view keeps only the counselor table (as before).
+function directoryCounselorsTable(data){
+  const t=data.totals;
+  const extra=[t.unassigned?`<tr data-counselor-row="unassigned"><td>담당 상담사 미배정</td><td>-</td><td>${t.unassigned}</td></tr>`:'',t.unknownCounselor?`<tr data-counselor-row="unknown"><td>담당 확인 필요</td><td>-</td><td>${t.unknownCounselor}</td></tr>`:''].join('');
+  return `<h3>상담사 현황</h3><div class="scroll"><table class="t zebra" data-dir-counselors><thead><tr><th scope="col">상담사</th><th scope="col">로그인 아이디</th><th scope="col">담당 참여자</th></tr></thead><tbody>${data.counselors.map(c=>`<tr data-counselor-row="counselor"><td>${esc(c.name)}</td><td>${esc(c.loginId||'-')}</td><td>${c.assigned}</td></tr>`).join('')}${extra}${data.counselors.length||extra?'':'<tr><td colspan="3" class="empty">등록된 상담사가 없습니다.</td></tr>'}</tbody></table></div>
+  ${t.unknownCounselor?'<p class="hintline" data-unknown-note>담당 확인 필요: 담당 상담사로 연결된 계정이 이 조직의 상담사 목록에 없습니다. 계정 상태를 운영자에게 확인해 주세요.</p>':''}`;
+}
+export function directoryCompaniesTable(data){
+  return `<h3>고객사 현황</h3><div class="scroll"><table class="t zebra" data-dir-companies><thead><tr><th scope="col">고객사</th><th scope="col">참여자</th><th scope="col">담당 상담사 수</th></tr></thead><tbody>${data.officialCompanies.map(c=>`<tr><td>${esc(officialCompanyLabel({companyId:c.id,officialCompanyName:c.name}))}</td><td>${c.total}</td><td>${c.counselors}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">등록된 참여자가 없습니다.</td></tr>'}</tbody></table></div>`;
+}
+export function directoryStatusTables(data){return directoryCompaniesTable(data)+directoryCounselorsTable(data)}
+
 export function adminDirectoryView({data,loading=false,message='',editorNotice='',filter=NO_FILTER,companyScoped=false}){
   const head=`<div class="admin-section-head"><h2>진단 결과 관리</h2><button class="btn ghost" data-admin-directory="refresh" ${loading?'disabled aria-busy="true"':''}>관리 목록 다시 불러오기</button></div>`;
   const status=`<p role="status" class="hintline" id="admin-directory-status">${esc(loading?'운영 관리 목록을 조회하고 있습니다.':message)}</p>`;
@@ -219,10 +232,6 @@ export function adminDirectoryView({data,loading=false,message='',editorNotice='
    <div class="tile c2" data-dir-kpi="counselors"><span>상담사</span><b>${t.counselors}</b></div>
    <div class="tile c3" data-dir-kpi="unassigned"><span>담당 상담사 미배정</span><b>${t.unassigned}</b></div>
    ${t.unknownCounselor?`<div class="tile c3" data-dir-kpi="unknown"><span>담당 확인 필요</span><b>${t.unknownCounselor}</b></div>`:''}</div>`;
-  const companies=`<h3>고객사 현황</h3><div class="scroll"><table class="t zebra" data-dir-companies><thead><tr><th scope="col">고객사</th><th scope="col">참여자</th><th scope="col">담당 상담사 수</th></tr></thead><tbody>${data.officialCompanies.map(c=>`<tr><td>${esc(officialCompanyLabel({companyId:c.id,officialCompanyName:c.name}))}</td><td>${c.total}</td><td>${c.counselors}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">등록된 참여자가 없습니다.</td></tr>'}</tbody></table></div>`;
-  const extra=[t.unassigned?`<tr data-counselor-row="unassigned"><td>담당 상담사 미배정</td><td>-</td><td>${t.unassigned}</td></tr>`:'',t.unknownCounselor?`<tr data-counselor-row="unknown"><td>담당 확인 필요</td><td>-</td><td>${t.unknownCounselor}</td></tr>`:''].join('');
-  const counselors=`<h3>상담사 현황</h3><div class="scroll"><table class="t zebra" data-dir-counselors><thead><tr><th scope="col">상담사</th><th scope="col">로그인 아이디</th><th scope="col">담당 참여자</th></tr></thead><tbody>${data.counselors.map(c=>`<tr data-counselor-row="counselor"><td>${esc(c.name)}</td><td>${esc(c.loginId||'-')}</td><td>${c.assigned}</td></tr>`).join('')}${extra}${data.counselors.length||extra?'':'<tr><td colspan="3" class="empty">등록된 상담사가 없습니다.</td></tr>'}</tbody></table></div>
-  ${t.unknownCounselor?'<p class="hintline" data-unknown-note>담당 확인 필요: 담당 상담사로 연결된 계정이 이 조직의 상담사 목록에 없습니다. 계정 상태를 운영자에게 확인해 주세요.</p>':''}`;
   const filters=`<div class="admin-directory-filters" data-dir-filters>
     <label for="dir-name">내담자 이름·고객사 검색 <input type="search" class="in" id="dir-name" data-directory-filter="name" value="${esc(filter.name)}"></label>
     ${!companyScoped?`<label for="dir-company">고객사 <select class="in" id="dir-company" data-directory-filter="company">${option('all','전체',filter.company)}${option('unclassified','미분류',filter.company)}${assignmentChoices([...officialCompanies.values()]).map(c=>option(c.id,c.label,filter.company)).join('')}</select></label>`:''}
@@ -252,5 +261,5 @@ export function adminDirectoryView({data,loading=false,message='',editorNotice='
     </div></section>`;
   const scope=companyScoped?'고객사':'운영 조직';
   return head+status+`<p class="hintline" data-dir-scope>${scope}: ${esc(data.organizationName||'-')} · 조회 시각 ${esc(new Date(data.generatedAt).toLocaleString('ko-KR'))}</p>`+
-    list+`<section class="admin-directory-summary">${tiles}${companyScoped?'':companies}${counselors}</section>`;
+    list+`<section class="admin-directory-summary">${tiles}${companyScoped?directoryCounselorsTable(data):''}</section>`;
 }
