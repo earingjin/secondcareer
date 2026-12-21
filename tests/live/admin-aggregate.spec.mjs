@@ -779,19 +779,26 @@ test.describe('admin aggregate screen',()=>{
       expect(printed.length).toBeGreaterThan(0);expect(printed).toEqual(screen);
     }
     await expect(report.locator('[data-aggp-summary] h2')).toHaveText('집단 비교·기간별 추이 요약');
-    expect(await report.locator('[data-aggp-summary]').evaluate(e=>[e.previousElementSibling.dataset.aggp,e.nextElementSibling])).toEqual(['r9',null]);
-    expect(await report.locator('.aggp-head + [data-aggp]').evaluate(e=>e.dataset.aggp)).toBe('r1');
+    expect(await report.locator('[data-aggp-summary]').evaluate(e=>[e.previousElementSibling.dataset.aggp,e.nextElementSibling.hasAttribute('data-aggp-appendix')])).toEqual(['r9',true]);   // the appendix closes the report
+    expect(await report.locator('.aggp-head + [data-aggp-toc] + [data-aggp-overview] + [data-aggp]').evaluate(e=>e.dataset.aggp)).toBe('r1');
     await expect(report.locator('[data-aggp-meta="집계 시각"]')).toContainText(/\(KST\)$/);
-    // A long summary table splits over pages (header repeats, rows stay whole) and the report stays A4 landscape.
-    await page.setViewportSize({width:1062,height:700});await page.emulateMedia({media:'print'});
-    const pagesOf=async()=>{const pdf=await page.pdf({preferCSSPageSize:true,printBackground:true}),s=pdf.toString('latin1');return {n:(s.match(/\/Type\s*\/Page[^s]/g)||[]).length,boxes:[...s.matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g)].map(m=>[+m[1],+m[2]])}};
-    const css=await report.locator('[data-aggp-summary-table="comparison"]').evaluate(t=>{const tb=t.tBodies[0],row=tb.rows[0];for(let i=0;i<80;i++)tb.appendChild(row.cloneNode(true));return {head:getComputedStyle(t.tHead).display,inside:getComputedStyle(t).breakInside,rowInside:getComputedStyle(row).breakInside,summaryBreak:getComputedStyle(t.closest('[data-aggp-summary]')).breakBefore}});
-    expect(css).toEqual({head:'table-header-group',inside:'auto',rowInside:'avoid',summaryBreak:'page'});
-    const after=await pagesOf();
-    // 9 analyses (one page or more each) + a summary table of 81 rows that needs several pages of its own.
-    expect(after.n).toBeGreaterThanOrEqual(9+3);
+    // A long summary table is cut by rows over several A4 pages (header row repeated, rows whole), exactly as the PPTX cuts it.
+    await page.setViewportSize({width:1100,height:700});
+    const pagesOf=async()=>{const pdf=await page.pdf({preferCSSPageSize:true,printBackground:true}),s=pdf.toString('latin1');const counts=[...s.matchAll(/\/Type\s*\/Pages[^>]*?\/Count\s+(\d+)/g)].map(m=>+m[1]).concat([...s.matchAll(/\/Count\s+(\d+)[^>]*?\/Type\s*\/Pages/g)].map(m=>+m[1]));return {n:Math.max(...counts),boxes:[...s.matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g)].map(m=>[+m[1],+m[2]])}};
+    const long=await page.evaluate(async()=>{
+      const L=await import('/live/report-layout.js');
+      const h=document.createElement('div');h.id='admin-aggregate-ppt';h.innerHTML=document.getElementById('admin-aggregate-print').innerHTML;document.body.appendChild(h);
+      const t=h.querySelector('[data-aggp-summary-table="comparison"]'),tb=t.tBodies[0],before=tb.rows.length;for(let i=0;i<80;i++)tb.appendChild(tb.rows[0].cloneNode(true));
+      const res=L.layoutStable(h.firstElementChild),pages=L.renderPdfPages(res);pages.id='admin-aggregate-pages';h.remove();document.getElementById('admin-aggregate-pages')?.remove();document.body.appendChild(pages);document.body.classList.add('agg-printing');
+      const chunks=[...pages.querySelectorAll('[data-aggp-summary-table="comparison"]')];
+      return {before,domPages:res.pages.length,rows:chunks.map(c=>c.rows.length),heads:chunks.map(c=>c.rows[0].cells[0].textContent.trim()),head:getComputedStyle(t).breakInside};
+    });
+    await page.emulateMedia({media:'print'});const after=await pagesOf();await page.emulateMedia({media:null});
+    await page.evaluate(()=>{document.getElementById('admin-aggregate-pages')?.remove();document.body.classList.remove('agg-printing')});
+    expect(long.rows.length).toBeGreaterThanOrEqual(3);expect(long.heads.every(x=>x==='대상')).toBe(true);
+    expect(long.rows.reduce((n,r)=>n+r-1,0)).toBe(long.before+80);              // every body row exactly once
+    expect(after.n).toBe(long.domPages);expect(after.n).toBeGreaterThanOrEqual(12+3);
     for(const [w,h] of after.boxes){expect(w).toBeGreaterThan(h);expect(Math.abs(w-841.9)).toBeLessThan(2)}
-    await page.emulateMedia({media:null});
     await box.getByRole('checkbox',{name:'테스트 2 선택'}).uncheck();
     await expect(report).toHaveCount(0);await expect(box.getByRole('button',{name:'통합보고서 9종 인쇄'})).toBeDisabled();
     await box.getByRole('button',{name:'분석 결과 조회'}).click();
@@ -943,11 +950,11 @@ test.describe('admin aggregate screen',()=>{
     const root=page.locator('#admin-aggregate-print');
     await expect(root.locator('[data-aggp-meta="분석 조건"]')).toContainText('고객사 A');
     await expect(root.locator('[data-aggp-meta="분석 조건"]')).toContainText('선택 내담자 1명');
-    await expect(root.locator('[data-aggp-meta="기준 인원"]')).toContainText('사전·사후 참여자 1명');
+    await expect(root.locator('[data-aggp-meta="사전·사후 참여 인원"]')).toContainText('1명');
     const viewport=page.viewportSize();await page.setViewportSize({width:1062,height:700});await page.emulateMedia({media:'print'});
     const layout=await page.evaluate(()=>{
-      const el=document.getElementById('admin-aggregate-print'),box=el.getBoundingClientRect(),over=[];
-      for(const n of el.querySelectorAll('*')){const r=n.getBoundingClientRect();if(r.width&&r.right>box.right+0.5)over.push(n.tagName+'.'+n.className)}
+      const el=document.getElementById('admin-aggregate-pages'),over=[];
+      for(const pg of el.querySelectorAll(':scope > .aggp-page')){const pr=pg.getBoundingClientRect();for(const n of pg.querySelectorAll('*')){const r=n.getBoundingClientRect();if(r.width&&(r.right>pr.right+0.5||r.bottom>pr.bottom+0.5))over.push(n.tagName+'.'+n.className)}}
       return {over,app:getComputedStyle(document.getElementById('app')).display,shown:getComputedStyle(el).display,text:el.innerText};
     });
     const pdf=await page.pdf({preferCSSPageSize:true,printBackground:true});
@@ -1005,15 +1012,15 @@ test.describe('admin aggregate screen',()=>{
     const text=deck.text.join(' ').replace(/\s+/g,' ');
     expect(text).toContain('선택 내담자 1명');expect(text).toContain('고객사 A');
     expect(text).toContain('집단 비교·기간별 추이 요약');
-    const titles=['1. 사전사후 결과','2. 사전사후 상세','3. 만족도','4. 만족도_심리적 안정감','5. 만족도_호소문제의 변화','6. 만족도_컨설팅 기대 및 효과','7. 만족도_전반적인 만족도(개선요인)','8. 첫회기 컨설팅에 대한 기대','9. 만족도_기타의견'];
-    const at=[...titles,'집단 비교·기간별 추이 요약'].map(s=>deck.slides.findIndex(x=>x.texts.includes(s)));
+    const titles=['1. 사전·사후 결과','2. 사전·사후 상세','3. 서비스 만족도','4. 심리적 안정감','5. 호소문제의 변화','6. 컨설팅 기대 및 효과','7. 전반적인 만족도 및 개선요인','8. 첫 회기 컨설팅에 대한 기대','9. 기타 의견'];
+    const at=[...titles,'집단 비교·기간별 추이 요약'].map(s=>deck.slides.findIndex((x,i)=>i>=3&&x.texts.includes(s)));   // slides 1-3: cover, contents, overview
     expect(at.every(i=>i>=0)).toBe(true);expect([...at].sort((x,y)=>x-y)).toEqual(at);
     // The executed summary tables carry the same cells as the print copy, as editable table cells.
     const cells=deck.slides.slice(at[9]).flatMap(s=>s.texts);
     for(const kind of ['comparison','trend']){expect(printed[kind].length).toBeGreaterThan(0);for(const row of printed[kind])for(const c of row.split('|').filter(Boolean))expect(cells.join(' ').replace(/\s+/g,' '),kind+' '+c).toContain(c)}
     expect(deck.slides.slice(at[9]).reduce((n,s)=>n+s.tables,0)).toBeGreaterThanOrEqual(2);
     const summarySlides=deck.slides.slice(at[9]);
-    expect(summarySlides.reduce((n,s)=>n+s.pictures,0)).toBe(chartLabels.length);
+    expect(summarySlides.reduce((n,s)=>n+s.pictures,0)).toBe(0);expect(summarySlides.reduce((n,s)=>n+s.charts,0)).toBe(chartLabels.length*2);   // native charts: sizes pair (pre/post bars + change rate)
     expect(summarySlides.every(s=>s.boxes.every(b=>b.x>=0&&b.y>=0&&b.x+b.w<=deck.width+400&&b.y+b.h<=deck.height+400))).toBe(true);
     for(const label of chartLabels)expect(summarySlides.map(s=>s.xml).join('')).toContain(label);
     expect(text).toContain('1차 운영 (2026-01-01~2026-01-31)');
@@ -1076,7 +1083,7 @@ test.describe('admin aggregate screen',()=>{
     await expect(box).toContainText('분석 대상 수와 다를 수 있습니다');
     await page.evaluate(()=>{window.print=()=>{}});
     await box.getByRole('button',{name:'통합보고서 9종 인쇄'}).click();
-    await expect(page.locator('#admin-aggregate-print [data-aggp-meta="기준 인원"]')).toContainText(/분석 대상 \d+명 · 사전 제출 \d+명 · 8번 유효 사전진단 \d+명/);
+    for(const k of ['전체 분석 대상 인원','사전진단 제출 인원','유효 사전진단 응답 인원'])await expect(page.locator(`#admin-aggregate-print [data-aggp-meta="${k}"]`)).toHaveText(/^\d+명$/);
     await expect(page.locator('#admin-aggregate-print [data-aggp-meta="분석 조건"]')).toContainText('선택 내담자');
     // Reset clears filters, mode, selection and search, then reloads the unfiltered candidates.
     await box.getByRole('button',{name:'조건 초기화'}).click();

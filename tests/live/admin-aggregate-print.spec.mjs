@@ -11,7 +11,12 @@ const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
 const TEMPLATE=JSON.parse(fs.readFileSync(new URL('../snapshot/fixture.json',import.meta.url),'utf8')).db[0];
 const views=()=>import('../../src/live/admin-aggregate-view.js');
 const KEYS=['r1','r2','r3','r4','r5','r6','r7','r8','r9'];
-const TITLES=['1. 사전사후 결과','2. 사전사후 상세','3. 만족도','4. 만족도_심리적 안정감','5. 만족도_호소문제의 변화','6. 만족도_컨설팅 기대 및 효과','7. 만족도_전반적인 만족도(개선요인)','8. 첫회기 컨설팅에 대한 기대','9. 만족도_기타의견'];
+// Submission report titles (PART 01-03); the screen keeps its own tab names.
+const TITLES=['1. 사전·사후 결과','2. 사전·사후 상세','3. 서비스 만족도','4. 심리적 안정감','5. 호소문제의 변화','6. 컨설팅 기대 및 효과','7. 전반적인 만족도 및 개선요인','8. 첫 회기 컨설팅에 대한 기대','9. 기타 의견'];
+const ALL_TITLES=['목차','분석 개요',...TITLES,'부록. 지표 정의 및 통계 산출 기준'];
+// The calculation-basis paragraphs moved to the appendix; the body keeps a reference to it.
+const METHOD=/<p class="hintline" data-agg-method(?:="")?>[\s\S]*?<\/p>/g,REF=/<p class="aggp-ref"[\s\S]*?<\/p>/;
+const bodyOf=html=>html.replace(REF,'');
 // Values that must never reach the report: names, phone, login/participant/auth IDs, raw answers and opinions.
 const PRIVATE=['개인-','01012341234','응답원문','자유의견원문','결과원문','u-p0','pre-p0','post-p0','admin01','consult01'];
 
@@ -52,9 +57,9 @@ test('1·2·3·5 print view holds all nine analyses in order, each equal to its 
   const h=seed(people(11,9,{noSat:[2,5]})),data=(await get(h)).data;
   const printed=adminAggregatePrintView(data,{organizationName:'테스트 기업'});
   expect([...printed.matchAll(/data-aggp="(r\d)"/g)].map(m=>m[1])).toEqual(KEYS);
-  expect([...printed.matchAll(/<h2 class="aggp-h">([^<]*)<\/h2>/g)].map(m=>m[1])).toEqual(TITLES);
+  expect([...printed.matchAll(/<h2 class="aggp-h">([^<]*)<\/h2>/g)].map(m=>m[1])).toEqual(ALL_TITLES);
   for(const k of KEYS){
-    expect(sectionPart(printed,k),k).toBe(tabParts(data,k));
+    expect(bodyOf(sectionPart(printed,k)),k).toBe(tabParts(data,k).replace(METHOD,''));
     expect(sectionPart(printed,k),k).toContain('data-agg-base');
   }
   // The open tab does not matter: the printed copy only depends on the data.
@@ -62,13 +67,17 @@ test('1·2·3·5 print view holds all nine analyses in order, each equal to its 
   expect(printed).toContain('세컨플래닝 통합 분석보고서');
   expect(printed).toContain('<dd data-aggp-meta="대상 조직">테스트 기업</dd>');
   expect(printed).toContain('<dd data-aggp-meta="선택 고객사">조직 전체</dd>');
-  expect(printed).toContain(`사전·사후 참여자 ${data.population.n}명`);
+  expect(printed).toContain(`<dd data-aggp-meta="사전·사후 참여 인원">${data.population.n}명</dd>`);
+  expect(printed).toContain(`<dd data-aggp-meta="만족도 응답 인원">${data.population.satN}명</dd>`);
+  expect(printed).toContain(`<dd data-aggp-meta="유효 사전진단 응답 인원">${data.prePopulation.n}명</dd>`);
   // Base and denominators stay as on the screens: satisfaction screens use satN, 8 uses the pre population.
   expect(sectionPart(printed,'r1')).toContain(`사전·사후 참여자(n=${data.population.n}), 단위: 명]`);
   for(const k of ['r3','r7','r9'])expect(sectionPart(printed,k)).toContain(`만족도 응답 n=${data.population.satN}`);
   for(const k of ['r4','r5','r6'])expect(sectionPart(printed,k)).toContain(`만족도 응답 n=${data.population.detailN}`);
   expect(sectionPart(printed,'r8')).toContain(`8번 유효 사전진단 응답자(n=${data.prePopulation.n})`);
-  for(const k of KEYS.filter(k=>k!=='r8'))expect(sectionPart(printed,k),k).toContain('data-agg-method');
+  const appendix=printed.slice(printed.indexOf('data-aggp-appendix'));
+  for(const k of KEYS){expect(sectionPart(printed,k),k).not.toContain('data-agg-method');expect(appendix,k).toContain(`data-aggp-anchor="appendix:${k}"`);expect(sectionPart(printed,k),k).toContain(`data-aggp-pageno="appendix:${k}"`)}
+  expect(appendix.match(/data-agg-method/g).length).toBe(KEYS.length);
   expect(sectionPart(printed,'r9')).toContain('자유 의견 원문과 발췌문은 제공하지 않습니다');
   for(const v of PRIVATE)expect(printed,v).not.toContain(v);
   expect(printed).not.toMatch(/NaN|undefined|Infinity/);
@@ -103,7 +112,7 @@ test('6·7 zero population and missing satisfaction print reasons; closed intake
   const zero=adminAggregatePrintView((await get(seed([]))).data);
   for(const k of KEYS.filter(k=>k!=='r8')){expect(sectionPart(zero,k),k).toContain('사전·사후를 모두 완료한 참여자가 아직 없습니다.');noFigures(sectionPart(zero,k))}
   expect(sectionPart(zero,'r8')).toContain('8번 분석에 유효한 사전진단 응답자가 아직 없습니다.');
-  expect(zero).toContain('사전 제출 0명 · 8번 유효 사전진단 0명 · 사전·사후 참여자 0명 · 만족도 응답 0명');
+  for(const [k,v] of [['사전진단 제출 인원','0명'],['유효 사전진단 응답 인원','0명'],['사전·사후 참여 인원','0명'],['만족도 응답 인원','0명']])expect(zero).toContain(`<dd data-aggp-meta="${k}">${v}</dd>`);
 });
 
 test.describe('admin aggregate printing in the browser',()=>{
@@ -140,18 +149,23 @@ test.describe('admin aggregate printing in the browser',()=>{
   const aggCalls=calls=>calls.filter(c=>c.includes('admin-aggregate')).length;
   // Layout in print media: page count, and every analysis block inside the A4 content width and shorter than a page.
 const mediaBoxes=pdf=>[...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g)].map(m=>[+m[1],+m[2]]);
+  // The report is printed as fixed A4 landscape pages (#admin-aggregate-pages, cut by report-layout.js, the same layout the PPTX uses).
+  // Checks every page box, that nothing sticks out of its page or body, that the table of contents numbers are the real page numbers, and the PDF page count.
   async function printLayout(page){
-    // 6-A: A4 landscape minus the 8mm margins is about 1062 CSS px wide.
     const viewport=page.viewportSize();await page.setViewportSize({width:733,height:1000});await page.emulateMedia({media:'print'});
     const layout=await page.evaluate(()=>{
-      const root=document.getElementById('admin-aggregate-print'),box=root.getBoundingClientRect(),over=[],tall=[];
-      for(const el of root.querySelectorAll('*')){const r=el.getBoundingClientRect();if(r.width&&r.right>box.right+0.5)over.push(el.tagName+'.'+el.className);}
-      for(const el of root.querySelectorAll('svg,table,.tiles,.sat2>div,.sidechart>div,.hbrow,.topitem'))if(el.getBoundingClientRect().height>700)tall.push(el.tagName+'.'+el.className);
+      const root=document.getElementById('admin-aggregate-pages'),pages=[...root.querySelectorAll(':scope > .aggp-page')],over=[],toc=[];
+      pages.forEach((pg,i)=>{
+        const pr=pg.getBoundingClientRect(),body=pg.querySelector('.aggp-pb')?.getBoundingClientRect();
+        for(const el of pg.querySelectorAll('*')){const r=el.getBoundingClientRect();if(!r.width&&!r.height)continue;
+          if(r.right>pr.right+0.5||r.bottom>pr.bottom+0.5||r.left<pr.left-0.5||r.top<pr.top-0.5)over.push((i+1)+':'+el.tagName+'.'+el.className);
+          else if(body&&el.closest('.aggp-shell')&&r.bottom>body.bottom+1)over.push((i+1)+':body:'+el.tagName+'.'+el.className)}
+      });
+      const firstPage=key=>pages.findIndex(pg=>pg.querySelector('[data-aggp-anchor="'+key+'"]')||pg.matches('[data-aggp-anchor="'+key+'"]'))+1;
+      for(const n of root.querySelectorAll('[data-aggp-pageno]')){const k=n.dataset.aggpPageno;if(n.closest('.aggp-toc-list')||n.closest('.aggp-ref'))toc.push({key:k,shown:n.textContent.trim(),real:firstPage(k),foot:pages[firstPage(k)-1]?.querySelector('.aggp-pf-n')?.textContent})}
+      const app=getComputedStyle(document.getElementById('app')).display,shown=getComputedStyle(root).display;
       const scroll=[...root.querySelectorAll('.scroll')].map(e=>e.scrollWidth-e.clientWidth);
-      const summary=root.querySelectorAll('[data-aggp-summary]').length,svgs=root.querySelectorAll('svg').length,app=getComputedStyle(document.getElementById('app')).display,shown=getComputedStyle(root).display;
-      const breaks=[...root.querySelectorAll('.aggp-sec')].map(s=>getComputedStyle(s).breakBefore);
-      const avoid=[...root.querySelectorAll('svg,table')].every(e=>getComputedStyle(e).breakInside==='avoid');
-      return {summary,width:box.width,over,tall,scroll,svgs,app,shown,breaks,avoid,text:root.innerText};
+      return {domPages:pages.length,over,toc,app,shown,scroll,hidden:getComputedStyle(document.getElementById('admin-aggregate-print')).display,text:root.innerText,firstIsCover:pages[0].classList.contains('aggp-page-cover'),heads:pages.slice(1).map(pg=>pg.querySelector('.aggp-ph h2')?.textContent)};
     });
     const pdf=await page.pdf({preferCSSPageSize:true,printBackground:true});
     await page.emulateMedia({media:null});await page.setViewportSize(viewport);
@@ -159,6 +173,7 @@ const mediaBoxes=pdf=>[...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s
     const counts=[...s.matchAll(/\/Type\s*\/Pages[^>]*?\/Count\s+(\d+)/g)].map(m=>+m[1]).concat([...s.matchAll(/\/Count\s+(\d+)[^>]*?\/Type\s*\/Pages/g)].map(m=>+m[1]));
     return {...layout,pages:counts.length?Math.max(...counts):null,pdf};
   }
+  const tocMatches=layout=>{expect(layout.toc.length).toBeGreaterThan(10);for(const t of layout.toc){expect(t.real,t.key).toBeGreaterThan(2);expect(t.shown,t.key).toBe(String(t.real));expect(t.foot,t.key).toBe(String(t.real))}};
 
   test('2·3·10·11 print from tab 5: nine analyses equal to the screens, A4 PDF without clipping, screen state kept',async({page},testInfo)=>{
     const errors=[];page.on('pageerror',e=>errors.push(String(e)));
@@ -170,31 +185,31 @@ const mediaBoxes=pdf=>[...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s
     await sec(page).locator('[data-analysis-tab="r5"]').click();
     const storage=await page.evaluate(()=>JSON.stringify([{...localStorage},{...sessionStorage}]));
     await printButton(page).click();
-    expect(await page.evaluate(()=>window.printCalls)).toEqual([{container:true,sections:9,printing:true}]);
+    await expect.poll(()=>page.evaluate(()=>window.printCalls)).toEqual([{container:true,sections:9,printing:true}]);
     expect(aggCalls(calls)).toBe(1);
     const root=page.locator('#admin-aggregate-print');
     await expect(root).toBeHidden();
     expect(await root.locator('[data-aggp]').evaluateAll(els=>els.map(e=>e.dataset.aggp))).toEqual(KEYS);
-    expect(await root.locator('.aggp-h').allTextContents()).toEqual(TITLES);
-    for(const k of KEYS)expect(sectionPart(await root.innerHTML(),k),k).toBe(screens[k]);
+    expect(await root.locator('.aggp-h').allTextContents()).toEqual(ALL_TITLES);
+    for(const k of KEYS)expect(bodyOf(sectionPart(await root.innerHTML(),k)),k).toBe(screens[k].replace(METHOD,''));
     await expect(root.locator('[data-aggp-meta="대상 조직"]')).toHaveText('테스트 기업');
     await expect(root.locator('[data-aggp-meta="선택 고객사"]')).toHaveText('조직 전체');
     const layout=await printLayout(page);
-    expect(layout.app).toBe('none');expect(layout.shown).toBe('block');
-    expect(layout.over).toEqual([]);expect(layout.tall).toEqual([]);expect(layout.scroll.every(v=>v<=0)).toBe(true);
-    expect(layout.breaks).toEqual(['auto',...Array(8).fill('page')]);expect(layout.avoid).toBe(true);
-    expect(layout.width).toBeLessThanOrEqual(1070);
+    expect(layout.app).toBe('none');expect(layout.shown).toBe('block');expect(layout.hidden).toBe('none');
+    expect(layout.over).toEqual([]);expect(layout.scroll.every(v=>v<=0)).toBe(true);
+    expect(layout.firstIsCover).toBe(true);expect(layout.heads[0]).toBe('목차');expect(layout.heads[1]).toBe('분석 개요');expect(layout.heads[2]).toBe(TITLES[0]);   // cover, contents, overview, then the analyses
+    tocMatches(layout);
+    expect(layout.pages).toBe(layout.domPages);                                    // the browser adds and drops no page
     const boxes=mediaBoxes(layout.pdf);expect(boxes.length).toBeGreaterThanOrEqual(9);
     for(const [w,h] of boxes){expect(w).toBeGreaterThan(h);expect(Math.abs(w-841.9)).toBeLessThan(2);expect(Math.abs(h-595.3)).toBeLessThan(2)}
-    expect(layout.summary).toBe(0);
-    expect(layout.pages).toBeGreaterThanOrEqual(9);expect(layout.pages).toBeLessThanOrEqual(18);
+    expect(layout.pages).toBeGreaterThanOrEqual(12);expect(layout.pages).toBeLessThanOrEqual(22);
     for(const t of TITLES)expect(layout.text).toContain(t);
     for(const v of PRIVATE)expect(layout.text,v).not.toContain(v);
     expect(layout.text).not.toMatch(/NaN|undefined/);
     fs.writeFileSync(testInfo.outputPath('aggregate-report.pdf'),layout.pdf);
     // After printing: the copy is gone, the tab and company stay, nothing was stored, no new request.
     await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
-    await expect(root).toHaveCount(0);expect(await page.evaluate(()=>document.body.classList.contains('agg-printing'))).toBe(false);
+    await expect(root).toHaveCount(0);await expect(page.locator('#admin-aggregate-pages')).toHaveCount(0);expect(await page.evaluate(()=>document.body.classList.contains('agg-printing'))).toBe(false);
     await expect(sec(page).locator('[data-analysis-tab="r5"]')).toHaveAttribute('aria-selected','true');
     expect(await page.evaluate(()=>JSON.stringify([{...localStorage},{...sessionStorage}]))).toBe(storage);
     expect(aggCalls(calls)).toBe(1);
@@ -279,7 +294,7 @@ const mediaBoxes=pdf=>[...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*0\s
     await expect(root.locator('[data-agg-empty]')).toHaveCount(0);
     await expect(root.locator('[data-aggp="r1"] [data-agg-kpi="n"] b')).toHaveText('9명');
     await expect(root.locator('[data-aggp="r8"] svg')).toHaveCount(1);
-    const layout=await printLayout(page);expect(layout.over).toEqual([]);expect(layout.pages).toBeGreaterThanOrEqual(9);
+    const layout=await printLayout(page);expect(layout.over).toEqual([]);expect(layout.pages).toBe(layout.domPages);tocMatches(layout);
   });
 
   test('9 counselors get no print control, no copy and no aggregate request; logout removes a pending copy',async({page})=>{

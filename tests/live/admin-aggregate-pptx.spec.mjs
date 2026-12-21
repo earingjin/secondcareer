@@ -9,7 +9,9 @@ import {routePptx,readPptx} from './pptx-support.mjs';
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
 const TEMPLATE=JSON.parse(fs.readFileSync(new URL('../snapshot/fixture.json',import.meta.url),'utf8')).db[0];
 const KEYS=['r1','r2','r3','r4','r5','r6','r7','r8','r9'];
-const TITLES=['1. 사전사후 결과','2. 사전사후 상세','3. 만족도','4. 만족도_심리적 안정감','5. 만족도_호소문제의 변화','6. 만족도_컨설팅 기대 및 효과','7. 만족도_전반적인 만족도(개선요인)','8. 첫회기 컨설팅에 대한 기대','9. 만족도_기타의견'];
+const TITLES=['1. 사전·사후 결과','2. 사전·사후 상세','3. 서비스 만족도','4. 심리적 안정감','5. 호소문제의 변화','6. 컨설팅 기대 및 효과','7. 전반적인 만족도 및 개선요인','8. 첫 회기 컨설팅에 대한 기대','9. 기타 의견'];
+// Titles also appear in the table of contents (slide 2) and the appendix: the analysis itself starts after cover, contents and overview.
+const firstAt=(ppt,t)=>ppt.slides.findIndex((s,i)=>i>=3&&s.texts.includes(t));
 const PRIVATE=['개인-','01012341234','응답원문','자유의견원문','결과원문','u-p0','pre-p0','post-p0','admin01','consult01'];
 let O;
 test.beforeAll(async()=>{
@@ -109,13 +111,26 @@ test.describe('admin aggregate PPTX download',()=>{
     expect(ppt.files).toEqual(expect.arrayContaining(['[Content_Types].xml','ppt/presentation.xml','docProps/core.xml']));
     expect(Math.abs(ppt.width-10692000)).toBeLessThan(400);expect(Math.abs(ppt.height-7560000)).toBeLessThan(400);   // A4 landscape 297x210 mm
     expect(ppt.slides.length).toBeGreaterThanOrEqual(9);
-    // First slide: report information and the first analysis together.
+    // First slide: an independent cover with the report information (editable text, background picture only); the analyses start on slide 2.
     const first=ppt.slides[0].texts;
-    for(const t of ['세컨플래닝 통합 분석보고서','대상 조직','테스트 기업','집계 시각','기준 인원',TITLES[0]])expect(first,t).toContain(t);
+    for(const t of ['세컨플래닝 통합 분석보고서','대상 조직','테스트 기업','선택 고객사','집계 시각'])expect(first,t).toContain(t);
+    expect(first.some(t=>t.includes('개인을 식별할 수 있는 정보는 포함하지 않습니다'))).toBe(true);
+    expect(first).not.toContain(TITLES[0]);expect(ppt.slides[0].tables+ppt.slides[0].charts+ppt.slides[0].pictures).toBe(0);
+    expect(ppt.slides[0].xml).toContain('<p:bg>');
+    // Slide 2 is the table of contents, slide 3 the analysis overview with the detailed figures, the analyses start on slide 4.
+    expect(ppt.slides[1].texts).toContain('목차');expect(ppt.slides[2].texts).toContain('분석 개요');
+    for(const t of ['전체 분석 대상 인원','사전진단 제출 인원','유효 사전진단 응답 인원','사전·사후 참여 인원','만족도 응답 인원'])expect(ppt.slides[2].texts,t).toContain(t);
+    expect(ppt.slides[3].texts).toContain(TITLES[0]);
+    for(const t of ['사전진단 제출 인원','분석 조건 및 범위'])expect(ppt.slides.some((sl,i)=>i!==2&&sl.texts.includes(t)),t).toBe(false);
     expect(first.some(t=>/\d{4}\. \d{1,2}\. \d{1,2}\..*\(KST\)$/.test(t))).toBe(true);
     // Nine analyses in order, once each as a slide title.
-    const at=TITLES.map(t=>ppt.slides.findIndex(s=>s.texts.includes(t)));
+    const at=TITLES.map(t=>firstAt(ppt,t));
     expect(at.every(i=>i>=0)).toBe(true);expect([...at].sort((a,b)=>a-b)).toEqual(at);expect(new Set(at).size).toBe(9);
+    // The table of contents carries the real slide numbers (the number follows its title); every slide below the cover shows its own number.
+    const toc=ppt.slides[1].texts;
+    for(const [k,t] of TITLES.entries())expect(toc[toc.indexOf(t)+1],t).toBe(String(at[k]+1));
+    expect(toc[toc.indexOf('분석 개요')+1]).toBe('3');
+    for(const [i,sl] of ppt.slides.entries())if(i>0){const k=sl.texts.indexOf('The Human Data Center · www.humandc.co.kr · © 2026 JMCAREER');expect(sl.texts[k+1],'slide '+(i+1)).toBe(String(i+1))}
     // Same words as the printed report (chart pictures excluded): every text of the print copy is in the deck.
     const deck=norm(ppt.text.join(' '));
     for(const t of printed)expect(deck,t).toContain(t);
@@ -136,7 +151,7 @@ test.describe('admin aggregate PPTX download',()=>{
     // Charts are native PowerPoint charts (chart part + embedded workbook for "Edit Data"), no longer chart pictures.
     const nCharts=ppt.slides.reduce((n,s)=>n+s.charts,0);
     expect(nCharts).toBeGreaterThanOrEqual(8);expect(ppt.chartParts.length).toBe(nCharts);expect(ppt.embeddings.length).toBe(nCharts);
-    expect(ppt.slides.reduce((n,s)=>n+s.pictures,0)).toBe(0);expect(ppt.media.length).toBe(0);
+    expect(ppt.slides.reduce((n,s)=>n+s.pictures,0)).toBe(0);expect(ppt.media).toHaveLength(1);expect(ppt.media[0]).toMatch(/\.jpe?g$/);   // only the cover's slide background; no chart pictures
     expect(ppt.slides.reduce((n,s)=>n+s.texts.length,0)).toBeGreaterThan(200);
     // No personal data or raw opinions, no broken values.
     for(const v of PRIVATE)expect(ppt.everything,v).not.toContain(v);
@@ -175,11 +190,11 @@ test.describe('admin aggregate PPTX download',()=>{
   test('2 empty results: every analysis still has its slide with the reason, no figures invented',async({page})=>{
     const h=seed([]);await open(page,h);await openReport(page);
     const {buffer}=await download(page),ppt=await readPptx(buffer);
-    const at=TITLES.map(t=>ppt.slides.findIndex(s=>s.texts.includes(t)));
+    const at=TITLES.map(t=>firstAt(ppt,t));
     expect(at.every(i=>i>=0)).toBe(true);expect(new Set(at).size).toBe(9);
     const all=ppt.text.join(' ');
     expect(all).toContain('사전·사후를 모두 완료한 참여자가 아직 없습니다.');expect(all).toContain('8번 분석에 유효한 사전진단 응답자가 아직 없습니다.');
-    expect(all).toContain('사전 제출 0명 · 8번 유효 사전진단 0명');
+    expect(all).toContain('사전진단 제출 인원');expect(all).toContain('유효 사전진단 응답 인원');
     expect(all).not.toMatch(/NaN|undefined|Infinity/);expect(ppt.slides.reduce((n,s)=>n+s.pictures,0)).toBe(0);
     for(const v of PRIVATE)expect(ppt.everything,v).not.toContain(v);
   });
@@ -193,7 +208,7 @@ test.describe('admin aggregate PPTX download',()=>{
       const {slides,stats}=planReport(holder.firstElementChild);holder.remove();return {n:slides.length,stats,PAGE_PX};
     });
     await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
-    expect(real.stats.oversize).toBe(0);expect(real.PAGE_PX).toBe(733);expect(real.n).toBeGreaterThanOrEqual(9);
+    expect(real.stats.oversize).toBe(0);expect(real.PAGE_PX).toBeGreaterThan(600);expect(real.PAGE_PX).toBeLessThan(733);expect(real.n).toBeGreaterThanOrEqual(12);   // body height of a slide (A4 landscape less header and footer)
     const split=await page.evaluate(async()=>{
       const {planReport}=await import('/live/report-pptx.js');
       const body=Array.from({length:90},(_,i)=>`<tr><td>그룹 ${i+1}</td><td>1 / 1 / 0명</td><td>10</td><td>12</td><td>20%</td></tr>`).join('');
@@ -206,7 +221,8 @@ test.describe('admin aggregate PPTX download',()=>{
     });
     const summary=split.slides.filter(s=>s.title==='집단 비교·기간별 추이 요약');
     expect(summary.length).toBeGreaterThanOrEqual(3);expect(split.stats.oversize).toBe(0);
-    expect(summary.slice(1).every(s=>s.first==='cont')).toBe(true);
+    expect(summary.slice(1).every(s=>s.texts.includes('집단 비교·기간별 추이 요약 (계속)'))).toBe(true);   // continuation slides keep the analysis title in the running header
+    expect(summary.every(s=>s.texts.includes('집단 비교·기간별 추이 요약')||s.texts.includes('집단 비교·기간별 추이 요약 (계속)'))).toBe(true);
     const chunks=summary.flatMap(s=>s.tables);
     expect(chunks.every(t=>t.head==='대상')).toBe(true);
     expect(chunks.reduce((n,t)=>n+t.rows-1,0)).toBe(90);                       // every body row exactly once
@@ -240,7 +256,7 @@ test.describe('admin aggregate PPTX download',()=>{
   test('6 a block taller than a slide is never handed out as a normal file',async({page})=>{
     const h=seed(people(11,9));await open(page,h);await openReport(page);
     let downloads=0;page.on('download',()=>{downloads++});
-    await page.addStyleTag({content:'#admin-aggregate-ppt .aggp-h{height:900px!important}'});
+    await page.addStyleTag({content:'#admin-aggregate-ppt .aggp-sec[data-aggp="r1"] .tiles{height:900px!important}'});
     await pptButton(page).click();
     await expect(sec(page).locator('[data-analysis-output-status]')).toContainText('PPT 슬라이드 한 장보다 커서 PPT 파일을 만들지 않았습니다');
     await page.waitForTimeout(800);expect(downloads).toBe(0);

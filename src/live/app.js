@@ -301,16 +301,29 @@ async function exportPptx(data,current=()=>true){
   }catch(error){if(!stale())pptStatus(error?.code==='PPT_OVERSIZE'?'일부 내용이 PPT 슬라이드 한 장보다 커서 PPT 파일을 만들지 않았습니다. 통합보고서 인쇄(PDF 저장)를 이용해 주세요.':'PPT 파일을 만들지 못했습니다. 다시 시도해 주세요.')}
   finally{holder.remove();pptBusy=false}
 }
-function printAnalysis(data){
+async function printAnalysis(data){
   clearAggregatePrint();
   const el=document.createElement('div');el.id='admin-aggregate-print';el.hidden=true;el.innerHTML=adminAggregatePrintView(data,{organizationName});
-  document.body.appendChild(el);document.body.classList.add('agg-printing');window.addEventListener('afterprint',clearAggregatePrint,{once:true});
-  try{window.print()}catch{clearAggregatePrint()}
+  document.body.appendChild(el);
+  // Submission report: the semantic copy above stays hidden; the pages are cut in an off-screen holder of one page-body width
+  // (report-layout.js, the same layout the PPTX uses) and the finished A4 pages are what the browser prints.
+  const holder=document.createElement('div');holder.id='admin-aggregate-ppt';holder.setAttribute('aria-hidden','true');holder.innerHTML=el.innerHTML;document.body.appendChild(holder);
+  try{
+    const layout=await import('./report-layout.js');
+    await document.fonts?.ready;
+    if(!el.isConnected)return;
+    const res=layout.layoutStable(holder.firstElementChild);
+    layout.fillPageNumbers(el.firstElementChild,res.anchors);
+    const pages=layout.renderPdfPages(res);pages.id='admin-aggregate-pages';pages.setAttribute('aria-hidden','true');
+    holder.remove();document.body.appendChild(pages);document.body.classList.add('agg-printing');window.addEventListener('afterprint',clearAggregatePrint,{once:true});
+    window.print();
+  }catch{clearAggregatePrint()}
+  finally{holder.remove()}
 }
 // REQ-A-016: whole-report printing. The printable copy is built from the loaded, checked response
 // (no new request, no recalculation, nothing stored) outside #app so re-rendering cannot change it,
 // and it is removed after printing, on reload, on company change and on logout.
-function clearAggregatePrint(){pptRun++;document.getElementById('admin-aggregate-print')?.remove();document.body.classList.remove('agg-printing')}
+function clearAggregatePrint(){pptRun++;document.getElementById('admin-aggregate-print')?.remove();document.getElementById('admin-aggregate-pages')?.remove();document.body.classList.remove('agg-printing')}
 // REQ-A-001/002 read-only management lists, painted in place like the progress section.
 function paintDirectory(scoped=false){
   const el=scoped?$('.admin-company-view'):$('#admin-directory');if(!el)return;

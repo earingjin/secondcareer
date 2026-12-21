@@ -185,20 +185,20 @@ export function r8View(d){
   <table><thead><tr><th>응답 항목</th><th>인원</th><th>비율</th></tr></thead><tbody>${r.options.map((o,i)=>`<tr><td>${esc(o)}</td><td>${r.counts[i]}명</td><td>${r.percentages[i]}%</td></tr>`).join('')}</tbody></table>
   <p class="hintline" data-agg-method>사전진단을 최종 제출하고 진단 응답과 첫 회기 기대 문항이 유효한 ${r.n}명을 기준으로 합니다. 각 비율은 선택 인원 ÷ 기준 인원 × 100(소수 첫째 자리 반올림)입니다. 최대 2개 선택을 모두 세며 순위 가중치는 없습니다. 동점은 보기 순서가 먼저입니다.</p>`;
 }
-export function r9View(d){
+export function r9View(d,{print=false}={}){
   const r=d.analyses.r9;
   return `<div class="qbar">Q 8.0 더 나은 서비스를 위한 개인적인 의견, 담당 컨설턴트에게 보내는 메시지, 개선할 사항 등을 주시면 소중하게 경청하겠습니다.</div>
   <p class="hintline" data-agg-opinion-protection>개인정보 보호를 위해 자유 의견 원문과 발췌문은 제공하지 않습니다. 의견 응답 건수와 고정 키워드별 집계만 표시합니다.</p>
   <p class="fnote" data-agg-opinion-count>자유 의견 응답 ${r.opinions}건 · 분석 대상 ${r.n}명</p>
   ${r.opinions?'':'<div class="empty" data-agg-no-opinions>작성된 의견이 없습니다.</div>'}
-  <h3 class="st">의견 키워드 (문구 포함 여부 기준 자동 집계)</h3>${r.keywords.map(k=>hbrow(esc(k.label),k.pct,`<b>${k.pct}%</b>${k.count}건`)).join('')}
+  ${print&&!r.opinions?'':`<h3 class="st">의견 키워드 (문구 포함 여부 기준 자동 집계)</h3>${r.keywords.map(k=>hbrow(esc(k.label),k.pct,`<b>${k.pct}%</b>${k.count}건`)).join('')}`}
   <p class="hintline" data-agg-method>의견 앞뒤 공백을 제거한 후 내용이 있는 응답을 셉니다. 키워드는 표시 순서대로 고정하며 문구가 일부 문자열에 포함되어도 집계합니다. 같은 키워드의 반복은 의견당 1건이며 한 의견에 여러 키워드가 포함될 수 있습니다. 비율은 키워드 포함 의견 수 ÷ 내용이 있는 의견 ${r.opinions}건 × 100(소수 첫째 자리 반올림)이며 의견이 없으면 0%입니다. 대소문자 변환이나 내부 공백 제거는 하지 않습니다.</p>`;
 }
 const companyLabel=d=>d.analysisLabel?esc(d.analysisLabel):d.scope==='company'?esc(d.companyName):'조직 전체';
 const generatedLabel=d=>esc(`${new Date(d.generatedAt).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})} (KST)`);
 // One analysis as the screen shows it: Base line, body, base/exclusion notes. The screen tab and
 // the printed report both use this, so they render the same server figures the same way.
-export function tabParts(data,key){
+export function tabParts(data,key,{print=false}={}){
   const p=data.population,detail=['r4','r5','r6'].includes(key),sat=key==='r3'||key==='r7'||key==='r9'||detail;
   let body;
   if(key==='r8')body=data.prePopulation.n?r8View(data):'<div class="empty" data-agg-empty>8번 분석에 유효한 사전진단 응답자가 아직 없습니다.</div>';
@@ -206,7 +206,7 @@ export function tabParts(data,key){
   else if(!p.n)body='<div class="empty" data-agg-empty>사전·사후를 모두 완료한 참여자가 아직 없습니다.</div>';
   else if(sat&&!p.satN)body='<div class="empty" data-agg-empty>사후 만족도 설문에 응답한 참여자가 아직 없습니다.</div>';
   else if(detail&&!p.detailN)body='<div class="empty" data-agg-empty>만족도와 사전 기대 응답이 모두 완전한 참여자가 아직 없습니다.</div>';
-  else body=({r1:r1View,r2:r2View,r3:r3View,r4:r4View,r5:r5View,r6:r6View,r7:r7View,r9:r9View})[key](data);
+  else body=({r1:r1View,r2:r2View,r3:r3View,r4:r4View,r5:r5View,r6:r6View,r7:r7View,r9:r9View})[key](data,{print});
   const base=key==='r8'?`<div class="rbase" data-agg-base>[Base: ${companyLabel(data)} 8번 유효 사전진단 응답자(n=${data.prePopulation.n}), 단위: 명] · 집계 시각 ${generatedLabel(data)}</div>`:data.post.available?`<div class="rbase" data-agg-base>[Base: ${companyLabel(data)} 사전·사후 참여자(n=${p.n})${sat&&p.n?`, 만족도 응답 n=${detail?p.detailN:p.satN}`:''}, 단위: 명] · 집계 시각 ${generatedLabel(data)}</div>`:'';
   const partial=detail&&data.post.available&&p.satN>p.detailN?`<p class="hintline" data-agg-detail-base>만족도 응답 ${p.satN}명 중 사전 기대·만족도 선택 응답이 완전한 ${p.detailN}명을 이 화면의 기준으로 합니다(나머지 ${p.satN-p.detailN}명 제외).</p>`:'';
   const excluded=key==='r8'&&data.prePopulation.excludedInvalid?`<p class="hintline" data-agg-excluded>사전진단을 제출했지만 진단 또는 첫 회기 기대 응답이 유효하지 않아 제외한 참여자 ${data.prePopulation.excludedInvalid}명</p>`:key!=='r8'&&data.post.available&&p.excludedInvalid?`<p class="hintline" data-agg-excluded>두 진단을 모두 제출했지만 응답이 완전하지 않아 제외한 참여자 ${p.excludedInvalid}명</p>`:'';
@@ -273,7 +273,8 @@ const CHART_ROWS=5;
 // the screen. The screen can additionally open one group's or period's nine analyses.
 export function breakdownSummary(title,rows,kind,{axis,detail,print}={}){
   if(!Array.isArray(rows))return '';
-  if(!rows.length)return `<h3>${title}</h3><p>자료 없음</p>`;
+  const h3=print?`<h3 data-aggp-anchor="${kind}">`:'<h3>';
+  if(!rows.length)return `${h3}${title}</h3><p>자료 없음</p>`;
   const axisName=comparisonAxes.find(([key])=>key===axis)?.[1];
   const chartTitle=axisName?axisName+' 비교':title;
   const table=rows=>`<table class="t" ${detail===undefined?'data-aggp-summary-table':'data-analysis-summary-table'}="${kind}"><thead><tr><th>대상</th><th>분석 대상</th><th>기준 인원 (8번 유효 사전진단 / 사전·사후 대응 / 만족도)</th><th>사전 합계</th><th>사후 합계</th><th>변화율</th></tr></thead><tbody>${rows.map((row,i)=>{
@@ -284,23 +285,49 @@ export function breakdownSummary(title,rows,kind,{axis,detail,print}={}){
   // Print/PPT only (detail===undefined, more than one chart): each chart is followed by the table rows it draws, one content group per chart.
   if(print&&rows.length>CHART_ROWS){
     const charts=breakdownChartList(rows,kind,chartTitle);
-    return `<h3>${title}</h3>${axisName?`<p class="hintline">비교 기준 · ${esc(axisName)}</p>`:''}${charts.map((chart,i)=>`<div class="aggp-group">${legend2('사전 평균','사후 평균')}${chart}${table(rows.slice(i*CHART_ROWS,(i+1)*CHART_ROWS),i*CHART_ROWS)}</div>`).join('')}`;
+    return `${h3}${title}</h3>${axisName?`<p class="hintline">비교 기준 · ${esc(axisName)}</p>`:''}${charts.map((chart,i)=>`<div class="aggp-group">${legend2('사전 평균','사후 평균')}${chart}${table(rows.slice(i*CHART_ROWS,(i+1)*CHART_ROWS),i*CHART_ROWS)}</div>`).join('')}`;
   }
   const chart=breakdownCharts(rows,kind,chartTitle);
-  return `<h3>${title}</h3>${axisName?`<p class="hintline">비교 기준 · ${esc(axisName)}</p>`:''}${legend2('사전 평균','사후 평균')}${chart}${detail===undefined?table(rows,0):`<div class="scroll">${table(rows,0)}</div>`}`;
+  return `${h3}${title}</h3>${axisName?`<p class="hintline">비교 기준 · ${esc(axisName)}</p>`:''}${legend2('사전 평균','사후 평균')}${chart}${detail===undefined?table(rows,0):`<div class="scroll">${table(rows,0)}</div>`}`;
 }
 function summaryView(data){
   const groups=data.comparison?.groups,buckets=data.trend?.buckets;
   if(!Array.isArray(groups)&&!Array.isArray(buckets))return '';
-  return `<div class="aggp-summary" data-aggp-summary><h2>집단 비교·기간별 추이 요약</h2>${breakdownSummary('집단 비교',groups,'comparison',{axis:data.comparison?.axis,print:true})}${trendOverlap(data.trend)}${breakdownSummary(trendTitle(data.trend),buckets,'trend',{print:true})}</div>`;
+  return `<div class="aggp-summary" data-aggp-summary data-aggp-title="집단 비교·기간별 추이 요약" data-aggp-label="추가 분석" data-aggp-anchor="summary"><h2 class="aggp-h">집단 비교·기간별 추이 요약</h2>${breakdownSummary('집단 비교',groups,'comparison',{axis:data.comparison?.axis,print:true})}${trendOverlap(data.trend)}${breakdownSummary(trendTitle(data.trend),buckets,'trend',{print:true})}</div>`;
 }
+// Submission report structure (print and PPT only; the screen keeps AGGREGATE_TABS): PART 01-03 with the nine analyses in their fixed order.
+export const REPORT_PARTS=[
+  [1,'퇴직준비도 변화 분석',[['r1','1. 사전·사후 결과'],['r2','2. 사전·사후 상세']]],
+  [2,'서비스 만족도 및 컨설팅 효과',[['r3','3. 서비스 만족도'],['r4','4. 심리적 안정감'],['r5','5. 호소문제의 변화'],['r6','6. 컨설팅 기대 및 효과']]],
+  [3,'고객 요구사항 및 의견',[['r7','7. 전반적인 만족도 및 개선요인'],['r8','8. 첫 회기 컨설팅에 대한 기대'],['r9','9. 기타 의견']]]];
+export const APPENDIX_TITLE='부록. 지표 정의 및 통계 산출 기준';
+const METHOD=/<p class="hintline" data-agg-method>[\s\S]*?<\/p>/g;
+const kv=(rows,cls='')=>`<dl class="aggp-meta ${cls}">${rows.map(([k,v,attr])=>`<div><dt>${k}</dt><dd ${attr||`data-aggp-meta="${k}"`}>${v}</dd></div>`).join('')}</dl>`;
+const tocRow=(cls,text,key)=>`<div class="toc-row ${cls}"><span class="toc-t">${text}</span><i class="toc-d"></i>${key?`<span class="toc-n" data-aggp-pageno="${key}">00</span>`:''}</div>`;
 export function adminAggregatePrintView(data,{organizationName=''}={}){
-  const p=data.population,org=typeof organizationName==='string'&&organizationName.trim()?esc(organizationName.trim()):'관리자 계정의 소속 조직 (조직명 정보 없음)';
-  const counts=[...(Number.isInteger(data.targetCount)?[`분석 대상 ${data.targetCount}명`]:[]),`사전 제출 ${data.prePopulation.n+(data.prePopulation.excludedInvalid||0)}명 · 8번 유효 사전진단 ${data.prePopulation.n}명`,...(data.post.available?[`사전·사후 참여자 ${p.n}명`,`만족도 응답 ${p.satN}명`]:['사전·사후 분석 미집계 (사후진단 기능 사용 안 함)'])].join(' · ');
-  const meta=[['대상 조직',org],['선택 고객사',data.scope==='company'?esc(data.companyName):companyLabel(data)],['집계 시각',generatedLabel(data)],['기준 인원',counts],...(data.analysisConditions?[['분석 조건',esc(data.analysisConditions)]]:[])].map(([k,v])=>`<div><dt>${k}</dt><dd data-aggp-meta="${k}">${v}</dd></div>`).join('');
-  const head=`<header class="aggp-head"><h1>세컨플래닝 통합 분석보고서</h1><dl class="aggp-meta">${meta}</dl>
-  <p class="hintline" data-aggp-privacy>서버에서 집계한 인원·평균·비율만 담습니다. 개인별 응답, 이름, 연락처, 로그인 ID, 참여자 ID와 자유 의견 원문은 포함하지 않습니다. 화면과 같은 집계 결과를 그대로 출력하며 다시 계산하지 않습니다.</p></header>`;
+  const p=data.population,orgText=typeof organizationName==='string'&&organizationName.trim()?organizationName.trim():'관리자 계정의 소속 조직 (조직명 정보 없음)',org=esc(orgText);
+  const customer=data.scope==='company'?esc(data.companyName):companyLabel(data),generated=generatedLabel(data),n=v=>`${v}명`;
+  // Cover: brand picture and look of the Leading Guide cover (.cv rules of the page stylesheet); only the basic report identity is shown here.
+  const cover=`<header class="aggp-head aggp-cover cv" data-aggp-cover><div class="cv-top"><span class="cv-guide">Second Planning Integrated Analysis Report</span></div>
+  <div class="cv-paper"><div class="cv-sub">The better life, The better career</div><h1>세컨플래닝 통합 분석보고서</h1><div class="cv-en">Second Planning</div></div>
+  <div class="aggp-cover-card">${kv([['대상 조직',org,'data-aggp-cover-meta="대상 조직"'],['선택 고객사',customer,'data-aggp-cover-meta="선택 고객사"'],['집계 시각',generated,'data-aggp-cover-meta="집계 시각"']])}
+  <p class="hintline">본 보고서는 사전·사후 진단 결과를 집계한 통계 자료이며, 개인을 식별할 수 있는 정보는 포함하지 않습니다.</p></div>
+  <div class="cv-foot"><span>The Human Data Center / : www.humandc.co.kr</span><span>Copyright © 2026. JMCAREER. All rights reserved.</span></div></header>`;
+  // Sections: the "calculation basis" paragraphs of each analysis move to the appendix; the body keeps a reference to them.
+  const method={},sections=REPORT_PARTS.flatMap(([no,name,items])=>items.map(([k,l])=>{
+    let html=tabParts(data,k,{print:true});const notes=html.match(METHOD)||[];html=html.replace(METHOD,'');if(notes.length)method[k]=notes;
+    const ref=notes.length?`<p class="aggp-ref" data-aggp-appendix-ref>※ 지표 정의와 산출 기준은 부록 <span data-aggp-pageno="appendix:${k}">00</span>쪽을 참고하세요.</p>`:'';
+    return `<section class="aggp-sec" data-aggp="${k}" data-aggp-title="${esc(l)}" data-aggp-label="PART ${String(no).padStart(2,'0')} · ${esc(name)}" data-aggp-anchor="${k}"><h2 class="aggp-h">${esc(l)}</h2>${html}${ref}</section>`;
+  })).join('');
   const summary=summaryView(data);
-  const sections=AGGREGATE_TABS.map(([k,l])=>`<section class="aggp-sec" data-aggp="${k}"><h2 class="aggp-h">${esc(l)}</h2>${tabParts(data,k)}</section>`).join('');
-  return `<article class="aggp" data-aggp-company="${esc(data.companyId??'')}" data-aggp-generated="${esc(data.generatedAt)}">${head}${sections}${summary}</article>`;
+  const hasCmp=Array.isArray(data.comparison?.groups),hasTrend=Array.isArray(data.trend?.buckets);
+  const toc=`<section class="aggp-toc" data-aggp-toc data-aggp-title="목차"><h2 class="aggp-h">목차</h2><div class="aggp-toc-list">${tocRow('toc-item','분석 개요','overview')}${REPORT_PARTS.map(([no,name,items])=>tocRow('toc-part',`PART ${String(no).padStart(2,'0')}. ${esc(name)}`,items[0][0])+items.map(([k,l])=>tocRow('toc-item',esc(l),k)).join('')).join('')}${hasCmp||hasTrend?tocRow('toc-part','추가 분석',hasCmp?'comparison':'trend')+(hasCmp?tocRow('toc-item','집단 비교','comparison'):'')+(hasTrend?tocRow('toc-item',esc(trendTitle(data.trend)),'trend'):''):''}${Object.keys(method).length?tocRow('toc-part',esc(APPENDIX_TITLE),'appendix'):''}</div></section>`;
+  const overview=`<section class="aggp-overview" data-aggp-overview data-aggp-title="분석 개요" data-aggp-anchor="overview"><h2 class="aggp-h">분석 개요</h2>
+  <h3 class="aggp-oh">보고서 정보</h3>${kv([['대상 조직',org],['선택 고객사',customer],['집계 시각',generated],['분석 조건 및 범위',data.analysisConditions?esc(data.analysisConditions):'별도 분석 조건 없이 선택한 범위 전체를 집계했습니다.']].map(([k,v])=>k==='분석 조건 및 범위'?[k,v,'data-aggp-meta="분석 조건"']:[k,v]))}
+  <h3 class="aggp-oh">분석 대상 현황</h3>${kv([['전체 분석 대상 인원',Number.isInteger(data.targetCount)?n(data.targetCount):'-'],['사전진단 제출 인원',n(data.prePopulation.n+(data.prePopulation.excludedInvalid||0))],['유효 사전진단 응답 인원',n(data.prePopulation.n)],['사전·사후 참여 인원',data.post.available?n(p.n):'사후진단 미사용'],['만족도 응답 인원',data.post.available?n(p.satN):'사후진단 미사용']])}
+  <h3 class="aggp-oh">개인정보 보호 및 집계 기준 안내</h3>
+  <p class="aggp-notice" data-aggp-privacy>본 보고서는 사전·사후 진단 응답을 집계한 통계 자료입니다. 인원, 평균, 비율 등 집계 결과만 수록하며, 개인별 응답과 이름·연락처·로그인 ID·참여자 ID 등 개인을 식별할 수 있는 정보, 자유 의견 원문은 포함하지 않습니다. 분석 결과는 집계 시점의 자료를 그대로 옮긴 것이며 보고서 작성 과정에서 다시 계산하지 않았습니다.</p></section>`;
+  const names=Object.fromEntries(REPORT_PARTS.flatMap(([,,items])=>items));
+  const appendix=!Object.keys(method).length?'':`<section class="aggp-appendix" data-aggp-appendix data-aggp-title="${esc(APPENDIX_TITLE)}" data-aggp-label="부록" data-aggp-anchor="appendix"><h2 class="aggp-h">${esc(APPENDIX_TITLE)}</h2>${Object.keys(names).filter(k=>method[k]).map(k=>`<h3 class="aggp-ah" data-aggp-anchor="appendix:${k}">${esc(names[k])}</h3>${method[k].join('')}`).join('')}</section>`;
+  return `<article class="aggp" data-aggp-company="${esc(data.companyId??'')}" data-aggp-generated="${esc(data.generatedAt)}" data-aggp-org="${esc(orgText)}">${cover}${toc}${overview}${sections}${summary}${appendix}</article>`;
 }
