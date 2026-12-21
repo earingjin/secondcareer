@@ -145,7 +145,7 @@ function chromeCmds(c,stats){
   const L=(x,y,w,h,color)=>({type:'box',x:x*IN,y:y*IN,w:w*IN,h:h*IN,fill:{color,transparency:0},radius:0,line:null});
   const fy=PAGE_H_PX-PAD_Y-FOOT_H;
   return [T(PAD_X,PAD_Y,620,14,c.label,11,'2F7C82',{bold:true}),T(PAD_X+BODY_W-300,PAD_Y,300,14,c.brand,11,'2F7C82',{bold:true,align:'right'}),
-    T(PAD_X,PAD_Y+16,480,24,c.title,20,'223E47',{bold:true}),T(PAD_X+480,PAD_Y+16,BODY_W-480,24,c.base,9.5,'5D7074',{align:'right'}),
+    T(PAD_X,PAD_Y+16,480,24,c.title,21,'223E47',{bold:true}),T(PAD_X+480,PAD_Y+16,BODY_W-480,24,c.base,9.5,'5D7074',{align:'right'}),
     L(PAD_X,PAD_Y+HEAD_H-12,BODY_W,1.5,'2F7C82'),
     L(PAD_X,fy-3,BODY_W,1,'D5E5E2'),T(PAD_X,fy,420,FOOT_H-4,c.footL,9,'7D9093'),T(PAD_X+BODY_W/2-260,fy,520,FOOT_H-4,c.footC,9,'7D9093',{align:'center'}),T(PAD_X+BODY_W-120,fy,120,FOOT_H-4,c.no,10.5,'2F7C82',{bold:true,align:'right'})].filter(Boolean);
 }
@@ -178,8 +178,8 @@ async function svgToPng(svg,w,h){
   return canvas.toDataURL('image/png').replace(/^data:/,'');
 }
 
-const AX={fontFace:'Malgun Gothic',color:'5D7074',size:8};
-const barBase=(c,extra)=>({x:c.x,y:c.y,w:c.w,h:c.h,showLegend:false,showTitle:false,catAxisLabelFontFace:AX.fontFace,valAxisLabelFontFace:AX.fontFace,catAxisLabelFontSize:AX.size,valAxisLabelFontSize:AX.size,catAxisLabelColor:AX.color,valAxisLabelColor:AX.color,dataLabelFontFace:AX.fontFace,dataLabelFontSize:AX.size,dataLabelColor:'2B3A3D',valAxisLabelFormatCode:'General',dataLabelFormatCode:'General',valGridLine:{color:'E3EAEC',size:.5},catGridLine:{style:'none'},...extra});
+const AX={fontFace:'Malgun Gothic',color:'4A5E62',size:9};   // 축·범례·값 글자: 인쇄본 SVG(.axis/.lab/.val)와 같은 색 계열
+const barBase=(c,extra)=>({x:c.x,y:c.y,w:c.w,h:c.h,showLegend:false,showTitle:false,catAxisLabelFontFace:AX.fontFace,valAxisLabelFontFace:AX.fontFace,catAxisLabelFontSize:AX.size,valAxisLabelFontSize:AX.size,catAxisLabelColor:AX.color,valAxisLabelColor:AX.color,dataLabelFontFace:AX.fontFace,dataLabelFontSize:AX.size,dataLabelColor:'223E47',dataLabelFontBold:true,valAxisLabelFormatCode:'General',dataLabelFormatCode:'General',valGridLine:{color:'E1ECEA',size:.5},catGridLine:{style:'none'},...extra});
 // One native chart per drawn chart: same series, categories and numbers as the figures above, editable through PowerPoint's "Edit Data".
 function addNativeChart(pptx,slide,c){
   const {spec}=c,T=pptx.charts,add=(t,d,o)=>slide.addChart(t,d,{altText:c.alt,...o});   // alt text = the chart's description (also the print copy's aria-label)
