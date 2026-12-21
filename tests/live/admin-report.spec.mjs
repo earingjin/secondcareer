@@ -296,8 +296,9 @@ test.describe('admin report screen',()=>{
     a.answers.reg.name='긴 이름 예시';a.answers.reg.email='long-address+'.repeat(5)+'@example.invalid';a.answers.reg.careers[0].co='긴 회사명 '.repeat(10);a.answers.reg.careers[0].task='긴 상담 업무 '.repeat(15);
     await open(page,h);await login(page);await page.locator('a[href="#admin-directory"]').click();await selectResult(row(page,'보고서대상'),'상담사용 세컨플래닝 프로파일');
     const fourth=page.locator('.counselor-profile-page');await expect(fourth).toContainText('01. 응답자 기본 정보');await page.emulateMedia({media:'print'});await page.evaluate(()=>window.dispatchEvent(new Event('beforeprint')));
-    const bounds=await fourth.evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth,height:el.scrollHeight,zoom:Number(el.style.zoom||1),last:el.lastElementChild.getBoundingClientRect().bottom,top:el.getBoundingClientRect().top}));
-    expect(bounds.scroll).toBeLessThanOrEqual(bounds.width+1);expect(bounds.zoom).toBeGreaterThan(0.6);expect(bounds.last-bounds.top).toBeLessThanOrEqual(1030);await fourth.screenshot({path:testInfo.outputPath('page4.png')});
+    const bounds=await fourth.evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth,height:el.scrollHeight,box:el.clientHeight,zoom:Number(el.style.zoom||1),last:el.lastElementChild.getBoundingClientRect().bottom,top:el.getBoundingClientRect().top}));
+    expect(bounds.scroll).toBeLessThanOrEqual(bounds.width+1);expect(bounds.zoom).toBeGreaterThan(0.6);expect(bounds.last-bounds.top).toBeLessThanOrEqual(1123);expect(bounds.height).toBeLessThanOrEqual(bounds.box+1);   // A4 page (297mm = 1123px): the content fits the fixed page without overflowing
+    await fourth.screenshot({path:testInfo.outputPath('page4.png')});
     expect(await fourth.locator('th,td').evaluateAll(cells=>cells.filter(el=>el.scrollWidth>el.clientWidth+1).length)).toBe(0);
     await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));await page.emulateMedia({media:null});expect(await pdfPages(page)).toBe(5);
   });

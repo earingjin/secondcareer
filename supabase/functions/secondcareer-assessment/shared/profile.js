@@ -29,10 +29,12 @@ function vResult(pp,role){
     <div class="cv-foot">${hdcLogo()}<span style="text-align:right">The Human Data Center / : www.humandc.co.kr<br>Copyright © 2026. JMCAREER. All rights reserved.</span></div></div></section>`;
   // p2 balance
   h+=`<section class="sheet rp">${sheetHead()}
+    <div class="report-head"><div><div class="eyebrow">01 / ASSESSMENT OVERVIEW</div><h2>세컨플래닝 밸런스 분석</h2></div><span class="smallbadge">${name}님 · 사전진단 결과</span></div>
     <div class="p2top"><div class="need"><div class="ttl">${leafSVG('#4A8A8E')}세컨플래닝의 필요성</div><p>세컨플래닝이란 원하는 경력목표 달성을 위해 준비해야하는 설계과정을 말합니다. 경력목표 달성을 위한 과정에서 필요한 5가지 요인을 확인하고 준비하면 커리어개발에 있어서 불확실성에 따른 리스크 감소, 성공적인 경력목표 달성에 도움을 받을 수 있습니다.</p></div>
     <div class="goal"><h4>${name}님이 작성한 경력목표</h4><div class="gl"><span>경력목표 1순위</span><b>${esc(goal1)}</b></div><div class="gl"><span>경력목표 2순위</span><b>${esc(goal2)}</b></div></div></div>
-    <div class="tealpill">세컨플래닝 밸런스</div>
-    <div class="myres"><div class="lab">나의 종합결과</div><div class="cells">${AREAS.map((a,i)=>`<div><div class="hd bg${AC[i]}">${HEADN[i]}</div><div class="lv">${gradeTxt(i,rw[i])}</div></div>`).join('')}</div></div>
+    <div class="section-bar"><span class="num">01</span><h3>나의 종합결과</h3></div>
+    <div class="myres"><div class="cells">${AREAS.map((a,i)=>`<div><div class="hd bg${AC[i]}">${HEADN[i]}</div><div class="sn">${sc[i]}</div><div class="lv">${gradeTxt(i,rw[i])}</div></div>`).join('')}</div></div>
+    <div class="section-bar"><span class="num">02</span><h3>5개 진단 영역별 비교</h3></div>
     <div class="band">${leafSVG('#4A8A8E')}세컨플래닝을 통해 5가지 영역의 밸런스를 확인해보세요.</div>
     <div class="bal-sub">${SUBL.map(([e,k])=>`<div><span>${e}</span><b>${k}</b></div>`).join('')}</div>
     <div class="bal-legend"><span><i style="background:var(--bar)"></i>나의 평균</span><span><i style="background:var(--avg)"></i>성인 평균</span></div>
@@ -40,11 +42,11 @@ function vResult(pp,role){
     <div class="bal-plot" role="img" aria-label="영역별 나의 평균과 성인 평균">${sc.map((v,i)=>`<div class="bal-col"><div class="bb me" style="height:${v}%"><em>${v}</em></div><div class="bb avg" style="height:${REF_AVG[i]}%"><em>${REF_AVG[i]}</em></div></div>`).join('')}</div></div>
     <div class="bal-x">${AREAS.map((a,i)=>`<div class="x${i}">${a.k}</div>`).join('')}</div>${uns?`<div class="unsure">${UNSURE_NOTE}</div>`:''}
     <div class="bal-ul">${AREAS.map(a=>`<ul>${a.tag.map(t=>`<li>${t}</li>`).join('')}</ul>`).join('')}</div>
-    <div class="tealpill">결과표를 읽는 방법</div>
+    <div class="section-bar"><span class="num">03</span><h3>결과표를 읽는 방법</h3></div>
     <div class="readtbl">${AREAS.map((a,i)=>`<div class="rrow"><div class="rl bg${AC[i]}">${a.k}<small>(${a.en})</small></div><p>${a.desc}</p></div>`).join('')}</div>${sheetFoot(2,total)}</section>`;
   // p3 detail
   h+=`<section class="sheet rp">${sheetHead()}
-    <div class="t3title">커리어플랜 세부 응답항목</div><div class="t3note">클라이언트가 응답한 문항 결과를 나타냅니다.</div>
+    <div class="report-head"><div><div class="eyebrow">02 / DETAILED RESULTS</div><h2 class="t3title">커리어플랜 세부 응답항목</h2></div><span class="smallbadge">15개 세부 항목</span></div><div class="t3note">클라이언트가 응답한 문항 결과를 나타냅니다.</div>
     <div class="t3head"><span>항목점수</span><span>세부항목</span><span class="sc"><i style="font-style:normal">매우 아니다</i><i style="font-style:normal">보통</i><i style="font-style:normal">매우 그렇다 <small>(5점 만점)</small></i></span></div>
     <div class="t3body">${AREAS.map((a,ai)=>`<div class="grp3"><div class="g-l"><b>${gradeTxt(ai,rw[ai])}</b><span>${sc[ai]}<small>점</small></span></div><div class="g-a">${a.k}</div><div class="g-f">${[0,1,2].map(j=>{const i=ai*3+j,v=p.pre[i];return `<div class="f3r"><div class="fn">${FACTORS[i][0]}</div><div class="ftrack"><div class="fbar" style="width:${v/5*100}%"></div><b style="left:calc(${v/5*100}% + 8px)">${v}</b></div></div>`}).join('')}</div></div>`).join('')}</div>
     <div class="cmt"><div class="cmt-h">코멘트</div><div class="cmt-b"><p style="font-weight:700;margin-bottom:8px">“${esc(CT[0])}”</p><p>${esc(CT[1])}</p></div></div>
@@ -54,11 +56,11 @@ function vResult(pp,role){
 
   if(c){
     const career=(r.careers||[])[0]||{},infoRow=(a,b,d,e)=>`<tr><th>${a}</th><td>${esc(b||'-')}</td><th>${d}</th><td>${esc(e||'-')}</td></tr>`;
-    h+=`<section class="sheet counselor-profile-page">${sheetHead('상담사용 프로파일')}<div class="ribbon">★ 응답자에게 공개하지 않음 ★</div>
+    h+=`<section class="sheet counselor-profile-page">${sheetHead('상담사용 프로파일')}<div class="report-head"><div><div class="eyebrow">03 / COUNSELOR ONLY</div><h2>상담사용 프로파일</h2></div><span class="ribbon internal">★ 응답자에게 공개하지 않음 ★</span></div>
     <h3 class="st">01. 응답자 기본 정보</h3><div class="scroll"><table class="t counselor-basic-info">${infoRow('응답자 이름',r.name||p.nick,'담당 상담사',cn?.n)}${infoRow('성별',r.gender,'생년월일',r.birthDate||r.birth)}${infoRow('휴대폰',r.phone,'이메일',r.email)}<tr><th>고객사</th><td colspan="3">${esc(p.officialCompany)}</td></tr>${infoRow('경력 기업명',career.co,'최근 직급/직책',career.title)}${infoRow('업무/부서',career.task,'해당업종',r.industry==='기타'&&r.industryEtc?r.industryEtc:r.industry)}${infoRow('기대소득수준',r.income==='기타'&&r.incomeEtc?r.incomeEtc:r.income,'개인정보 동의',agreed(p)?'동의':'-')}</table></div>
     <h3 class="st">02. 경력목표별 응답</h3><div class="scroll"><table class="t">${goalRow('1 · 직업준비 시작 시기',g.b11)+goalRow('2 · 퇴직 후 계획수준',g.b12)+goalRow('3 · 가장 관심을 두는 분야',g.b13)+goalRow('4 · 경력목표 선택이유',g.b14)+goalRow('5 · 달성가능성(%)',g.b15)+goalRow('6 · 예상 소요기간(개월)',g.b16)}</table></div>
     <h3 class="st">03. 커리어 컨설팅 서비스 기대 (사전/사후 효과성 문항)</h3><div class="scroll"><table class="t">${goalRow('현재 마음상태',e.d32)}<tr><th>컨설팅 호소문제 (우선순위)</th><td>${(e.d33||[]).map((x,i)=>`${i+1}순위 ${esc(x)}`).join('<br>')}</td></tr>${goalRow('컨설팅 목표 (이번 컨설팅을 통한 기대)',e.d34)}${goalRow('경력의 장애요소 2가지',e.d35)}<tr><th>첫 회기 진행방식</th><td>${(e.d36||[]).map((x,i)=>`${i+1}번 ${esc(x)}`).join('<br>')}</td></tr></table></div>${sheetFoot(4,5)}</section>`;
-    h+=`<section class="sheet">${sheetHead('상담사용 프로파일')}<h3 class="st">04. 응답자 종합결과</h3>
+    h+=`<section class="sheet">${sheetHead('상담사용 프로파일')}<div class="report-head"><div><div class="eyebrow">04 / DATA & EVALUATION</div><h2>응답자 종합결과 및 평가기준</h2></div><span class="internal">상담사용 전용</span></div><h3 class="st">04. 응답자 종합결과</h3>
     <div class="scroll"><table class="t c"><tr>${AREAS.map(a=>`<th>${a.k}</th>`).join('')}</tr><tr>${sc.map(v=>`<td><b>${v}</b></td>`).join('')}</tr><tr>${rw.map((r,i)=>`<td>${gradeTxt(i,r)}</td>`).join('')}</tr></table></div>
     <h3 class="st">응답문항 <span class="hintline" style="font-weight:600">1 전혀 아니다 · 2 아니다 · 3 보통 · 4 그렇다 · 5 매우 그렇다</span></h3>
     <div class="scroll"><table class="t zebra"><tr><th>#</th><th>영역</th><th>요인</th><th>문항</th><th>응답</th></tr>${FACTORS.map((f,i)=>`<tr><td>${i+1}</td><td>${i%3===0?AREAS[i/3].k:''}</td><td>${f[0]}</td><td>${esc(f[1])}</td><td style="text-align:center"><b>${p.pre[i]}</b></td></tr>`).join('')}</table></div>
