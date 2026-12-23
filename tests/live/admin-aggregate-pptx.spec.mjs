@@ -7,7 +7,7 @@ import {createRequire} from 'node:module';
 import {serve} from '../tools/serve-static.mjs';
 import {routePptx,readPptx} from './pptx-support.mjs';
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
-const TEMPLATE=JSON.parse(fs.readFileSync(new URL('../snapshot/fixture.json',import.meta.url),'utf8')).db[0];
+const TEMPLATE=JSON.parse(fs.readFileSync(new URL('./data/fixture.json',import.meta.url),'utf8')).db[0];
 const KEYS=['r1','r2','r3','r4','r5','r6','r7','r8','r9'];
 const TITLES=['1. 사전·사후 결과','2. 사전·사후 상세','3. 서비스 만족도','4. 심리적 안정감','5. 호소문제의 변화','6. 컨설팅 기대 및 효과','7. 전반적인 만족도 및 개선요인','8. 첫 회기 컨설팅에 대한 기대','9. 기타 의견'];
 // Titles also appear in the table of contents (slide 2) and the appendix: the analysis itself starts after cover, contents and overview.

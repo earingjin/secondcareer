@@ -18,7 +18,7 @@ test('submission remains locked across render and unlocks on failure',async({pag
  let submissions=0,release;const waiting=new Promise(resolve=>release=resolve);
  await page.route('**/functions/v1/secondcareer-public-assessment',async route=>{const b=route.request().postDataJSON();if(b.action==='submit'){submissions++;await waiting;return route.abort('failed')}await route.fulfill({json:{intakeId:b.intakeId,status:'draft',version:0,expiresAt:'2099-01-01T00:00:00Z'}})});
  await page.goto(server.url+'/?entry=pre&linkId='+link);await page.getByRole('button',{name:'사전진단 시작하기'}).click();
- const fixture=JSON.parse(fs.readFileSync('tests/snapshot/fixture.json','utf8')).db[0];await page.evaluate(async f=>{const {S}=await import('/shared/state.js');Object.assign(S.user,{reg:f.reg,goal:f.goal,expect:f.expect,done:f.done,pre:f.pre});goStep(5)},fixture);
+ const fixture=JSON.parse(fs.readFileSync('tests/live/data/fixture.json','utf8')).db[0];await page.evaluate(async f=>{const {S}=await import('/shared/state.js');Object.assign(S.user,{reg:f.reg,goal:f.goal,expect:f.expect,done:f.done,pre:f.pre});goStep(5)},fixture);
  modalOnce(page,dialog=>dialog.accept());await page.getByRole('button',{name:'바로 제출하기'}).click();await expect.poll(()=>submissions).toBe(1);
  await page.evaluate(()=>{render();mobilePreviousOrStep();mobilePrevious();mobileNext();publicReviewBack();setF('reg.name','변조');submitPre();publicRetry()});
  await expect(page.getByRole('button',{name:'바로 제출하기'})).toBeDisabled();expect(await page.evaluate(async()=>{const {S}=await import('/shared/state.js');return [S.step,S.user.reg.name]})).toEqual([5,fixture.reg.name]);expect(submissions).toBe(1);
@@ -63,7 +63,7 @@ test('anonymous survey saves, resumes and submits through mocked HTTP',async({pa
  await expect(page.locator('#q-A1')).toBeVisible();await expect(page.locator('#q-A2')).toHaveCount(0);
  await page.getByRole('radio',{name:'동의',exact:true}).click();await expect.poll(()=>actions.includes('draft')).toBeTruthy();
  await page.reload();await expect(page.locator('#q-A1')).toBeVisible();expect(actions).toContain('read');
- const fixture=JSON.parse(fs.readFileSync('tests/snapshot/fixture.json','utf8')).db[0];
+ const fixture=JSON.parse(fs.readFileSync('tests/live/data/fixture.json','utf8')).db[0];
  await page.evaluate(async f=>{const {S}=await import('/shared/state.js');Object.assign(S.user,{reg:f.reg,goal:f.goal,expect:f.expect,done:f.done,pre:f.pre});window.goStep(5)},fixture);
  await page.getByRole('button',{name:'응답 검토하기'}).click();await page.getByRole('button',{name:'최종 제출'}).click();await expect(page.getByText('설문 제출이 완료되었습니다.',{exact:false}).first()).toBeVisible();expect(actions).toContain('submit');
  await page.reload();await expect(page.getByText('설문 제출이 완료되었습니다.',{exact:false}).first()).toBeVisible();
@@ -111,7 +111,7 @@ test('failed draft retries and retains answers',async({page})=>{
 });
 
 test('complete saved draft resumes at review choice',async({page})=>{
- const f=JSON.parse(fs.readFileSync('tests/snapshot/fixture.json','utf8')).db[0];let started=false;
+ const f=JSON.parse(fs.readFileSync('tests/live/data/fixture.json','utf8')).db[0];let started=false;
  await page.route('**/functions/v1/secondcareer-public-assessment',async route=>{const b=route.request().postDataJSON();if(b.action==='start')started=true;await route.fulfill({json:{intakeId:b.intakeId,status:'draft',version:0,expiresAt:'2099-01-01T00:00:00Z',...(b.action==='read'?{answers:{reg:f.reg,goal:f.goal,expect:f.expect,done:f.done,pre:f.pre}}:{})}})});
  await page.goto(server.url+'/?entry=pre&linkId='+link);await expect(page.getByRole('button',{name:'사전진단 시작하기'})).toBeVisible();expect(started).toBeTruthy();await page.reload();await expect(page.getByText('모든 문항에 응답하셨습니다!')).toBeVisible();
 });
@@ -119,7 +119,7 @@ test('unknown submit response is confirmed with status',async({page})=>{
  let submitted=false;
  await page.route('**/functions/v1/secondcareer-public-assessment',async route=>{const b=route.request().postDataJSON();if(b.action==='submit'){submitted=true;return route.abort('failed')};return route.fulfill({json:{intakeId:b.intakeId,status:submitted?'submitted':'draft',version:submitted?1:0,expiresAt:'2099-01-01T00:00:00Z',...(submitted?{submittedAt:'2026-11-23T00:00:00Z'}:{})}})});
  await page.goto(server.url+'/?entry=pre&linkId='+link);await page.getByRole('button',{name:'사전진단 시작하기'}).click();await page.getByRole('radio',{name:'동의',exact:true}).click();
- const fixture=JSON.parse(fs.readFileSync('tests/snapshot/fixture.json','utf8')).db[0];
+ const fixture=JSON.parse(fs.readFileSync('tests/live/data/fixture.json','utf8')).db[0];
  await page.evaluate(async f=>{const {S}=await import('/shared/state.js');Object.assign(S.user,{reg:f.reg,goal:f.goal,expect:f.expect,done:f.done,pre:f.pre});window.goStep(5)},fixture);
  await page.getByRole('button',{name:'응답 검토하기'}).click();await page.getByRole('button',{name:'최종 제출'}).click();await expect(page.getByText('설문 제출이 완료되었습니다.',{exact:false}).first()).toBeVisible();
 });
@@ -155,7 +155,7 @@ test('review choice, correction, direct confirmation and duplicate submission gu
  let submissions=0;let release;const waiting=new Promise(resolve=>release=resolve);
  await page.route('**/functions/v1/secondcareer-public-assessment',async route=>{const b=route.request().postDataJSON();if(b.action==='submit'){submissions++;await waiting}await route.fulfill({json:{intakeId:b.intakeId,status:b.action==='submit'?'submitted':'draft',version:0,expiresAt:'2099-01-01T00:00:00Z'}})});
  await page.goto(server.url+'/?entry=pre&linkId='+link);await page.getByRole('button',{name:'사전진단 시작하기'}).click();
- const fixture=JSON.parse(fs.readFileSync('tests/snapshot/fixture.json','utf8')).db[0];
+ const fixture=JSON.parse(fs.readFileSync('tests/live/data/fixture.json','utf8')).db[0];
  await page.evaluate(async f=>{const {S}=await import('/shared/state.js');Object.assign(S.user,{reg:f.reg,goal:f.goal,expect:f.expect,done:f.done,pre:f.pre});goStep(5)},fixture);
  await expect(page.getByText('모든 문항에 응답하셨습니다!')).toBeVisible();
  await page.getByRole('button',{name:'응답 검토하기'}).click();await expect(page.locator('.rv').first()).toBeVisible();

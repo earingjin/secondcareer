@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import {createRequire} from 'node:module';
 import {serve} from '../tools/serve-static.mjs';
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
-const seedAnswers=(()=>{const d=JSON.parse(fs.readFileSync(new URL('../snapshot/fixture.json',import.meta.url),'utf8')).db[0];return {answers:Object.fromEntries(['reg','goal','pre','expect','done','preDate'].map(k=>[k,d[k]])),result:d.result}})();
+const seedAnswers=(()=>{const d=JSON.parse(fs.readFileSync(new URL('./data/fixture.json',import.meta.url),'utf8')).db[0];return {answers:Object.fromEntries(['reg','goal','pre','expect','done','preDate'].map(k=>[k,d[k]])),result:d.result}})();
 const C2='10000000-0000-4000-8000-000000000005';
 const P={submitted:'30000000-0000-4000-8000-000000000001',draft:'30000000-0000-4000-8000-000000000002',none:'30000000-0000-4000-8000-000000000003',otherCounselor:'30000000-0000-4000-8000-000000000004',otherOrg:'30000000-0000-4000-8000-000000000005',missing:'30000000-0000-4000-8000-0000000000ff'};
 

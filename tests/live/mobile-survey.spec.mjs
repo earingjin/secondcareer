@@ -9,7 +9,7 @@ let server;
 test.beforeAll(async()=>{server=await serve('src')});
 test.afterAll(async()=>{await server.close()});
 const order=['A1','A2','A3','A4','A5','PH','EM','A6','A7','A8','A9','A10','B11','B12','B13','B14','B15','B16',...Array.from({length:15},(_,i)=>'C'+(17+i)),'D32','D33','D34','D35','D36'];
-const seed=JSON.parse(fs.readFileSync(new URL('../snapshot/fixture.json',import.meta.url),'utf8')).db[0];
+const seed=JSON.parse(fs.readFileSync(new URL('./data/fixture.json',import.meta.url),'utf8')).db[0];
 const complete=()=>structuredClone(Object.fromEntries(['reg','goal','pre','expect','done'].map(key=>[key,seed[key]])));
 
 async function setup(page,{answers={},role='participant',disableMobile=false}={}){

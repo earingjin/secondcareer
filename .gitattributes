@@ -1,6 +1,6 @@
 legacy/** -text
 tests/golden/data/** -text
 tests/snapshot/baseline/** -text
-tests/snapshot/fixture.json -text
+tests/live/data/fixture.json -text
 src/** -text
 tests/contract/data/** -text

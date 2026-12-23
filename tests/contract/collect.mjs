@@ -1,5 +1,5 @@
 // 단계 2a 정답표 수집기: 문항 정의 · missing(p) · ansText(p, code) · toAssessment(연동 계약) · 시드/문구.
-// 대상 HTML 을 헤드리스 브라우저로 열어 전역 함수·상수를 직접 호출한다. 고정 입력은 tests/snapshot/fixture.json.
+// 대상 HTML 을 헤드리스 브라우저로 열어 전역 함수·상수를 직접 호출한다. 고정 입력은 tests/live/data/fixture.json.
 // 코드 안에서 문항 수 등 숫자는 일부러 리터럴로 쓴다(legacy 와 이후 단계 양쪽에서 같은 수집기를 쓰기 위해).
 import { chromium } from '@playwright/test';
 import { toUrl } from '../lib/target.mjs';

@@ -134,7 +134,7 @@ test('STEP 3 compatibility: existing participant pre-draft and submit remain ava
   expect(incomplete.status).toBe(400);
   expect(incomplete.data.error).toBe('ANSWERS_INCOMPLETE');
   expect(called).toHaveLength(1);
-  const fixture=JSON.parse(readFileSync('tests/snapshot/fixture.json','utf8')).db[0];
+  const fixture=JSON.parse(readFileSync('tests/live/data/fixture.json','utf8')).db[0];
   const complete=Object.fromEntries(['reg','goal','expect','done','pre'].map(k=>[k,structuredClone(fixture[k])]));
   const submitted=await h.call(h.assessment,ids.participant,{action:'submit',answers:complete,expectedUpdatedAt:null});
   expect(submitted.status).toBe(200);

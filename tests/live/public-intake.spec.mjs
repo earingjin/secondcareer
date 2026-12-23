@@ -10,7 +10,7 @@ vm.runInNewContext(code,{module,exports:module.exports,crypto:webcrypto,Request,
 const {makeHandler}=module.exports;
 const bundle=buildSync({stdin:{contents:`export {computeResult} from './supabase/functions/secondcareer-assessment/js/05-engine.js'; export {missing,sanitize} from './supabase/functions/secondcareer-assessment/shared/pre-validation.ts';`,resolveDir:process.cwd()},bundle:true,platform:'node',format:'cjs',write:false}).outputFiles[0].text;
 const engine={exports:{}};vm.runInNewContext(bundle,{module:engine,exports:engine.exports,crypto:webcrypto,Uint32Array,TextEncoder});
-const fixture=JSON.parse(fs.readFileSync('tests/snapshot/fixture.json','utf8')).db[0];
+const fixture=JSON.parse(fs.readFileSync('tests/live/data/fixture.json','utf8')).db[0];
 const answers=()=>Object.fromEntries(['reg','goal','expect','done','pre'].map(k=>[k,structuredClone(fixture[k])]));
 const request=()=>({action:'start',linkId:randomUUID(),intakeId:randomUUID(),requestId:randomUUID(),accessToken:randomBytes(32).toString('base64url')});
 const call=async(h,b)=>{const r=await h(new Request('http://localhost/intake',{method:'POST',body:JSON.stringify(b)}));return {status:r.status,data:await r.json()}};

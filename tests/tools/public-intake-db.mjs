@@ -26,7 +26,7 @@ const module={exports:{}};vm.runInNewContext(buildSync({entryPoints:['supabase/f
 const db={rpc:async(name,args)=>({data:await rest('rpc/'+name,'POST',args)})};
 const handler=module.exports.makeHandler(db,()=>true);
 const call=async(b,handle=handler)=>{const r=await handle(new Request('http://localhost/intake',{method:'POST',body:JSON.stringify(b)}));return {status:r.status,data:await r.json()}};
-const fixture=JSON.parse(fs.readFileSync('tests/snapshot/fixture.json','utf8')).db[0];
+const fixture=JSON.parse(fs.readFileSync('tests/live/data/fixture.json','utf8')).db[0];
 const answers=Object.fromEntries(['reg','goal','expect','done','pre'].map(k=>[k,fixture[k]]));
 const startRequest=(linkId=link)=>({action:'start',linkId,intakeId:randomUUID(),accessToken:randomBytes(32).toString('base64url'),requestId:randomUUID()});
 const b=startRequest();

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { newPage, LEGACY_HTML } from '../golden/collect.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-export const FIXTURE_FILE = path.join(here, 'fixture.json');
+export const FIXTURE_FILE = path.join(here, '..', 'live', 'data', 'fixture.json');
 
 // 브라우저 안에서 실행. 앱의 전역(DB, ENT, OPT, computeResult …)을 직접 쓴다.
 function buildFixture() {

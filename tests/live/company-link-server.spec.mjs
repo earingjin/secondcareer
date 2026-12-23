@@ -12,7 +12,7 @@ test('anonymous submitted participant follows admin assignment and reassignment 
   const h=harness(),id=randomUUID(),other=randomUUID(),time='2026-11-23T00:00:00.000Z';
   h.state.tables.user_profiles.push({user_id:other,organization_id:ids.org,role:'counselor',display_name:'상담사 B'});
   h.state.users[other]={id:other,app_metadata:{}};
-  const fixture=JSON.parse(fs.readFileSync(new URL('../snapshot/fixture.json',import.meta.url),'utf8')).db[0];
+  const fixture=JSON.parse(fs.readFileSync(new URL('./data/fixture.json',import.meta.url),'utf8')).db[0];
   const answers=Object.fromEntries(['reg','goal','pre','expect','done','preDate'].map(k=>[k,structuredClone(fixture[k])]));
   const p={id,organization_id:ids.org,auth_user_id:null,counselor_user_id:null,company_id:null,company_name:'입력 기업',display_name:'합성 내담자'};
   h.state.tables.participants.push(p);

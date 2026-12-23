@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import {createRequire} from 'node:module';
 import {serve} from '../tools/serve-static.mjs';
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
-const TEMPLATE=JSON.parse(fs.readFileSync(new URL('../snapshot/fixture.json',import.meta.url),'utf8')).db[0];
+const TEMPLATE=JSON.parse(fs.readFileSync(new URL('./data/fixture.json',import.meta.url),'utf8')).db[0];
 const views=()=>import('../../src/live/admin-aggregate-view.js');
 const KEYS=['r1','r2','r3','r4','r5','r6','r7','r8','r9'];
 // Submission report titles (PART 01-03); the screen keeps its own tab names.
