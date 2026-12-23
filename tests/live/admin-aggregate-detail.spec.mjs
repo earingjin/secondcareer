@@ -1,20 +1,16 @@
 // REQ-A-008/009 admin aggregate screens 2 (detail) and 3 (satisfaction) against the local
-// protocol mock (server-harness.cjs). Oracle: the legacy report itself. The same synthetic
-// answers go to legacy repData/rp2/rp3 (legacy/index.original.html, unchanged, loaded in the
-// browser) and to the server API; the figures and the rendered screen body are compared.
-// Mock only: no real Postgres, RLS or Auth.
+// protocol mock (server-harness.cjs). Figures: the server response for fixed synthetic answers is
+// compared with the frozen values in tests/live/data/aggregate-frozen.json (recorded while the
+// retired legacy report gave the same numbers; a regression guard, not an independent
+// calculation). Mock only: no real Postgres, RLS or Auth.
 import {test,expect} from '@playwright/test';
 import {ACCOUNT_URL_UI_HIDDEN,ACCOUNT_URL_UI_REASON} from './hidden-features.mjs';
-import fs from 'node:fs';
-import path from 'node:path';
-import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 import {serve} from '../tools/serve-static.mjs';
+import {frozen} from './aggregate-frozen.mjs';
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
 // Every column the aggregate function selects from assessments (JSON paths of the stored answers, including screen 8 pre d36).
 const ASSESSMENT_COLUMNS=['id','participant_id','pd32:answers->expect->d32','pd33:answers->expect->d33','pd34:answers->expect->d34','pd35:answers->expect->d35','pd36:answers->expect->d36','post:answers->post','pre:answers->pre','q1:answers->sat->q1','q2:answers->sat->q2','q3a:answers->sat->q3a','q3b:answers->sat->q3b','q3c:answers->sat->q3c','q5fit:answers->sat->q5fit','q7:answers->sat->q7','q7txt:answers->sat->q7txt','sd32:answers->sat->d32','sd33:answers->sat->d33','sd34:answers->sat->d34','sd35:answers->sat->d35','status'];
-const TEMPLATE=JSON.parse(fs.readFileSync(new URL('../snapshot/fixture.json',import.meta.url),'utf8')).db[0];
-const LEGACY=pathToFileURL(path.resolve('legacy/index.original.html')).href;
 
 function answers(seed,count){
   let x=seed;const next=()=>(x=(x*1103515245+12345)%2147483648)%5+1;
@@ -58,37 +54,13 @@ function seed(list,{postEnabled=true,extras=true}={}){
 }
 const get=(h,token,query='')=>h.call(h.aggregate.handleAdminAggregate,token,undefined,'GET','https://fixture.invalid/'+query);
 
-// Legacy output for the same people: population sizes and the rp2/rp3 screen bodies.
-async function legacy(page,list,{company='전체',extra=[]}={}){
-  await page.goto(LEGACY);
-  return page.evaluate(({list,extra,template,company})=>{
-    DB.length=0;
-    [...list,...extra].forEach((p,i)=>DB.push({...structuredClone(template),id:'L'+i,company:p.company,pre:p.pre,post:p.post,sat:p.sat?{...p.sat}:null}));
-    S.rep={company};
-    const d=repData(false),out={N:d.N,sv:d.sv.length};
-    if(d.N){out.rp2=rp2(d);out.rp3=d.sv.length?rp3(d):null;out.areaPre=[...(()=>{const div=document.createElement('div');div.innerHTML=rp1(d);return [...div.querySelectorAll('table tr')][1].children})()].slice(1).map(c=>c.textContent.trim())}
-    return out;
-  },{list,extra,template:TEMPLATE,company});
-}
-const norm=h=>h.replace(/\sdata-[a-z-]+(="[^"]*")?/g,'').replace(/\s+/g,' ').replace(/ >/g,'>').replace(/> </g,'><').trim();
-const body=h=>norm(h.split('<p class="hintline" data-agg-')[0]);
 const views=()=>import('../../src/live/admin-aggregate-view.js');
-// Compares two screen bodies and, when they differ, reports only the first differing spot.
-function same(actual,expected,label){
-  if(actual===expected)return;
-  let i=0;while(actual[i]===expected[i])i++;
-  throw Error(label+': first difference at '+i+'\nserver: ...'+actual.slice(Math.max(0,i-80),i+120)+'\nlegacy: ...'+expected.slice(Math.max(0,i-80),i+120));
-}
-
-test('8·9·10·11 server detail and satisfaction equal legacy rp2/rp3 for the same answers',async({page})=>{
-  const {r2View,r3View}=await views();
+test('8·9·10·11 server detail and satisfaction equal the frozen values for the same answers',async()=>{
   for(const [name,list] of Object.entries(DATASETS)){
     const {h}=seed(list),r=await get(h,ids.admin);
     expect(r.status,name).toBe(200);
-    const L=await legacy(page,list);
-    expect(r.data.population,name).toEqual({n:L.N,satN:L.sv,detailN:0,excludedInvalid:1});
-    same(body(r2View(r.data)),norm(L.rp2),name+' rp2');
-    if(L.sv)same(body(r3View(r.data)),norm(L.rp3),name+' rp3');else expect(r.data.analyses.r3,name).toBeNull();
+    if(!r.data.population.satN)expect(r.data.analyses.r3,name).toBeNull();
+    frozen('detail/'+name,{population:r.data.population,r2:r.data.analyses.r2,r3:r.data.analyses.r3});
   }
   // Ties are really present: factor 0..2 and 3..5 share rates, and the earlier one ranks first.
   const f=(await get(seed(DATASETS.ties).h,ids.admin)).data.analyses.r2.factors;
@@ -110,11 +82,11 @@ test('detail structure: 15 factors, 5 areas, ranks 1..15 and 1..5, areas equal s
   a.r2.areas.forEach((area,i)=>{const s=a.r2.factors.slice(i*3,i*3+3).reduce((x,f)=>x+f.pre,0);expect(Math.abs(s-area.pre)).toBeLessThan(0.16)});
 });
 
-test('company filter keeps legacy equality for detail and satisfaction',async({page})=>{
-  const {r2View,r3View}=await views(),list=DATASETS.varied,{h}=seed(list);
-  const ga=(await get(h,ids.admin,companyQuery('가 기업'))).data,L=await legacy(page,list,{company:'가 기업'});
-  expect(ga.population).toEqual({n:L.N,satN:L.sv,detailN:0,excludedInvalid:0});
-  same(body(r2View(ga)),norm(L.rp2),'company rp2');same(body(r3View(ga)),norm(L.rp3),'company rp3');
+test('company filter keeps the frozen detail and satisfaction figures',async()=>{
+  const list=DATASETS.varied,{h}=seed(list);
+  const ga=(await get(h,ids.admin,companyQuery('가 기업'))).data;
+  expect(ga.population).toMatchObject({detailN:0,excludedInvalid:0});
+  frozen('detail/company-ga',{population:ga.population,r2:ga.analyses.r2,r3:ga.analyses.r3});
 });
 
 test('satisfaction population: pre+post submitted AND a valid Q1/Q2 answer; the rest is counted apart',async()=>{
@@ -133,21 +105,16 @@ test('satisfaction population: pre+post submitted AND a valid Q1/Q2 answer; the 
   expect(n.population).toMatchObject({n:9,satN:0});expect(n.analyses.r3).toBeNull();expect(n.analyses.r2.factors).toHaveLength(15);
 });
 
-test('numeric-string answers: the server excludes them; legacy counts them and its figures break (preserved legacy behavior, reported not fixed)',async({page})=>{
+test('numeric-string answers: the server excludes them from the population and from the satisfaction figures',async()=>{
   const list=DATASETS.varied,{h,add}=seed(list),[a,b]=answers(63,2),strings=v=>v.map(String);
   // Both diagnoses submitted with answers stored as numeric strings.
   add('t-strings','가 기업',strings(a),strings(b),{sat:{q1:4,q2:3}});
   const r=(await get(h,ids.admin)).data;
   expect(r.population).toEqual({n:9,satN:7,detailN:0,excludedInvalid:2});
-  const L=await legacy(page,list,{extra:[{pre:strings(a),post:strings(b),company:'가 기업',sat:{q1:4,q2:3}}]});
-  expect(L.N).toBe(r.population.n+1);                        // legacy `full` accepts '3'
-  expect(L.areaPre).not.toEqual(r.analyses.r1.areas.map(x=>String(x.pre)));   // but string sums concatenate
-  // A satisfaction score stored as a string is not valid for the server; legacy counts the person.
+  // A satisfaction score stored as a string is not valid for the server.
   const s=seed(list);s.add('t-sat-string','가 기업',a,b,{satRaw:{q1:'4',q2:3}});
   const rs=(await get(s.h,ids.admin)).data;
   expect(rs.population).toEqual({n:10,satN:7,detailN:0,excludedInvalid:1});
-  const Ls=await legacy(page,list,{extra:[{pre:a,post:b,company:'가 기업',sat:{q1:'4',q2:3}}]});
-  expect(Ls.sv).toBe(rs.population.satN+1);
 });
 
 test('1·2·3·12 admin only, own organization only, personal data and free text never returned',async()=>{

@@ -1,27 +1,22 @@
 // REQ-A-010/011/012 admin aggregate screens 4 (psychological stability), 5 (complaint change) and
 // 6 (consulting expectation and effect) against the local protocol mock (server-harness.cjs).
-// Oracle: the legacy report itself. The same synthetic answers go to legacy repData/rp4/rp5/rp6
-// (legacy/index.original.html, unchanged, loaded in the browser) and to the server API; the rendered
-// screen bodies are compared. Mock only: no real Postgres, RLS or Auth.
+// Figures: the server response for fixed synthetic answers is compared with the frozen values in
+// tests/live/data/aggregate-frozen.json (recorded while the retired legacy report gave the same
+// numbers; a regression guard, not an independent calculation). Mock only: no real Postgres, RLS or Auth.
 import {test,expect} from '@playwright/test';
 import {ACCOUNT_URL_UI_HIDDEN,ACCOUNT_URL_UI_REASON} from './hidden-features.mjs';
-import fs from 'node:fs';
-import path from 'node:path';
-import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 import {serve} from '../tools/serve-static.mjs';
+import {frozen} from './aggregate-frozen.mjs';
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
-const TEMPLATE=JSON.parse(fs.readFileSync(new URL('../snapshot/fixture.json',import.meta.url),'utf8')).db[0];
-const LEGACY=pathToFileURL(path.resolve('legacy/index.original.html')).href;
 // Every column the aggregate function selects from assessments, including the screen 8 pre d36 path.
 const ASSESSMENT_COLUMNS=['id','participant_id','pd32:answers->expect->d32','pd33:answers->expect->d33','pd34:answers->expect->d34','pd35:answers->expect->d35','pd36:answers->expect->d36','post:answers->post','pre:answers->pre','q1:answers->sat->q1','q2:answers->sat->q2','q3a:answers->sat->q3a','q3b:answers->sat->q3b','q3c:answers->sat->q3c','q5fit:answers->sat->q5fit','q7:answers->sat->q7','q7txt:answers->sat->q7txt','sd32:answers->sat->d32','sd33:answers->sat->d33','sd34:answers->sat->d34','sd35:answers->sat->d35','status'];
 
-// Option lists and chart labels as the legacy page defines them (same source the server uses).
-let O,SHL;
-test.beforeAll(async({browser})=>{
-  const page=await browser.newPage();await page.goto(LEGACY);
-  ({O,SHL}=await page.evaluate(()=>({O:Object.fromEntries(['d32','d33','d34','d35'].map(k=>[k,OPT['expect.'+k]])),SHL:SH})));
-  await page.close();
+// Option lists come from the server module (the frozen values carry the options and chart labels).
+let O;
+test.beforeAll(async()=>{
+  const {OPT}=await import('../../supabase/functions/secondcareer-assessment/js/03-options.js');
+  O=Object.fromEntries(['d32','d33','d34','d35','d36'].map(k=>[k,OPT['expect.'+k]]));
 });
 
 const rng=seed=>{let x=seed;return ()=>(x=(x*1103515245+12345)%2147483648)/2147483648};
@@ -49,7 +44,7 @@ const datasets=()=>({
   allpos:people(41,4,{fix:x=>{x.exp.d32=[O.d32[3]];x.sat.d32=[O.d32[0]];x.sat.q3a=x.sat.q3b=x.sat.q3c=x.sat.q5fit=5}}),
   single:people(53,1)
 });
-const preExpect=exp=>({...exp,d36:[TEMPLATE.expect.d36[0]]});
+const preExpect=exp=>({...exp,d36:[O.d36[0]]});
 
 const companyIds=new Map([['가 기업','30000000-0000-4000-8000-000000000001'],['나 기업','30000000-0000-4000-8000-000000000002']]);
 const companyQuery=name=>'?companyId='+companyIds.get(name);
@@ -77,43 +72,16 @@ function seed(list,{postEnabled=true,extras=true}={}){
 }
 const get=(h,token,query='')=>h.call(h.aggregate.handleAdminAggregate,token,undefined,'GET','https://fixture.invalid/'+query);
 
-// Legacy output for the same people: population sizes, rp4/rp5/rp6 bodies, option lists and chart labels.
-async function legacy(page,list,{company='전체',extra=[]}={}){
-  await page.goto(LEGACY);
-  return page.evaluate(({list,extra,template,company})=>{
-    DB.length=0;
-    [...list,...extra].forEach((p,i)=>DB.push({...structuredClone(template),id:'L'+i,company:p.company,pre:p.pre,post:p.post,expect:{...template.expect,...p.exp},sat:p.sat?{...p.sat}:null}));
-    S.rep={company};
-    const d=repData(false),out={N:d.N,sv:d.sv.length,SH:{d32:SH.d32,d33:SH.d33,d34:SH.d34,d35:SH.d35},OPT:{d32:OPT['expect.d32'],d33:OPT['expect.d33'],d34:OPT['expect.d34'],d35:OPT['expect.d35']}};
-    if(d.sv.length){out.rp4=rp4(d);out.rp5=rp5(d);out.rp6=rp6(d);out.rp7=rp7(d);out.rp9=rp9(d)}
-    return out;
-  },{list,extra,template:TEMPLATE,company});
-}
-const norm=h=>h.replace(/\sdata-[a-z-]+(="[^"]*")?/g,'').replace(/\s+/g,' ').replace(/ >/g,'>').replace(/> </g,'><').trim();
-const body=h=>norm(h.split('<p class="hintline" data-agg-')[0]);
 const views=()=>import('../../src/live/admin-aggregate-view.js');
-// Compares two screen bodies and, when they differ, reports only the first differing spot.
-function same(actual,expected,label){
-  if(actual===expected)return;
-  let i=0;while(actual[i]===expected[i])i++;
-  throw Error(label+': first difference at '+i+'\nserver: ...'+actual.slice(Math.max(0,i-80),i+120)+'\nlegacy: ...'+expected.slice(Math.max(0,i-80),i+120));
-}
 const sumOf=a=>a.reduce((x,y)=>x+y,0);
 
-test('9 server screens 4-6 equal legacy rp4/rp5/rp6 for the same answers, including ties and extremes',async({page})=>{
-  const {r4View,r5View,r6View}=await views();
+test('9 server screens 4-6 equal the frozen values for the same answers, including ties and extremes',async()=>{
   for(const [name,list] of Object.entries(datasets())){
     const {h}=seed(list),r=await get(h,ids.admin);
     expect(r.status,name).toBe(200);
-    const L=await legacy(page,list);
-    expect(r.data.population,name).toEqual({n:L.N,satN:L.sv,detailN:L.sv,excludedInvalid:1});
-    same(body(r4View(r.data)),norm(L.rp4),name+' rp4');same(body(r5View(r.data)),norm(L.rp5),name+' rp5');same(body(r6View(r.data)),norm(L.rp6),name+' rp6');
-    // Options and chart labels come from the server and are the legacy lists.
+    // Options and chart labels are part of the frozen r4/r5/r6 values.
     const a=r.data.analyses;
-    expect(a.r4.options).toEqual(L.OPT.d32);expect(a.r4.labels).toEqual(L.SH.d32);
-    expect(a.r5.options).toEqual(L.OPT.d33);expect(a.r5.labels).toEqual(L.SH.d33);
-    expect(a.r6.q5.options).toEqual(L.OPT.d34);expect(a.r6.q5.labels).toEqual(L.SH.d34);
-    expect(a.r6.q6.options).toEqual(L.OPT.d35);expect(a.r6.q6.labels).toEqual(L.SH.d35);
+    frozen('psych/'+name,{population:r.data.population,r4:a.r4,r5:a.r5,r6:a.r6});
   }
   const a=async(name,list)=>(await get(seed(list).h,ids.admin)).data.analyses;
   // Ties: equal counts keep the option order. uniform: pre d33 counts [6,6,6,0,...] -> 0,1,2; post d35 counts [0,0,0,6,6] -> TOP by post: 3,4,0.
@@ -127,13 +95,13 @@ test('9 server screens 4-6 equal legacy rp4/rp5/rp6 for the same answers, includ
   expect(p.r4.positive).toEqual({pre:0,post:100,change:100});expect(p.r6.fit).toMatchObject({avg:5,positive:{count:4,pct:100}});
 });
 
-test('5·6 structure: single-choice sums equal the base, multiple-choice sums count every pick, top lists follow the legacy rule',async()=>{
+test('5·6 structure: single-choice sums equal the base, multiple-choice sums count every pick, top lists follow the stated rule',async()=>{
   const {h}=seed(datasets().varied),a=(await get(h,ids.admin)).data.analyses,n=7;
   expect([sumOf(a.r4.pre),sumOf(a.r4.post)]).toEqual([n,n]);
   expect([a.r5.selections.pre,a.r5.selections.post]).toEqual([3*n,3*n]);      // every participant picks 3 complaints before and after
   expect([sumOf(a.r6.q5.pre),sumOf(a.r6.q5.post)]).toEqual([n,n]);
   expect(a.r6.q6.selections.pre).toBe(2*n);expect(a.r6.q6.selections.post).toBeGreaterThanOrEqual(n);expect(a.r6.q6.selections.post).toBeLessThanOrEqual(2*n);
-  // Percentages are counts over total selections (legacy sideList), so they are NOT out of participants and may exceed what a share of n would give.
+  // Percentages are counts over total selections (counts over total selections), so they are NOT out of participants and may exceed what a share of n would give.
   for(const t of a.r5.top)expect(t.pct).toBe(Math.round(t.count/a.r5.selections.pre*1000)/10);
   // Top lists: Q4 and Q5.0 rank by the pre count, Q6.0 by the post count.
   const order=(c)=>c.map((v,i)=>[v,i]).sort((x,y)=>y[0]-x[0]||x[1]-y[1]).slice(0,3).map(x=>x[1]);
@@ -141,8 +109,8 @@ test('5·6 structure: single-choice sums equal the base, multiple-choice sums co
   expect(a.r6.fit.n).toBe(n);
 });
 
-test('3·7 populations: screens 4-6 need valid satisfaction scores and choices and a valid pre expectation; the rest is left out and counted apart',async({page})=>{
-  const {r4View,r5View,r6View}=await views(),list=datasets().varied,{h,add}=seed(list),[a,b]=answers(77,2),good=person(rng(9)),ok={exp:good.exp,sat:good.sat};
+test('3·7 populations: screens 4-6 need valid satisfaction scores and choices and a valid pre expectation; the rest is left out and counted apart',async()=>{
+  const list=datasets().varied,{h,add}=seed(list),[a,b]=answers(77,2),good=person(rng(9)),ok={exp:good.exp,sat:good.sat};
   const bad=(id,over)=>add(id,'가 기업',a,b,{...ok,...over});
   bad('i-d33-two',{satRaw:{...good.sat,d33:good.sat.d33.slice(0,2)}});                 // d33 needs 3 picks
   bad('i-score-range',{satRaw:{...good.sat,q3a:6}});                                    // out-of-range score
@@ -155,20 +123,17 @@ test('3·7 populations: screens 4-6 need valid satisfaction scores and choices a
   bad('i-no-sat',{sat:null});                                                           // no satisfaction at all
   const r=(await get(h,ids.admin)).data;
   expect(r.population).toEqual({n:9+9,satN:7+8,detailN:7,excludedInvalid:1});
-  // The figures are the legacy figures for the valid people only.
-  const L=await legacy(page,list);expect(L.sv).toBe(7);
-  same(body(r4View(r)),norm(L.rp4),'rp4');same(body(r5View(r)),norm(L.rp5),'rp5');same(body(r6View(r)),norm(L.rp6),'rp6');
+  // The figures are those of the valid people only (the seven people of the 'varied' set with a satisfaction answer).
   expect(r.analyses.r3.n).toBe(15);expect(r.analyses.r4.n).toBe(7);
+  frozen('psych/valid-people-only',{population:r.population,r4:r.analyses.r4,r5:r.analyses.r5,r6:r.analyses.r6});
 });
 
-test('numeric-string answers: the server leaves them out; legacy counts them and its figures break (preserved legacy behavior, reported not fixed)',async({page})=>{
-  const {r4View}=await views(),list=datasets().varied,{h,add}=seed(list),[a,b]=answers(63,2),good=person(rng(13));
+test('numeric-string answers: the server leaves them out of the figures',async()=>{
+  const list=datasets().varied,{h,add}=seed(list),[a,b]=answers(63,2),good=person(rng(13));
   add('t-score-string','가 기업',a,b,{exp:good.exp,satRaw:{...good.sat,q3a:'4'}});
   const r=(await get(h,ids.admin)).data;
   expect(r.population).toEqual({n:10,satN:8,detailN:7,excludedInvalid:1});   // q1/q2 are valid, q3a is a string: in screen 3, out of 4-6
-  const L=await legacy(page,list,{extra:[{pre:a,post:b,company:'가 기업',exp:good.exp,sat:{...good.sat,q3a:'4'}}]});
-  expect(L.sv).toBe(r.population.detailN+1);                                   // legacy counts the person
-  expect(norm(L.rp4)).not.toBe(body(r4View(r)));                               // and screen 4 differs (string concatenation in the average)
+  expect(r.analyses.r4.n).toBe(7);                                              // the string score person is not in screens 4-6
 });
 
 test('1·2·9 admin only, own organization only; no personal data or free text in the response',async()=>{
@@ -197,11 +162,11 @@ test('7 empty detail and failed reads show no figures; closed intake retains sub
   expect((await get(dup.h,ids.admin)).data).toEqual({error:'ASSESSMENT_STATE_INVALID'});
 });
 
-test('company filter keeps legacy equality for screens 4-6',async({page})=>{
-  const {r4View,r5View,r6View}=await views(),list=datasets().varied,{h}=seed(list);
-  const ga=(await get(h,ids.admin,companyQuery('가 기업'))).data,L=await legacy(page,list,{company:'가 기업'});
-  expect(ga.population).toEqual({n:L.N,satN:L.sv,detailN:L.sv,excludedInvalid:0});
-  same(body(r4View(ga)),norm(L.rp4),'company rp4');same(body(r5View(ga)),norm(L.rp5),'company rp5');same(body(r6View(ga)),norm(L.rp6),'company rp6');
+test('company filter keeps the frozen figures for screens 4-6',async()=>{
+  const list=datasets().varied,{h}=seed(list);
+  const ga=(await get(h,ids.admin,companyQuery('가 기업'))).data;
+  expect(ga.population).toMatchObject({excludedInvalid:0});
+  frozen('psych/company-ga',{population:ga.population,r4:ga.analyses.r4,r5:ga.analyses.r5,r6:ga.analyses.r6});
 });
 
 test('response check rejects inconsistent screen 4-6 data',async()=>{
@@ -352,25 +317,23 @@ test.describe('admin aggregate screens 4-6',()=>{
   });
 });
 
-test('screen 7 matches legacy counts, order, means and bar widths including missing, whitespace and company filtering',async({page})=>{
-  const {r7View,validAggregate,validCompanyAggregate}=await views(), options=['상담 시간·회기 수','진단 문항 수·소요시간','결과 리포트 내용','상담 후 사후 지원·정보 제공','온라인 시스템 사용성','상담 일정 조율','특별히 없음'];
+test('screen 7 keeps the frozen counts, order and means including missing, whitespace and company filtering',async()=>{
+  const {validAggregate,validCompanyAggregate}=await views(), options=['상담 시간·회기 수','진단 문항 수·소요시간','결과 리포트 내용','상담 후 사후 지원·정보 제공','온라인 시스템 사용성','상담 일정 조율','특별히 없음'];
   for(const [name,indices] of Object.entries({varied:[[0,1],[0,2],[],[3],[2,3],[6],[6]],ties:[[0],[1],[2],[3],[4],[5],[6]],extreme:[[6],[6],[6],[6],[6],[6],[6]],missing:[[],[],[],[],[],[],[]],one:[[0,1]]})){
     const source=name==='one'?datasets().varied.slice(0,1):datasets().varied;
     const list=source.map((p,i)=>({...p,sat:p.sat?{...p.sat,q7:name==='missing'&&i%2===0?undefined:(indices[i%indices.length]).map(j=>options[j]),q7txt:i%3===0?'  의견  ':i%3===1?'   ':''}:null}));
     const {h}=seed(list);
     for(const company of ['전체','가 기업']){
-      const data=(await get(h,ids.admin,company==='전체'?'':companyQuery(company))).data,L=await legacy(page,list,{company});
-      expect(company==='전체'?validAggregate(data):validCompanyAggregate(data,companyIds.get(company)),name).toBe(true);expect(data.analyses.r7.n).toBe(L.sv);
-      const clean=x=>norm(x.split('<p class="fnote">')[0]);
-      same(clean(r7View(data)),clean(L.rp7),name+' '+company+' rp7');
+      const data=(await get(h,ids.admin,company==='전체'?'':companyQuery(company))).data;
+      expect(company==='전체'?validAggregate(data):validCompanyAggregate(data,companyIds.get(company)),name).toBe(true);
       expect(JSON.stringify(data)).not.toContain('의견  ');
+      frozen('psych/r7/'+name+'/'+company,data.analyses.r7);
     }
   }
 });
 
-test('screen 8 uses pre submissions independently and matches legacy rp8 including graph and ties',async({page})=>{
-  await page.goto(LEGACY);
-  const options=await page.evaluate(()=>OPT['expect.d36']);
+test('screen 8 uses pre submissions independently and keeps the frozen figures including ties',async()=>{
+  const options=O.d36;
   const {h,add}=seed([],{extras:false}),[pre,post]=answers(71,2),base=person(rng(17)).exp;
   const rows=[{id:'a',company:'가 기업',d36:[options[0],options[1]],post},
     {id:'b',company:'가 기업',d36:[options[1]],post:null},
@@ -380,20 +343,16 @@ test('screen 8 uses pre submissions independently and matches legacy rp8 includi
   add('pre-not-started','가 기업',null,post,{});
   for(const [id,a,d36] of [['missing',pre,[]],['bad',pre,['invalid']],['duplicate',pre,[options[0],options[0]]],['short',pre.slice(0,14),[options[0]]]])add(id,'가 기업',a,post,{expRaw:{...base,d36}});
   add('foreign','가 기업',pre,post,{org:'other-org',expRaw:{...base,d36:[options[6]]}});
-  const {r8View,validAggregate,validCompanyAggregate}=await views();
+  const {validAggregate,validCompanyAggregate}=await views();
   for(const company of ['전체','가 기업']){
     const data=(await get(h,ids.admin,company==='전체'?'':companyQuery(company))).data;
     const list=rows.filter(x=>company==='전체'||x.company===company);
-    const legacy=await page.evaluate(({list,template,pre,company})=>{
-      DB.length=0;for(const x of list)DB.push({...structuredClone(template),id:x.id,company:x.company,pre,expect:{...template.expect,d36:x.d36}});
-      S.rep={company};const d=repData(false);return {n:d.pe.length,html:rp8(d)};
-    },{list,template:TEMPLATE,pre,company});
     expect(data.prePopulation).toEqual({available:true,n:list.length,excludedInvalid:4});
-    expect(legacy.n).toBe(list.length);expect(company==='전체'?validAggregate(data):validCompanyAggregate(data,companyIds.get(company))).toBe(true);
-    same(norm(r8View(data).split('<table>')[0]),norm(legacy.html),'rp8 '+company);
+    expect(company==='전체'?validAggregate(data):validCompanyAggregate(data,companyIds.get(company))).toBe(true);
     expect(data.analyses.r8.counts.slice(0,3)).toEqual(company==='전체'?[2,2,1]:[1,2,0]);
     expect(data.analyses.r8.percentages.slice(0,3)).toEqual(company==='전체'?[66.7,66.7,33.3]:[50,100,0]);
     expect(JSON.stringify(data)).not.toContain('응답원문');
+    frozen('psych/r8/'+company,{prePopulation:data.prePopulation,r8:data.analyses.r8});
   }
   const enabled=(await get(h,ids.admin)).data;h.state.postEnabled=false;
   const disabled=(await get(h,ids.admin)).data;
@@ -403,22 +362,20 @@ test('screen 8 uses pre submissions independently and matches legacy rp8 includi
   expect(none.prePopulation).toEqual({available:true,n:0,excludedInvalid:0});expect(none.analyses.r8).toBeNull();expect(validAggregate(none)).toBe(true);
 });
 
-test('screen 9 keyword figures and bars equal rp9 while the raw opinion table is intentionally excluded',async({page})=>{
+test('screen 9 keeps the frozen keyword figures while the raw opinion table is intentionally excluded',async()=>{
   const {r9View,validAggregate,validCompanyAggregate}=await views();
   const cases={mixed:['감사 도움 정보 자신감 시간 추가 fixture-note-A','감사감사 감사 fixture-note-B','시간표 추가분 fixture-note-C','감 사 도 움 정 보 자 신 감 시 간 추 가','THANKS thanks','  정보  ','','   ',null],
     noKeywords:['ONLY ASCII upper lower','감 사','정 보'], noOpinions:['',' \t\n ',null],single:['정보 정보 감사 fixture-note-single']};
-  const chart=html=>norm(html.slice(html.indexOf('<h3 class="st">')).split('<p class="hintline"')[0]);
   for(const [name,texts] of Object.entries(cases)){
     const list=people(91,texts.length).map((p,i)=>({...p,sat:{...p.sat,...(texts[i]===null?{q7txt:undefined}:{q7txt:texts[i]})}})),{h}=seed(list);
     for(const company of ['전체','가 기업']){
-      const d=(await get(h,ids.admin,company==='전체'?'':companyQuery(company))).data,L=await legacy(page,list,{company});
-      expect(company==='전체'?validAggregate(d):validCompanyAggregate(d,companyIds.get(company))).toBe(true);expect(d.analyses.r9.n).toBe(L.sv);
+      const d=(await get(h,ids.admin,company==='전체'?'':companyQuery(company))).data;
+      expect(company==='전체'?validAggregate(d):validCompanyAggregate(d,companyIds.get(company))).toBe(true);
       expect(d.analyses.r9.opinions).toBe(d.analyses.r7.opinions);
-      same(chart(r9View(d)),chart(L.rp9),name+' '+company+' rp9 keyword bars');
-      expect(L.rp9.includes('class="t ops"')).toBe(d.analyses.r9.opinions>0);
       const html=r9View(d);expect(html).not.toContain('class="t ops"');
       for(const marker of ['fixture-note-','자유의견원문','다른 의견','01012341234','응답원문','participant_id','q7txt']){expect(JSON.stringify(d)).not.toContain(marker);expect(html).not.toContain(marker)}
       if(!d.analyses.r9.opinions){expect(html).toContain('작성된 의견이 없습니다.');expect(d.analyses.r9.keywords.every(k=>k.count===0&&k.pct===0)).toBe(true)}
+      frozen('psych/r9/'+name+'/'+company,d.analyses.r9);
     }
     if(name==='mixed'){
       const r=(await get(h,ids.admin)).data.analyses.r9;

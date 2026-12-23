@@ -1,20 +1,17 @@
 // REQ-A-006/007 admin aggregate report against the local protocol mock (server-harness.cjs).
-// Oracle: the legacy report itself. The same synthetic answers are given to legacy
-// repData/rp1/rp2 (legacy/index.original.html, unchanged, loaded in the browser) and to the
-// server API, and every displayed figure is compared. Mock only: no real Postgres/RLS/Auth.
+// Figures: the server response for fixed synthetic answers is compared with the frozen values in
+// tests/live/data/aggregate-frozen.json (recorded while the retired legacy report gave the same
+// numbers; a regression guard, not an independent calculation). Mock only: no real Postgres/RLS/Auth.
 import {test,expect} from '@playwright/test';
 import {ACCOUNT_URL_UI_HIDDEN,ACCOUNT_URL_UI_REASON} from './hidden-features.mjs';
 import fs from 'node:fs';
-import path from 'node:path';
-import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 import {serve} from '../tools/serve-static.mjs';
 import {routePptx,readPptx} from './pptx-support.mjs';
+import {frozen} from './aggregate-frozen.mjs';
 const {harness,ids}=createRequire(import.meta.url)('./server-harness.cjs');
 // Every column the aggregate function selects from assessments (JSON paths of the stored answers, including screen 8 pre d36).
 const ASSESSMENT_COLUMNS=['id','participant_id','pd32:answers->expect->d32','pd33:answers->expect->d33','pd34:answers->expect->d34','pd35:answers->expect->d35','pd36:answers->expect->d36','post:answers->post','pre:answers->pre','q1:answers->sat->q1','q2:answers->sat->q2','q3a:answers->sat->q3a','q3b:answers->sat->q3b','q3c:answers->sat->q3c','q5fit:answers->sat->q5fit','q7:answers->sat->q7','q7txt:answers->sat->q7txt','sd32:answers->sat->d32','sd33:answers->sat->d33','sd34:answers->sat->d34','sd35:answers->sat->d35','status'];
-const TEMPLATE=JSON.parse(fs.readFileSync(new URL('../snapshot/fixture.json',import.meta.url),'utf8')).db[0];
-const LEGACY=pathToFileURL(path.resolve('legacy/index.original.html')).href;
 
 // Deterministic synthetic answers (values 1..5).
 function answers(seed,count){
@@ -72,42 +69,12 @@ test('company ID restricts the population while preserving all nine calculations
   expect(JSON.stringify(result.data)).not.toMatch(/개인-|01012341234|응답원문|자유의견원문/);
 });
 
-// Legacy figures for the same people (company filter as legacy S.rep.company).
-async function legacyFigures(page,list,company='전체'){
-  await page.goto(LEGACY);
-  return page.evaluate(({list,template,company})=>{
-    DB.length=0;
-    list.forEach((p,i)=>DB.push({...structuredClone(template),id:'L'+i,company:p.company,pre:p.pre,post:p.post}));
-    S.rep={company};
-    const d=repData(false);if(!d.N)return {N:0};
-    const div=document.createElement('div');const cells=sel=>[...div.querySelectorAll(sel)].map(e=>[...e.children].map(c=>c.textContent.trim()));
-    div.innerHTML=rp1(d);const t1=cells('table tr'),tiles=[...div.querySelectorAll('.tile b')].map(b=>b.textContent.trim());
-    div.innerHTML=rp2(d);const t2=cells('table tr');
-    return {N:d.N,t1,tiles,t2};
-  },{list,template:TEMPLATE,company});
-}
-const n=s=>Number(String(s).replace(/[^0-9.+-]/g,''));
-function expectSameAsLegacy(L,r1,N){
-  expect(N).toBe(L.N);
-  const row=label=>L.t1.find(r=>r[0]===label).slice(1);
-  expect(r1.areas.map(a=>a.name)).toEqual(L.t1[0].slice(1));
-  expect(r1.areas.map(a=>a.pre)).toEqual(row('사전_평균').map(n));
-  expect(r1.areas.map(a=>a.post)).toEqual(row('사후_평균').map(n));
-  expect(r1.areas.map(a=>a.rate)).toEqual(row('변화율(%)').map(n));
-  expect(L.tiles).toEqual([`${N}명`,String(r1.total.pre),String(r1.total.post),`${r1.total.rate}% ${r1.total.rate>0?'▲':r1.total.rate<0?'▼':''}`.trim()]);
-  // rp2: area difference (every 4th cell of "변화 스코어(Point)") and full area ranking ("종합 1st".."5th").
-  const diff=L.t2.find(r=>r[0]==='변화 스코어(Point)').slice(1).filter((_,i)=>i%4===3).map(n);
-  expect(r1.areas.map(a=>a.diff)).toEqual(diff);
-  const ranks=L.t2[1].filter(c=>c.startsWith('종합')).map(c=>Number(c.replace(/\D/g,'')));
-  expect(r1.areas.map(a=>a.rank)).toEqual(ranks);
-}
-
-test('8·9·10·11 server figures equal the legacy report for the same answers, including ties and declines',async({page})=>{
+test('8·9·10·11 server figures equal the frozen values for the same answers, including ties and declines',async()=>{
   for(const [name,list] of Object.entries(DATASETS)){
     const h=seed(list),r=await get(h,ids.admin);
     expect(r.status,name).toBe(200);
     expect(r.data.population).toEqual({n:list.length,satN:0,detailN:0,excludedInvalid:1});
-    expectSameAsLegacy(await legacyFigures(page,list),r.data.analyses.r1,r.data.population.n);
+    frozen('aggregate/'+name,{population:r.data.population,r1:r.data.analyses.r1});
   }
   // The tie dataset really has a tie: equal rates keep area order.
   const tie=(await get(seed(DATASETS.ties),ids.admin)).data.analyses.r1.areas;
@@ -116,12 +83,12 @@ test('8·9·10·11 server figures equal the legacy report for the same answers, 
   expect(decline.areas.some(a=>a.rate<0)).toBe(true);expect(decline.total.rate).toBeLessThan(0);
 });
 
-test('company filter equals the legacy company base and stays inside the organization',async({page})=>{
+test('company filter equals the frozen company base and stays inside the organization',async()=>{
   const list=DATASETS.varied,h=seed(list);
   const all=await get(h,ids.admin);expect(all.data.officialCompanies.map(c=>[c.id,c.name])).toEqual([...companyIds].map(([name,id])=>[id,name]));
   const ga=await get(h,ids.admin,companyQuery('가 기업'));
   expect(ga.status).toBe(200);expect(ga.data.companyName).toBe('가 기업');
-  expectSameAsLegacy(await legacyFigures(page,list,'가 기업'),ga.data.analyses.r1,ga.data.population.n);
+  frozen('aggregate/company-ga',{population:ga.data.population,r1:ga.data.analyses.r1});
   for(const q of ['?company=','?company=%20','?company='+encodeURIComponent('다른 조직 기업'),'?company=x&company=y'])expect((await get(h,ids.admin,q)).status).toBe(400);
 });
 

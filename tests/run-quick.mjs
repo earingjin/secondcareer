@@ -12,7 +12,7 @@ const live = name => `tests/live/${name}.spec.mjs`;
 // 1) 파일 전체가 서버 검사인 파일
 const WHOLE = [
   // 서버 계산 코드(secondcareer-assessment)를 정답표와 직접 대조(브라우저·legacy 미사용)와 계정 운영
-  'tests/golden/server-engine.spec.mjs', 'tests/admin/account-operations.spec.mjs',
+  'tests/golden/server-engine.spec.mjs', 'tests/golden/server-recompute.spec.mjs', 'tests/golden/server-contract.spec.mjs', 'tests/admin/account-operations.spec.mjs',
   // 서버 함수 계산·권한(서버 모의 하네스, 브라우저 미사용)
   ...[
     'admin-companies-server', 'admin-progress-server', 'admin-unlinked-link-server', 'admin-unlinked-server',

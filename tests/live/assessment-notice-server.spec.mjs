@@ -82,13 +82,51 @@ test('a failed paged read fails closed instead of returning a partial list',asyn
  const h=setup({...population(101),cap:37,failTable:'assessments',failAfter:1}),r=await h.request('c1');
  expect(r.status).toBe(500);expect(r.data.error).toBe('QUERY_FAILED');expect(r.data.participants).toBeUndefined();
 });
+// A complete, valid answer set (every pre answer 3, so the lowest area is the first) shared by the edit-path tests.
+function baseAnswers(o){return {reg:{a1:'동의',consent:true,name:'동명',gender:'남',birthDate:'1966-01-01',birth:'1966',phone:'010-0000-0000',email:'fixture@example.invalid',careers:[{co:'가상 기업',title:'직책',task:'업무'}],industry:o['reg.industry'][0],income:o['reg.income'][0]},goal:{b11:o['goal.b11'].slice(0,1),b12:o['goal.b12'].slice(0,1),b13:o['goal.b13'].slice(0,2),b14:o['goal.b14'].slice(0,1),b15:'70',b16:'6'},pre:Array(ITEM_COUNT).fill(3),expect:{d32:o['expect.d32'].slice(0,1),d33:o['expect.d33'].slice(0,3),d34:o['expect.d34'].slice(0,1),d35:o['expect.d35'].slice(0,2),d36:o['expect.d36'].slice(0,1)},done:{reg:true,goal:true,expect:true}}}
+
 test('an assigned submission beyond the first page remains editable and recalculated',async()=>{
  const fixture=population(250),h=setup({...fixture,cap:37}),o=h.options;
- const answers={reg:{a1:'동의',consent:true,name:'동명',gender:'남',birthDate:'1966-01-01',birth:'1966',phone:'010-0000-0000',email:'fixture@example.invalid',careers:[{co:'가상 기업',title:'직책',task:'업무'}],industry:o['reg.industry'][0],income:o['reg.income'][0]},goal:{b11:o['goal.b11'].slice(0,1),b12:o['goal.b12'].slice(0,1),b13:o['goal.b13'].slice(0,2),b14:o['goal.b14'].slice(0,1),b15:'70',b16:'6'},pre:Array(ITEM_COUNT).fill(3),expect:{d32:o['expect.d32'].slice(0,1),d33:o['expect.d33'].slice(0,3),d34:o['expect.d34'].slice(0,1),d35:o['expect.d35'].slice(0,2),d36:o['expect.d36'].slice(0,1)},done:{reg:true,goal:true,expect:true}};
+ const answers=baseAnswers(o);
  const old=fixture.extraAssessments.find(a=>a.participant_id==='fixture-0249');old.answers=structuredClone(answers);
  answers.reg.name='수정한 이름';const r=await h.request('c1',null,{action:'edit',participantId:'fixture-0249',answers,expectedUpdatedAt:old.updated_at});
  expect(r.status).toBe(200);const write=h.calls.find(c=>c.name==='secondcareer_write_v1');expect(write.args.target).toBe('fixture-0249');expect(write.args.calculated).toBeTruthy();
  expect((await h.request('c2',null,{action:'edit',participantId:'fixture-0249',answers,expectedUpdatedAt:old.updated_at})).status).toBe(403);
+});
+
+// Edit path of index.ts: unchanged answers neither recalculate nor write; changed answers go through recomputeResultCore
+// (same lowest area keeps the stored comment and keywords, a different lowest area picks a new comment).
+function editSetup(){
+ const fixture=population(2),h=setup(fixture),o=h.options,answers=baseAnswers(o);
+ const old=fixture.extraAssessments.find(a=>a.participant_id==='fixture-0001');
+ old.answers=structuredClone(answers);
+ old.result={engine:'xlsm-1',area:0,comment:'KEEP-COMMENT',kw:{age:null,goal:null,pro:{code:'KEEP-PRO',text:'keep'}}};
+ const edit=a=>h.request('c1',null,{action:'edit',participantId:'fixture-0001',answers:a,expectedUpdatedAt:old.updated_at});
+ const writes=()=>h.calls.filter(c=>c.name==='secondcareer_write_v1');
+ return {h,answers,old,edit,writes};
+}
+test('edit with unchanged answers neither recalculates nor writes, and still checks the revision',async()=>{
+ const {h,answers,old,edit,writes}=editSetup();
+ const same=await edit(structuredClone(answers));
+ expect(same.status).toBe(200);expect(same.data).toMatchObject({assessmentId:old.id,status:'submitted',updatedAt:old.updated_at});
+ expect(writes()).toHaveLength(0);
+ const stale=await h.request('c1',null,{action:'edit',participantId:'fixture-0001',answers:structuredClone(answers),expectedUpdatedAt:'1999-01-01'});
+ expect(stale.status).toBe(409);expect(writes()).toHaveLength(0);
+});
+test('edit with changed answers recalculates through recomputeResultCore: same lowest area keeps comment and keywords, a new lowest area picks a new comment',async()=>{
+ const {answers,edit,writes}=editSetup();
+ const renamed=structuredClone(answers);renamed.reg.name='수정한 이름';
+ expect((await edit(renamed)).status).toBe(200);
+ expect(writes()).toHaveLength(1);
+ const kept=writes()[0].args.calculated;
+ expect(kept.area).toBe(0);expect(kept.comment).toBe('KEEP-COMMENT');expect(kept.kw.pro).toEqual({code:'KEEP-PRO',text:'keep'});
+ expect(kept.evaluationVersion).toBeTruthy();expect(kept.snapshot).toBeTruthy();
+ const moved=structuredClone(answers);moved.pre=moved.pre.map((v,i)=>i<3?5:v);   // area 0 rises, so the lowest area becomes the second one
+ expect((await edit(moved)).status).toBe(200);
+ expect(writes()).toHaveLength(2);
+ const changed=writes()[1].args.calculated;
+ expect(changed.area).toBe(1);expect(changed.comment).not.toBe('KEEP-COMMENT');expect(changed.comment).toMatch(/^Code_B_0[1-3]$/);
+ expect(changed.kw.pro).toEqual({code:'KEEP-PRO',text:'keep'});   // the professional keyword is always kept
 });
 
 test('anonymous assigned participant appears without login notices and opens the report',async({page})=>{
