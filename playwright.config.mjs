@@ -8,6 +8,4 @@ export default defineConfig({
   use: { actionTimeout: 10000 },
   reporter: 'list',
   outputDir: 'test-results',
-  // 캡처 기준 이미지 위치: tests/snapshot/baseline/img/<이름>.jpg
-  snapshotPathTemplate: '{testDir}/snapshot/baseline/img/{arg}{ext}',
 });

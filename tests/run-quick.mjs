@@ -1,4 +1,4 @@
-// 빠른 검사: 서버 계산·권한·로그인 검사만 실행한다(화면 테스트·legacy 대조·캡처 제외).
+// 빠른 검사: 서버 계산·권한·로그인 검사만 실행한다(화면 테스트 제외).
 // 작업 중 서버·권한·계산 변경을 확인하는 용도이며 전체 회귀(npm run test:all)를 대신하지 않는다.
 // 추가 인자는 playwright 에 그대로 전달한다. 예: npm run test:quick -- --grep "temp-password"
 import { spawnSync } from 'node:child_process';
@@ -39,7 +39,7 @@ for (const f of fs.readdirSync(path.join(root, 'tests/live')).filter(f => f.ends
   if (wholeSet.has(rel)) continue;
   fs.readFileSync(path.join(root, rel), 'utf8').split(/\r?\n/).forEach((line, i) => { if (NO_FIXTURE.test(line)) picked.push(`${rel}:${i + 1}`); });
 }
-// 제외: tests/golden/golden.spec.mjs·tests/contract 는 legacy 를 브라우저로 열어 정답표 자체를 검증하므로 test:all 에서만 실행한다.
+// 제외: tests/split(모듈 그래프)와 브라우저 화면 테스트는 test:all 에서만 실행한다.
 
 const r = spawnSync('npx', ['playwright', 'test', ...WHOLE, ...picked, '--workers=2', '--fully-parallel', ...process.argv.slice(2)], { stdio: 'inherit', shell: true });
 process.exit(r.status ?? 1);

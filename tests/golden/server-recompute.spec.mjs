@@ -1,7 +1,7 @@
 // 서버 재계산 규칙 대 정답표 직접 대조. 브라우저와 legacy 를 쓰지 않는다(Node 에서 서버 엔진을 번들해 직접 호출).
 // 대상: supabase/functions/secondcareer-assessment/js/05-engine.js 의 recomputeResultCore (상담사 수정 후 재계산).
 // 규칙: 같은 영역이면 제출 때 고른 코멘트를 유지하고, 같은 연령대·같은 분류면 키워드를 유지하며, 바뀐 것만 새로 뽑는다.
-// 정답: tests/golden/data/recompute.json.gz (legacy 에서 만든 정답표. 입력 생성 규칙은 tests/golden/collect.mjs 6)절과 같다).
+// 정답: tests/golden/data/recompute.json.gz (legacy 에서 만든 정답표. 입력 생성 규칙은 정답표를 만든 legacy 수집기(삭제됨)의 6)절과 같다).
 // resultOf/resolveResult 는 서버가 호출하지 않아 이 파일의 대상이 아니다(resKey 는 computeResult 결과의 key 로 server-engine.spec 이 덮는다).
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';

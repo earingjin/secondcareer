@@ -72,7 +72,7 @@ Codex와 Claude Code가 함께 따르는 개발 절차와 변경 통제다. 이 
 5. 확인하지 않은 것은 확인하지 않았다고 쓰고, 돌리지 않은 테스트는 돌렸다고 보고하지 않는다.
 
 ## 레거시 기준선 지침
-단일 HTML 프로토타입(`legacy/index.original.html`) 리팩토링에서 만든 계산·화면 기준선과 테스트 도구에 관한 지침이다. 현재 고도화에서도 계산 결과와 개인 결과보고서 기준선을 지키는 근거이며, 이 절의 화면 규칙은 위 "화면·UX 변경" 원칙으로 승인된 변경에 한해 조정한다.
+단일 HTML 프로토타입(`legacy/index.original.html`) 리팩토링에서 만든 계산 기준선에 관한 지침이다. legacy를 브라우저로 여는 대조 검사(화면 기준선·e2e·분할 파일 대조)는 서버 기준 검사로 옮기며 폐기했고, `legacy/`와 `src/demo.html`은 다음 단계에서 삭제한다. 지금 legacy는 정답표의 원천으로만 남아 있다. 현재 고도화에서도 계산 결과와 개인 결과보고서 기준선을 지키는 근거이며, 이 절의 화면 규칙은 위 "화면·UX 변경" 원칙으로 승인된 변경에 한해 조정한다.
 
 - `legacy/index.original.html`은 계산·디자인의 정답 기준(오라클)이다. 수정·삭제·이동하지 않는다. sha256 `62fc9dd4c0c0515e204c1697085dec655d59fbac8e495d78676f982d401ad310`(1,849줄, 311,957바이트). 작업 시작 때마다 `legacy/SHA256.txt`와 대조하고 다르면 멈추고 보고한다.
 - 화면은 문자열 템플릿 방식이며 기존 CSS 규칙·클래스 이름은 승인 없이 바꾸지 않는다.
@@ -98,24 +98,20 @@ Node 24(`.nvmrc`), Playwright(Chromium). `npm install` 뒤 `npx playwright insta
 
 | 명령 | 내용 |
 |---|---|
-| `npm test` | `tests/` 아래 모든 `*.spec.mjs`(골든·스냅샷·e2e·live·split·contract·admin, 769건)를 순차(workers=1)로 실행. 계산·화면 기준선은 legacy 대상, 캡처 제외. 가장 느리므로 작업 중에는 쓰지 않는다 |
-| `npm run test:quick` | 서버 계산·권한·로그인 검사만(서버 엔진 대 정답표 직접 대조, 계정 운영, live 서버 모의 24개 파일, 화면 테스트와 섞인 파일(admin-report 등)의 서버·권한 테스트, 로그인 대체 경로 1개 파일). legacy 대조·화면 테스트 제외. 약 30초 |
+| `npm test` | `tests/` 아래 모든 `*.spec.mjs`(서버 정답표 대조 `tests/golden`, 운영형 화면·서버 모의 `tests/live`, 모듈 그래프 `tests/split`, 계정 운영 `tests/admin`, 676건)를 순차(workers=1)로 실행. 가장 느리므로 작업 중에는 쓰지 않는다 |
+| `npm run test:quick` | 서버 계산·권한·로그인 검사만(서버 엔진·재계산·계약 정답표 직접 대조, 계정 운영, live 서버 모의 파일, 화면 테스트와 섞인 파일(admin-report 등)의 서버·권한 테스트, 로그인 대체 경로 1개 파일). 화면 테스트 제외. 약 30초 |
 | `npm run test:all` | `npm test`와 같은 범위를 `--workers=2 --fully-parallel`로 실행(배포 전 전체 회귀용) |
-| `npm run test:golden` | 계산 정답표 대조(환산·판정, 코멘트 영역, `computeResult`, 연령대·13번 분류, 재계산·`resultOf`, 자체 검증) |
-| `npm run test:snapshot` | 화면 기준선(HTML·집계 JSON, 인쇄 쪽수, CSS 규칙 지문) |
-| `npm run test:e2e` | 역할별 흐름 |
-| `npm run test:src` | `npm test` 범위 전체를 `src/index.html` 대상으로 실행 |
+| `npm run test:golden` | 서버 코드 대 정답표 직접 대조(환산·판정, 코멘트 영역, `computeResult`, 연령대·13번 분류, 재계산, 문항·문구·`missing`·`ansText`). legacy·브라우저를 쓰지 않는다 |
+| `npm run check:dist` | `npm run build` 뒤 `dist`의 구조 검사(단일 module 진입점, classic 원본 중복 없음) |
 | `npx playwright test tests/live` | 운영형 화면·서버 모의 테스트(합성 데이터) |
-| `npx playwright test tests/split`, `tests/contract` | 분할 파일 === legacy 증명, 계약 정답표 |
-| `npm run test:dist` | 빌드 → `dist`·`src` 비교 → preview → 전체 테스트(`-- --visual`이면 캡처 비교) |
-| `npm run test:visual`, `npm run test:minmut` | 캡처 비교(기본 제외), 최소 변조 시험 |
+| `npx playwright test tests/split` | 모듈 import 그래프 검사(끊김·고아·순환 없음) |
 
 - **작업 중에는 수정과 직접 관련된 테스트 파일만 실행하고(`npx playwright test <파일>` 또는 `--grep`), 전체(`npm run test:all`)는 배포 전에 한 번만 실행한다.** 서버·권한·계산을 건드렸을 때만 `npm run test:quick`을 추가한다. 같은 변경 뒤 전체를 반복하지 않는다.
 - 숨긴 기능의 테스트는 삭제하지 않고 `test.skip(조건, 사유)`로 건너뛴다. 사유와 되살리는 방법은 `tests/live/hidden-features.mjs`에 둔다. 기능을 다시 노출하면 해당 상수를 `false`로 바꾼다.
-- 대조 대상 우선순위: `TARGET_URL` → `TARGET_HTML` → legacy. 예: `$env:TARGET_HTML='src/index.html'`, `$env:SCENE='^res-p-'`.
-- 기준 갱신(`golden:generate`, `snapshot:update`, `visual:update`)은 legacy에서만 하며 단계 작업 중에는 하지 않는다. 기준이 바뀌어야 하면 이유를 보고하고 승인받는다. 승인된 문구·화면 변경에 한해 `GEN_APPROVED`(사유)와 `GEN_TARGET`/`--target`으로 작업본 기준 갱신을 허용한다.
-- 시계는 2026-10-26T03:00:00Z, 난수는 고정 시드다(`tests/golden/collect.mjs`). 캡처 이미지는 저장소에 두지 않고 이 PC의 글꼴에 묶여 있어 다른 PC에서는 캡처만 어긋날 수 있다(`npm run visual:update`로 재생성).
+- 정답표(`tests/golden/data`, `tests/contract/data`)는 legacy를 실행해 만든 값이며, 서버 코드(`supabase/functions/secondcareer-assessment`·`_shared`)가 이와 같아야 한다. 화면 기준선(스냅샷·캡처)은 폐기했고 보고서 쪽수는 `admin-report`·`reports` 검사만 유지한다. `TARGET_URL`·`TARGET_HTML`은 더 이상 쓰지 않는다.
+- 정답표 갱신 도구(생성 스크립트)는 없다. 기준이 바뀌어야 하면 이유를 보고하고 승인받는다. 승인된 문구 변경에 한해 `docs/문구-변경-절차.md` 5장의 직접 편집 절차로 정답표를 고친다.
+- 서버 정답표 대조는 시계(2026-10-26T03:00:00Z)와 난수를 각 spec(`server-engine`·`server-recompute`·`server-contract`)에서 직접 고정한다.
 
 ### 문구 변경·변조 시험
-- 코멘트·키워드 문구는 `src/data/feedback-comments.js`·`feedback-keywords.js`의 글자만 바꾼다. 코드·항목 개수·순서·`GOAL_TO_KW`는 계산·연동 값이므로 별도 승인이다. 정답표는 승인 없이 고치지 않는다. 코멘트는 이미 제출된 응답의 보고서도 다시 열 때 바뀌고 키워드는 제출 시점 문구가 유지된다(통일 방식 미결정). 절차는 `docs/문구-변경-절차.md`.
-- 변조 시험은 테스트 도구나 정답표 생성 방식이 바뀔 때만 최소 표본(6건)으로 한다. 사용법은 `docs/변조-시험-최소-실행기.md`.
+- 코멘트·키워드 문구는 `feedback-comments.js`·`feedback-keywords.js`(화면용 `src/data/`와 서버용 `supabase/functions/secondcareer-assessment/data/` 두 곳)의 글자만 같게 바꾼다. 코드·항목 개수·순서·`GOAL_TO_KW`는 계산·연동 값이므로 별도 승인이다. 정답표는 승인 없이 고치지 않는다. 코멘트는 이미 제출된 응답의 보고서도 다시 열 때 바뀌고 키워드는 제출 시점 문구가 유지된다(통일 방식 미결정). 절차는 `docs/문구-변경-절차.md`.
+- 변조 시험은 테스트 도구나 정답표가 바뀔 때만 최소 표본으로 수동 절차에 따라 한다(실행기 폐기). 절차와 변형 목록은 `docs/변조-시험-최소-실행기.md`.

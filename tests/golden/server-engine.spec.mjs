@@ -15,7 +15,7 @@ const DATA = path.join(here, 'data');
 const read = n => fs.readFileSync(path.join(DATA, n));
 const unz = n => JSON.parse(zlib.gunzipSync(read(n)).toString());
 
-// 같은 범위 수집 규칙(tests/golden/collect.mjs 의 수집 범위일 뿐 계산 규칙이 아니다)
+// 같은 범위 수집 규칙(정답표를 만든 legacy 수집기의 수집 범위일 뿐 계산 규칙이 아니다)
 const NA = 5, LO = 3, HI = 15, Y = 2026, PRE_DATE = '2026-06-15';
 const tri = s => { const b = Math.floor(s / 3), r = s - b * 3; return [b + (r > 0 ? 1 : 0), b + (r > 1 ? 1 : 0), b]; };
 const mk = rs => { const a = []; rs.forEach(s => a.push(...tri(s))); return a; };

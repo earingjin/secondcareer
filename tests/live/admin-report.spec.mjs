@@ -239,7 +239,7 @@ test.describe('admin report screen',()=>{
   }
   async function login(page,id='admin01'){await page.locator('#lg-id').fill(id);await page.locator('#lg-pw').fill('Fixture-password-123!');await page.getByRole('button',{name:'로그인',exact:true}).click()}
   const row=(page,name)=>page.locator('[data-dir-participants] tr[data-dir-participant]').filter({hasText:name});
-  // PDF page count in print media, after the app's beforeprint fitting (same reading as tests/snapshot/capture.mjs).
+  // PDF page count in print media, after the app's beforeprint fitting (the same reading the retired snapshot capture used).
   async function pdfPages(page){
     await page.emulateMedia({media:'print'});await page.evaluate(()=>window.dispatchEvent(new Event('beforeprint')));
     const s=(await page.pdf({preferCSSPageSize:true,printBackground:true})).toString('latin1');

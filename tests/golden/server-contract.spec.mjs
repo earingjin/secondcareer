@@ -1,6 +1,6 @@
 // 서버 문항·문구·검증 코드 대 정답표 직접 대조. 브라우저와 legacy 를 쓰지 않는다(Node 에서 서버 코드를 번들해 직접 호출).
 // 대상: supabase/functions/secondcareer-assessment 의 문항 정의, 코멘트·키워드 데이터, missing(두 벌: shared/pre-validation.ts 와 index.ts), ansText.
-// 정답: tests/contract/data (legacy 에서 만든 정답표). 입력 생성은 tests/golden/missing-cases.mjs(collect.mjs 의 같은 코드를 옮긴 것).
+// 정답: tests/contract/data (legacy 에서 만든 정답표). 입력 생성은 tests/golden/missing-cases.mjs(삭제된 legacy 수집기의 같은 코드를 옮긴 것).
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
