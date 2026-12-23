@@ -534,7 +534,10 @@ test.describe('link management screen',()=>{
     await expect(done.locator('[data-post-activation-note]')).toHaveCount(0);
     expect(mutations(calls).filter(c=>c.body?.enabled===true)).toHaveLength(0);
     const asked=acceptConfirms(page);
+    // The mutation is logged when the request starts; wait for it to finish before reading the request log or the server rows.
+    const activated=page.waitForResponse(r=>new URL(r.url()).pathname===apiPath&&r.request().method()!=='GET');
     await done.getByRole('button',{name:'활성화하고 사용하기'}).click();
+    await activated;
     await expect(done).toContainText('접수 가능');
     expect(mutations(calls).at(-1).body).toMatchObject({linkId:postId,enabled:true});
     expect(row(h,postId)).toMatchObject({enabled:true,phase:'post'});
