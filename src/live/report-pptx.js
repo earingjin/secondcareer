@@ -132,7 +132,7 @@ function tableCmds(table,ctx,out,stats,rows){
 // when the file is built); the title, metadata and notes stay separate, editable text boxes.
 function coverSlide(cover,stats){
   const r=cover.getBoundingClientRect(),cs=getComputedStyle(cover),cmds=[];
-  const url=/url\((['"]?)(data:[^'")]+)\1\)/.exec(cs.backgroundImage||'');
+  const url=/url\((['"]?)([^'")]+)\1\)/.exec(cs.backgroundImage||'');
   cmds.push({type:'coverbg',url:url&&url[2],color:colorOf(cs.backgroundColor)?.hex||'BFDDE1'});
   for(const child of cover.children)collect(child,{left:r.left,top:r.top,y:0,ox:0,oy:0},cmds,stats);
   return {title:'표지',cmds,cover:true,no:1};
