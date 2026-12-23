@@ -1,6 +1,7 @@
 import {S} from '../shared/state.js';
 import {OPT,LIM,COUNSELORS,setCounselors} from '../js/03-options.js';
 import {ITEM_COUNT,SCALE_MIN,SCALE_MAX} from '../js/02-eval-config.js';
+import {today} from '../js/04-util.js';
 import {createSurvey} from '../roles/participant/survey.js';
 import {createCounselorEdit} from '../shared/counselor-edit.js';
 import {createSurveyView} from './survey-view.js';
@@ -135,7 +136,7 @@ const companyManager=createAdminCompanies({api,canUse:()=>profile?.role==='admin
 const byId=id=>records.find(p=>p.id===id),pname=p=>p.reg?.name||p.nick;
 const view=createSurveyView({missing:p=>survey.missing(p),pname});
 const full=a=>Array.isArray(a)&&a.length===ITEM_COUNT&&a.every(v=>Number.isInteger(v)&&v>=SCALE_MIN&&v<=SCALE_MAX);
-const survey=createSurvey({save:()=>{},render,nav,toast,getPath,setPath,OPT,LIM,ITEM_COUNT,...view,full,today:()=>new Date().toISOString().slice(0,10)});
+const survey=createSurvey({save:()=>{},render,nav,toast,getPath,setPath,OPT,LIM,ITEM_COUNT,...view,full,today});
 const mobileSurvey=createMobileSurvey({getProfile:()=>profile,steps:view.WSTEPS,missing:survey.missing,goStep:survey.goStep,goQ:survey.goQ,nextFrom:survey.nextFrom,render,toast});
 const edits=createCounselorEdit({byId,getDB:()=>records,save:()=>{},nav,render,toast,missing:survey.missing,ansText:view.ansText,getWSTEPS:()=>view.WSTEPS,getCounselors:()=>COUNSELORS,persistEdit, EVAL_VERSION:'',toAssessment:()=>null});
 

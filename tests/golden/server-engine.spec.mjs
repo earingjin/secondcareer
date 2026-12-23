@@ -111,3 +111,12 @@ test('연령대 경계와 13번 1순위 분류', () => {
   }
   expect(goals).toEqual(want.goalClass);
 });
+
+test('진단일 today(): 한국시간(KST) 날짜 경계', () => {
+  const real = Date.now;
+  try {
+    const at = iso => { Date.now = () => Date.parse(iso); return E.today(); };
+    expect(at('2026-12-31T14:59:59Z')).toBe('2026-12-31');
+    expect(at('2026-12-31T15:00:00Z')).toBe('2027-01-01');
+  } finally { Date.now = real; }
+});
