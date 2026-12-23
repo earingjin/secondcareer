@@ -3,7 +3,7 @@
 // new URL(…, import.meta.url)은 Vite가 빌드 때 해시 경로로 바꾸는 정적 자산 방식이며, 소스를 그대로 서빙하는 테스트에서도 동작한다.
 const SOURCES={
   jm:new URL('../assets/jmcareer-logo.webp',import.meta.url).href,
-  hdc:new URL('../assets/human-data-center-logo.webp',import.meta.url).href
+  hdc:new URL('../assets/human-data-center-logo.jpg',import.meta.url).href
 };
 export function applyReportLogos(root){
   if(!root)return;

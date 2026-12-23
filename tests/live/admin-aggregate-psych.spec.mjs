@@ -4,6 +4,7 @@
 // (legacy/index.original.html, unchanged, loaded in the browser) and to the server API; the rendered
 // screen bodies are compared. Mock only: no real Postgres, RLS or Auth.
 import {test,expect} from '@playwright/test';
+import {ACCOUNT_URL_UI_HIDDEN,ACCOUNT_URL_UI_REASON} from './hidden-features.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -298,8 +299,9 @@ test.describe('admin aggregate screens 4-6',()=>{
     await expect(tab(page,'r6')).toHaveAttribute('aria-selected','true');expect(aggCalls()).toBe(7);
     const text=await sec(page).innerText();
     for(const hidden of ['개인-','응답원문','자유의견원문','다른 의견'])expect(text).not.toContain(hidden);
-    await page.locator('a[href="#admin-assessment-url"]').click();await expect(page.getByRole('button',{name:'주소 저장'})).toBeVisible();
+    await page.locator('a[href="#admin-assessment-url"]').click();
     expect(errors).toEqual([]);
+    test.skip(ACCOUNT_URL_UI_HIDDEN,ACCOUNT_URL_UI_REASON);await expect(page.getByRole('button',{name:'주소 저장'})).toBeVisible();
   });
 
   test('screens 4-6 explain a smaller base, missing satisfaction, and an empty population without figures',async({page})=>{

@@ -3,6 +3,7 @@
 // repData/rp1/rp2 (legacy/index.original.html, unchanged, loaded in the browser) and to the
 // server API, and every displayed figure is compared. Mock only: no real Postgres/RLS/Auth.
 import {test,expect} from '@playwright/test';
+import {ACCOUNT_URL_UI_HIDDEN,ACCOUNT_URL_UI_REASON} from './hidden-features.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -1168,8 +1169,9 @@ test.describe('admin aggregate screen',()=>{
     await expect(sec(page).locator('[data-analysis-applied]')).toContainText('고객사 가 기업');
     const text=await sec(page).innerText();
     for(const hidden of ['개인-','응답원문','자유의견원문'])expect(text).not.toContain(hidden);
-    await page.locator('a[href="#admin-assessment-url"]').click();await expect(page.getByRole('button',{name:'주소 저장'})).toBeVisible();await page.locator('a[href="#admin-directory"]').click();await expect(page.locator('#admin-directory [data-dir-kpi="participants"] b')).toHaveText('14');
+    await page.locator('a[href="#admin-assessment-url"]').click();await page.locator('a[href="#admin-directory"]').click();await expect(page.locator('#admin-directory [data-dir-kpi="participants"] b')).toHaveText('14');
     expect(errors).toEqual([]);
+    test.skip(ACCOUNT_URL_UI_HIDDEN,ACCOUNT_URL_UI_REASON);await expect(page.getByRole('button',{name:'주소 저장'})).toBeVisible();
   });
 
   test('empty or refused requests explain missing figures and closed intake shows submitted figures',async({page})=>{

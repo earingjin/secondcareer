@@ -115,7 +115,9 @@ test('request ids are remembered across other requests: A, B, A does not reissue
 test('a concurrent reissue that replaces the password never returns the invalidated one',async()=>{
   const h=setup();const X=randomUUID(),Y=randomUUID();let inner;
   // Y runs completely right after X has written its password and before X confirms.
-  h.state.afterUpdate=async()=>{inner=await reissue(h,{requestId:Y})};
+  // 3ms wait: issuedAt has millisecond resolution; when X and Y land in the same millisecond the outcome is a coin flip (observed ~50% when the whole file runs warm).
+  // The ordering X-then-Y is what this test models. The same-millisecond case is a separate, undecided product question (see the test report).
+  h.state.afterUpdate=async()=>{await new Promise(r=>setTimeout(r,3));inner=await reissue(h,{requestId:Y})};
   const x=await reissue(h,{requestId:X});
   expect(inner.status).toBe(200);
   expect(x.status).toBe(503);expect(x.data).toEqual({error:'COUNSELOR_PASSWORD_UNCONFIRMED'});

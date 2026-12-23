@@ -98,16 +98,20 @@ Node 24(`.nvmrc`), Playwright(Chromium). `npm install` 뒤 `npx playwright insta
 
 | 명령 | 내용 |
 |---|---|
-| `npm test` | 골든·스냅샷·e2e(legacy 대상, 캡처 제외) |
+| `npm test` | `tests/` 아래 모든 `*.spec.mjs`(골든·스냅샷·e2e·live·split·contract·admin, 769건)를 순차(workers=1)로 실행. 계산·화면 기준선은 legacy 대상, 캡처 제외. 가장 느리므로 작업 중에는 쓰지 않는다 |
+| `npm run test:quick` | 서버 계산·권한·로그인 검사만(골든·계약·계정 운영, live 서버 모의 24개 파일, 로그인 대체 경로). 브라우저 화면 테스트 제외. 약 25초 |
+| `npm run test:all` | `npm test`와 같은 범위를 `--workers=2 --fully-parallel`로 실행(배포 전 전체 회귀용) |
 | `npm run test:golden` | 계산 정답표 대조(환산·판정, 코멘트 영역, `computeResult`, 연령대·13번 분류, 재계산·`resultOf`, 자체 검증) |
 | `npm run test:snapshot` | 화면 기준선(HTML·집계 JSON, 인쇄 쪽수, CSS 규칙 지문) |
 | `npm run test:e2e` | 역할별 흐름 |
-| `npm run test:src` | 위 전체를 `src/index.html` 대상으로 실행 |
+| `npm run test:src` | `npm test` 범위 전체를 `src/index.html` 대상으로 실행 |
 | `npx playwright test tests/live` | 운영형 화면·서버 모의 테스트(합성 데이터) |
 | `npx playwright test tests/split`, `tests/contract` | 분할 파일 === legacy 증명, 계약 정답표 |
 | `npm run test:dist` | 빌드 → `dist`·`src` 비교 → preview → 전체 테스트(`-- --visual`이면 캡처 비교) |
 | `npm run test:visual`, `npm run test:minmut` | 캡처 비교(기본 제외), 최소 변조 시험 |
 
+- **작업 중에는 수정과 직접 관련된 테스트 파일만 실행하고(`npx playwright test <파일>` 또는 `--grep`), 전체(`npm run test:all`)는 배포 전에 한 번만 실행한다.** 서버·권한·계산을 건드렸을 때만 `npm run test:quick`을 추가한다. 같은 변경 뒤 전체를 반복하지 않는다.
+- 숨긴 기능의 테스트는 삭제하지 않고 `test.skip(조건, 사유)`로 건너뛴다. 사유와 되살리는 방법은 `tests/live/hidden-features.mjs`에 둔다. 기능을 다시 노출하면 해당 상수를 `false`로 바꾼다.
 - 대조 대상 우선순위: `TARGET_URL` → `TARGET_HTML` → legacy. 예: `$env:TARGET_HTML='src/index.html'`, `$env:SCENE='^res-p-'`.
 - 기준 갱신(`golden:generate`, `snapshot:update`, `visual:update`)은 legacy에서만 하며 단계 작업 중에는 하지 않는다. 기준이 바뀌어야 하면 이유를 보고하고 승인받는다. 승인된 문구·화면 변경에 한해 `GEN_APPROVED`(사유)와 `GEN_TARGET`/`--target`으로 작업본 기준 갱신을 허용한다.
 - 시계는 2026-10-26T03:00:00Z, 난수는 고정 시드다(`tests/golden/collect.mjs`). 캡처 이미지는 저장소에 두지 않고 이 PC의 글꼴에 묶여 있어 다른 PC에서는 캡처만 어긋날 수 있다(`npm run visual:update`로 재생성).

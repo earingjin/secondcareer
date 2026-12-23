@@ -9,6 +9,8 @@
   },
   "scripts": {
     "test": "playwright test",
+    "test:quick": "node tests/run-quick.mjs",
+    "test:all": "playwright test --workers=2 --fully-parallel",
     "test:golden": "playwright test tests/golden",
     "golden:generate": "node tests/golden/generate.mjs",
     "test:snapshot": "playwright test tests/snapshot",
