@@ -21,6 +21,7 @@ import {createIntakeLinkManager} from './admin-intake-link-manager.js';
 import {createAdminCounselors} from './admin-counselors.js';
 import {createAdminCompanies} from './admin-companies.js';
 import {createAdminProjectCenter} from './admin-project-center.js';
+import {applyReportLogos} from './report-logos.js';
 import {kstDay} from './admin-directory-view.js';
 import {adminAggregatePrintView} from './admin-aggregate-view.js';
 import {createAdminAnalysis} from './admin-analysis-view.js';
@@ -909,6 +910,7 @@ function render(){
     :participantPreClosed();
   if(profile&&S.err)html=`<div class="narrow err noprint" role="alert">${esc(S.err)}</div>`+html;
   $('#app').innerHTML=html;
+  applyReportLogos($('#app'));
   if(profile?.role==='counselor'&&counselorLoadError){$('#plist')?.querySelectorAll('[data-approve-post],[data-copy-post-notice]').forEach(el=>el.disabled=true);$('#plist')?.querySelectorAll('summary').forEach(el=>{el.setAttribute('aria-disabled','true');el.tabIndex=-1})}
   if(profile?.role==='admin'&&!mustChangePassword)paintPublicIntakeLinks();
   if(profile?.role==='admin'&&!mustChangePassword&&!adminSub())setupAdminNavigation();

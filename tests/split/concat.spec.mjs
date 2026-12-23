@@ -20,9 +20,13 @@ const body = f => { const t = fs.readFileSync(path.join(root, 'src', f), 'utf8')
 
 const moduleImports = text => [
   ...[...text.matchAll(/^\s*import\s+(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"];?/gm)].map(m=>m[1]),
-  ...[...text.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)].map(m=>m[1])
+  ...[...text.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)].map(m=>m[1]),
+  // Web Worker 진입점(new Worker(new URL('./x.js',import.meta.url)))도 모듈 그래프에 포함한다(엑셀 읽기 worker).
+  ...[...text.matchAll(/new\s+Worker\(\s*new\s+URL\(\s*['"]([^'"]+)['"]/g)].map(m=>m[1])
 ];
 const resolveImport = (from,spec) => path.resolve(path.dirname(from),spec);
+// 6-a PPT 내보내기가 package.json 에 선언된 npm 패키지(pptxgenjs)를 동적으로 가져온다. 선언된 의존성(하위 경로 포함, 예: read-excel-file/universal-single-thread)만 상대 경로 검사에서 제외한다.
+const declaredPackages = new Set(Object.keys(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).dependencies || {}));
 
 test('단일 ES 모듈 진입점의 정적 import 그래프가 끊김·고아·순환 없이 src/js·src/data 전체를 포함한다', () => {
   expect(src.match(/<script\s+type="module">/g)||[]).toHaveLength(1);
@@ -35,6 +39,7 @@ test('단일 ES 모듈 진입점의 정적 import 그래프가 끊김·고아·�
     if(seen.has(file))return;
     visiting.add(file);
     for(const spec of moduleImports(text)){
+      if(!spec.startsWith('.')&&declaredPackages.has(spec.split('/').slice(0,spec.startsWith('@')?2:1).join('/')))continue;
       expect(spec,file).toMatch(/^\.\.?\//);
       const dep=resolveImport(file,spec);
       expect(fs.existsSync(dep),`${file} -> ${spec}`).toBe(true);

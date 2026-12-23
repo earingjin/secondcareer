@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {ACCOUNT_URL_UI_HIDDEN,ACCOUNT_URL_UI_REASON} from './hidden-features.mjs';
 import fs from 'node:fs';
 import {serve} from '../tools/serve-static.mjs';
 
@@ -78,6 +79,7 @@ test('counselor and admin receive no mobile navigation; pre/post and edit gates 
     const page=await browser.newPage({viewport:{width:375,height:900}});await setup(page,{role,answers:complete()});
     await expect(page.locator('.mobile-question-nav,[data-mobile-edit]')).toHaveCount(0);
     if(role==='admin'){await page.getByRole('button',{name:'관리 메뉴'}).click();await page.locator('a[href="#admin-assessment-url"]').click()}
+    if(role==='admin')test.skip(ACCOUNT_URL_UI_HIDDEN,ACCOUNT_URL_UI_REASON);
     const input=page.locator(role==='admin'?'#assessment-url':'#cns-name');await input.fill('미저장 입력');
     await page.setViewportSize({width:1440,height:900});await page.setViewportSize({width:375,height:900});
     await expect(input).toHaveValue('미저장 입력');await page.close();
