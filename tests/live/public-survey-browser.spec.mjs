@@ -168,3 +168,29 @@ test('review choice, correction, direct confirmation and duplicate submission gu
  await expect(page.getByRole('button',{name:'바로 제출하기'})).toBeDisabled();await expect(page.locator('#public-save')).toContainText('제출');
  await expect.poll(()=>submissions).toBe(1);release();await expect(page.getByText('제출 후에는 직접 수정할 수 없습니다.',{exact:false})).toBeVisible();
 });
+
+// 공용 설문 코드(createSurvey)의 입력 검증: 필수 누락 시 다음 단계 차단, "기타" 직접 입력, 선택 한도.
+test('required answers block the next step, other-text is required, and selection limits show a toast',async({page})=>{
+ await page.route('**/functions/v1/secondcareer-public-assessment',async route=>{const b=route.request().postDataJSON();await route.fulfill({json:{intakeId:b.intakeId,status:'draft',version:0,expiresAt:'2099-01-01T00:00:00Z'}})});
+ await page.goto(server.url+'/?entry=pre&linkId='+link);await page.getByRole('button',{name:'사전진단 시작하기'}).click();await page.getByRole('radio',{name:'동의',exact:true}).click();
+ const f=JSON.parse(fs.readFileSync('tests/live/data/fixture.json','utf8')).db[0];
+ await page.evaluate(async f=>{const {S}=await import('/shared/state.js');Object.assign(S.user,{reg:{...f.reg,a1:'동의',consent:true,name:'',industry:'기타',industryEtc:'',income:'기타',incomeEtc:''},goal:{...f.goal,b13:[]},expect:f.expect,done:f.done,pre:f.pre});window.goStep(1)},f);
+ const step=()=>page.evaluate(async()=>(await import('/shared/state.js')).S.step);
+ const next=()=>page.getByRole('button',{name:'다음 · 경력목표'}).click();
+ await next();expect(await step()).toBe(1);
+ await expect(page.locator('#toast')).toHaveText('표시된 문항을 확인해 주세요');
+ await expect(page.locator('#q-A3 .qerr')).toHaveText('성함을 입력해 주세요.');
+ await expect(page.locator('#q-A9 .qerr')).toHaveText('기타 내용을 입력해 주세요.');await expect(page.locator('#q-A10 .qerr')).toHaveText('기타 내용을 입력해 주세요.');
+ await page.locator('#q-A3 input').fill('합성 이름');await next();expect(await step()).toBe(1);
+ await expect(page.locator('#q-A3 .qerr')).toHaveCount(0);await expect(page.locator('#q-A9 .qerr')).toHaveCount(1);
+ await page.locator('#q-A9').getByLabel('기타 내용').fill('합성 업종');await next();expect(await step()).toBe(1);
+ await expect(page.locator('#q-A9 .qerr')).toHaveCount(0);await expect(page.locator('#q-A10 .qerr')).toHaveCount(1);
+ await page.locator('#q-A10').getByLabel('기타 내용').fill('합성 소득');await next();expect(await step()).toBe(2);
+ const picked=await page.evaluate(async()=>{const {S}=await import('/shared/state.js');return [S.user.reg.industryEtc,S.user.reg.incomeEtc]});expect(picked).toEqual(['합성 업종','합성 소득']);
+ const chips=page.locator('#q-B13 .chip'),limit=await page.evaluate(async()=>(await import('/js/03-options.js')).LIM['goal.b13']);expect(limit).toBe(2);
+ for(let i=0;i<limit;i++)await chips.nth(i).click();
+ await expect(page.locator('#q-B13 .chip[aria-pressed="true"]')).toHaveCount(limit);
+ await chips.nth(limit).click();
+ await expect(page.locator('#toast')).toHaveText('최대 '+limit+'개까지 선택할 수 있어요');
+ await expect(page.locator('#q-B13 .chip[aria-pressed="true"]')).toHaveCount(limit);await expect(chips.nth(limit)).toHaveAttribute('aria-pressed','false');
+});

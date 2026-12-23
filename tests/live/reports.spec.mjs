@@ -171,3 +171,17 @@ for(const phase of ['edit','read'])test(`edit ${phase} temporary failure disting
  await page.getByRole('button',{name:'수정 저장·재계산'}).click();await expect(page.getByRole('alert')).toContainText(phase==='edit'?'수정 저장 결과를 확인하지 못했습니다':'수정은 저장되었습니다');
  if(phase==='edit')await expect(page.getByRole('button',{name:'수정 저장·재계산'})).toBeVisible();else {await expect(page.locator('#server-report')).toHaveCount(0);await expect(page.getByRole('button',{name:'수정 저장·재계산'})).toHaveCount(0)}
 });
+
+test('counselor edit with a missing required answer is blocked before any server write',async({page})=>{
+ const h=await setup(page);await openFromList(page,'상담사용 리포트');
+ await page.getByRole('button',{name:'응답 수정 (상담사)'}).click();await validEdit(page);
+ await page.locator('#q-A3 input').fill('');await page.evaluate(()=>goStep(5));
+ await page.getByRole('button',{name:'수정 저장·재계산'}).click();
+ await expect(page.locator('#toast')).toHaveText('누락된 항목이 있어 저장할 수 없습니다');
+ await expect(page.getByRole('button',{name:'수정 저장·재계산'})).toBeVisible();
+ expect(h.calls.filter(c=>c.method==='POST'&&c.path.endsWith('assessment'))).toHaveLength(0);
+ await page.evaluate(()=>goStep(1));await expect(page.locator('#q-A3 .qerr')).toHaveText('성함을 입력해 주세요.');
+ await page.locator('#q-A3 input').fill('다시 입력한 이름');await page.evaluate(()=>goStep(5));await page.getByRole('button',{name:'수정 저장·재계산'}).click();
+ await expect(page.locator('#server-report')).toHaveAttribute('data-revision','1');
+ expect(h.calls.filter(c=>c.method==='POST'&&c.path.endsWith('assessment'))).toHaveLength(1);
+});
