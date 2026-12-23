@@ -99,7 +99,7 @@ Node 24(`.nvmrc`), Playwright(Chromium). `npm install` 뒤 `npx playwright insta
 | 명령 | 내용 |
 |---|---|
 | `npm test` | `tests/` 아래 모든 `*.spec.mjs`(골든·스냅샷·e2e·live·split·contract·admin, 769건)를 순차(workers=1)로 실행. 계산·화면 기준선은 legacy 대상, 캡처 제외. 가장 느리므로 작업 중에는 쓰지 않는다 |
-| `npm run test:quick` | 서버 계산·권한·로그인 검사만(골든·계약·계정 운영, live 서버 모의 24개 파일, 로그인 대체 경로). 브라우저 화면 테스트 제외. 약 25초 |
+| `npm run test:quick` | 서버 계산·권한·로그인 검사만(서버 엔진 대 정답표 직접 대조, 계정 운영, live 서버 모의 24개 파일, 화면 테스트와 섞인 파일(admin-report 등)의 서버·권한 테스트, 로그인 대체 경로 1개 파일). legacy 대조·화면 테스트 제외. 약 30초 |
 | `npm run test:all` | `npm test`와 같은 범위를 `--workers=2 --fully-parallel`로 실행(배포 전 전체 회귀용) |
 | `npm run test:golden` | 계산 정답표 대조(환산·판정, 코멘트 영역, `computeResult`, 연령대·13번 분류, 재계산·`resultOf`, 자체 검증) |
 | `npm run test:snapshot` | 화면 기준선(HTML·집계 JSON, 인쇄 쪽수, CSS 규칙 지문) |

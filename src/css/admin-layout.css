@@ -332,9 +332,9 @@ body:has(#app > .admin-workspace) .nav-inner,
 .admin-counselor-actions .btn.admin-counselor-warn { color: #8A5A00; border-color: #D9A93B; background: var(--tint-gold); }
 .admin-counselor-actions .btn.admin-counselor-danger { color: #B3261E; border-color: #D98A85; background: #FDF1F0; }
 @media (prefers-color-scheme: dark) {
-  .admin-counselor-actions .btn.admin-counselor-edit { color: #10292B; }
-  .admin-counselor-actions .btn.admin-counselor-warn { color: #F0CF7A; border-color: #8A7326; }
-  .admin-counselor-actions .btn.admin-counselor-danger { color: #FFB4AB; border-color: #8C4A45; background: #3F2423; }
+  :root:not([data-theme="light"]) .admin-counselor-actions .btn.admin-counselor-edit { color: #10292B; }
+  :root:not([data-theme="light"]) .admin-counselor-actions .btn.admin-counselor-warn { color: #F0CF7A; border-color: #8A7326; }
+  :root:not([data-theme="light"]) .admin-counselor-actions .btn.admin-counselor-danger { color: #FFB4AB; border-color: #8C4A45; background: #3F2423; }
 }
 #admin-counselors .row3 { grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); }
 #admin-counselors [data-counselor-genid] { align-self: start; }
