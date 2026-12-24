@@ -1,6 +1,6 @@
 # 세컨플래닝
 
-세컨플래닝 진단과 운영 기능을 개발하는 저장소다. `legacy/index.original.html`은 계산 정답표를 만든 원본이며 다음 단계에서 삭제할 예정이다(테스트는 더 이상 legacy를 열지 않는다). 작업 범위와 변경 절차는 `AGENTS.md`를 따른다.
+세컨플래닝 진단과 운영 기능을 개발하는 저장소다. 계산 정답표(`tests/golden/data`, `tests/contract/data`)를 만든 원본 HTML(legacy)과 데모 화면은 삭제했고 이력은 Git에 있다. 작업 범위와 변경 절차는 `AGENTS.md`를 따른다.
 
 ## 공개 저장소와 로컬 설정
 사용자 결정에 따라 이 저장소를 공개로 유지한다. 테스트에는 합성 데이터를 사용한다. `.env.local`, 서버 키, 비밀번호 및 실제 개인정보는 Git에 포함하지 않는다. 보안 원칙은 `docs/security-architecture.md`를 따른다.

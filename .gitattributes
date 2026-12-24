@@ -1,4 +1,3 @@
-legacy/** -text
 tests/golden/data/** -text
 tests/live/data/fixture.json -text
 src/** -text

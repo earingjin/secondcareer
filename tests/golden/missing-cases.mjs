@@ -1,5 +1,5 @@
 // 서버 계약 대조의 입력 생성기. 정답표(tests/contract/data)를 만들 때 쓴 legacy 브라우저 수집기(삭제됨, 이력은 Git)의 B절(missing)·C절(ansText) 입력 생성 코드를 그대로 옮겼다.
-// 입력만 만든다(출력 계산은 호출하는 쪽이 서버 함수로 한다). emptyP 는 src/prototype.js 의 같은 이름 함수와 같은 모양이다(created 는 계산에 쓰이지 않아 뺐다).
+// 입력만 만든다(출력 계산은 호출하는 쪽이 서버 함수로 한다). emptyP 는 삭제한 데모(src/prototype.js)의 같은 이름 함수와 같은 모양이다(created 는 계산에 쓰이지 않아 뺐다).
 const ITEM_COUNT = 15;
 export function emptyP(o) { return Object.assign({ id: '', pw: '', nick: '', company: '', counselor: null, reg: { careers: [{}, {}, {}], consent: false }, goal: {}, pre: Array(ITEM_COUNT).fill(null), post: null, expect: {}, done: { reg: false, goal: false, expect: false }, preDate: null, postDate: null }, o || {}); }
 

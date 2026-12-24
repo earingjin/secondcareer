@@ -1,6 +1,6 @@
 # 세컨플래닝 공통 개발 작업 규칙
 
-Codex와 Claude Code가 함께 따르는 개발 절차와 변경 통제다. 이 문서는 **현재 고도화 지침**(앞부분)과 **레거시 기준선 지침**(`## 레거시 기준선 지침` 이하, 단일 HTML 프로토타입 리팩토링 당시의 계산·디자인 보존 규칙과 테스트 도구)으로 나뉜다. 현재 진행 단계는 `docs/development-plan.md`를 따른다. `CLAUDE.md`는 `@AGENTS.md` 참조만 유지한다.
+Codex와 Claude Code가 함께 따르는 개발 절차와 변경 통제다. 이 문서는 **현재 고도화 지침**(앞부분)과 **계산 기준선 지침**(`## 계산 기준선 지침` 이하, 계산 정답표와 화면 규칙, 테스트 도구)으로 나뉜다. 현재 진행 단계는 `docs/development-plan.md`를 따른다. `CLAUDE.md`는 `@AGENTS.md` 참조만 유지한다.
 
 ## 기준 문서와 우선순위
 | 문서 | 내용 |
@@ -55,13 +55,13 @@ Codex와 Claude Code가 함께 따르는 개발 절차와 변경 통제다. 이 
 ## 변경 범위와 승인 원칙
 - 고도화는 작업별 명시적 승인 범위에서 프런트엔드, 서버 함수, SQL·마이그레이션, 테스트, 요구사항·설계·구현 현황 문서를 변경할 수 있다. 특정 작업이 허용하지 않은 파일은 수정하지 않는다. 문서 작업 승인은 코드·테스트·기준선 변경 권한을 포함하지 않는다.
 - DB 스키마 변경·RLS 적용·실제 서버 함수 배포·운영 환경 쓰기는 별도 승인과 검증 절차를 거친다.
-- 계산 결과·문항 정의·평가 기준·개인 결과보고서 출력 형태·레거시 기준선은 임의로 바꾸지 않는다(아래 절대 규칙 1).
+- 계산 결과·문항 정의·평가 기준·개인 결과보고서 출력 형태·계산 정답표 기준선은 임의로 바꾸지 않는다(아래 절대 규칙 1).
 - **화면·UX 변경:** 사용자가 승인한 요구사항·작업 범위 안의 UX·화면·스타일 변경은 허용한다. 승인 범위 밖의 디자인 변경, 개인 결과보고서의 쪽 구성·레이아웃 변경, React 등 프레임워크 도입은 별도 승인을 받는다. 승인된 UX 변경으로 화면 기준선(스냅샷·캡처)이 달라지면 변경 이유와 범위를 보고하고 승인을 받은 뒤 해당 기준만 갱신한다.
 
 ## 보안 아키텍처 적용 (2026-10-27 확정)
 - 정책 원본은 `docs/security-architecture.md`, 결정 이력은 `docs/decisions.md`다. 저장소는 사용자 결정에 따라 공개 상태를 유지하며 임의로 공개 범위를 바꾸지 않는다. 공개 이력의 기존 계산 로직은 이미 노출된 것으로 취급한다.
 - 신규 개발에서 서버 전용 계산 로직·환산/판정 경계·비공개 비교 원본·전체 피드백/매핑을 브라우저 번들·전역·API 응답에 추가하지 않는다. 서버 키·서비스 역할 키·실제 비밀번호·개인정보·신규 기밀 데이터는 커밋하지 않는다. 향후 기밀 서버 구현과 데이터는 승인된 접근 통제 저장·배포 경로를 사용한다.
-- 현재 legacy와 개발 프로토타입은 엔진·설정·문구를 브라우저에 제공하고 localStorage·데모 인증을 사용하므로 운영 보안 원칙을 충족하지 못한다. 기존 연결과 테스트 전역은 기능 보존용 이행 예외이며 보안 완료로 보고하지 않고 실데이터·실계정 베타에 사용하지 않는다. 난독화·minify·폴더/역할별 URL 이동은 보안 통제가 아니다.
+- legacy와 데모 프로토타입(`src/demo.html`·`src/prototype.js`)은 삭제했다(이력은 Git). 운영 보안 원칙의 충족 여부는 `docs/security-architecture.md`와 `docs/implementation-status.md`의 검증 상태로만 판단하고, 미검증을 보안 완료로 보고하지 않으며 실데이터·실계정 베타에 쓰기 전 해당 문서의 승인 기준을 따른다. 난독화·minify·폴더/역할별 URL 이동은 보안 통제가 아니다.
 - 단계 7에서 모든 웹 역할의 계산을 인증·업무 권한 검증을 거치는 서버 전용 환경으로 이전하고 RLS·최소 응답·안전한 계정 관리를 구현한다. 베타 배포 전 해당 문서의 보안 검증과 기존 회귀 검증을 모두 통과하고 사용자 승인을 받아야 한다. 이 규칙만으로 후속 구현을 선행할 권한이 생기지 않는다.
 
 ## 절대 규칙
@@ -71,12 +71,12 @@ Codex와 Claude Code가 함께 따르는 개발 절차와 변경 통제다. 이 
 4. 큰 파일은 줄 범위를 지정해서 읽는다. 표지 배경(`.cv` 규칙의 base64 이미지, 약 91KB) 줄은 읽지 않는다.
 5. 확인하지 않은 것은 확인하지 않았다고 쓰고, 돌리지 않은 테스트는 돌렸다고 보고하지 않는다.
 
-## 레거시 기준선 지침
-단일 HTML 프로토타입(`legacy/index.original.html`) 리팩토링에서 만든 계산 기준선에 관한 지침이다. legacy를 브라우저로 여는 대조 검사(화면 기준선·e2e·분할 파일 대조)는 서버 기준 검사로 옮기며 폐기했고, `legacy/`와 `src/demo.html`은 다음 단계에서 삭제한다. 지금 legacy는 정답표의 원천으로만 남아 있다. 현재 고도화에서도 계산 결과와 개인 결과보고서 기준선을 지키는 근거이며, 이 절의 화면 규칙은 위 "화면·UX 변경" 원칙으로 승인된 변경에 한해 조정한다.
+## 계산 기준선 지침
+단일 HTML 프로토타입(`legacy/index.original.html`) 리팩토링에서 만든 계산 기준선에 관한 지침이다. legacy와 데모 화면(`src/demo.html`·`src/prototype.js`)은 서버 기준 검사로 옮긴 뒤 삭제했고(이력은 Git) 지금 기준선은 정답표(`tests/golden/data`, `tests/contract/data`)다. 현재 고도화에서도 계산 결과와 개인 결과보고서 기준선을 지키는 근거이며, 이 절의 화면 규칙은 위 "화면·UX 변경" 원칙으로 승인된 변경에 한해 조정한다.
 
-- `legacy/index.original.html`은 계산·디자인의 정답 기준(오라클)이다. 수정·삭제·이동하지 않는다. sha256 `62fc9dd4c0c0515e204c1697085dec655d59fbac8e495d78676f982d401ad310`(1,849줄, 311,957바이트). 작업 시작 때마다 `legacy/SHA256.txt`와 대조하고 다르면 멈추고 보고한다.
+- 계산·판정의 정답 기준은 정답표다. 정답표는 승인 없이 고치지 않는다(아래 정답표 항목).
 - 화면은 문자열 템플릿 방식이며 기존 CSS 규칙·클래스 이름은 승인 없이 바꾸지 않는다.
-- 판정 경계·환산식·문항·영역 수는 `config`와 문항 정의 한 곳에서만 만들고 다른 곳은 파생한다. 판정은 `gradeOf` 하나만 쓴다. 코멘트·키워드 문구는 데이터 파일(`src/data/feedback-*.js`)에만 둔다. 화면은 `DB`·`ENT`를 직접 읽지 않고 조회 함수와 `toAssessment`로 읽는다.
+- 판정 경계·환산식·문항·영역 수는 `config`와 문항 정의 한 곳에서만 만들고 다른 곳은 파생한다. 판정은 `gradeOf` 하나만 쓴다. 코멘트·키워드 문구는 데이터 파일(`supabase/functions/secondcareer-assessment/data/feedback-*.js`)에만 둔다. 화면은 `DB`·`ENT`를 직접 읽지 않고 조회 함수와 `toAssessment`로 읽는다.
 - 알려진 제한(회귀로 보지 않음): PPT 내보내기는 `claude.use('downloads')`(Claude 아티팩트 환경 전용)에 의존한다. 로컬 저장소 키는 `sp-demo-v5`. 모듈 빌드는 `file://`로 열 수 없고 로컬 서버가 필요하다.
 
 ## 테스트 실행 및 실패 관리 원칙
@@ -101,17 +101,17 @@ Node 24(`.nvmrc`), Playwright(Chromium). `npm install` 뒤 `npx playwright insta
 | `npm test` | `tests/` 아래 모든 `*.spec.mjs`(서버 정답표 대조 `tests/golden`, 운영형 화면·서버 모의 `tests/live`, 모듈 그래프 `tests/split`, 계정 운영 `tests/admin`, 676건)를 순차(workers=1)로 실행. 가장 느리므로 작업 중에는 쓰지 않는다 |
 | `npm run test:quick` | 서버 계산·권한·로그인 검사만(서버 엔진·재계산·계약 정답표 직접 대조, 계정 운영, live 서버 모의 파일, 화면 테스트와 섞인 파일(admin-report 등)의 서버·권한 테스트, 로그인 대체 경로 1개 파일). 화면 테스트 제외. 약 30초 |
 | `npm run test:all` | `npm test`와 같은 범위를 `--workers=2 --fully-parallel`로 실행(배포 전 전체 회귀용) |
-| `npm run test:golden` | 서버 코드 대 정답표 직접 대조(환산·판정, 코멘트 영역, `computeResult`, 연령대·13번 분류, 재계산, 문항·문구·`missing`·`ansText`). legacy·브라우저를 쓰지 않는다 |
+| `npm run test:golden` | 서버 코드 대 정답표 직접 대조(환산·판정, 코멘트 영역, `computeResult`, 연령대·13번 분류, 재계산, 문항·문구·`missing`·`ansText`). 브라우저를 쓰지 않는다 |
 | `npm run check:dist` | `npm run build` 뒤 `dist`의 구조 검사(단일 module 진입점, classic 원본 중복 없음) |
 | `npx playwright test tests/live` | 운영형 화면·서버 모의 테스트(합성 데이터) |
 | `npx playwright test tests/split` | 모듈 import 그래프 검사(끊김·고아·순환 없음) |
 
 - **작업 중에는 수정과 직접 관련된 테스트 파일만 실행하고(`npx playwright test <파일>` 또는 `--grep`), 전체(`npm run test:all`)는 배포 전에 한 번만 실행한다.** 서버·권한·계산을 건드렸을 때만 `npm run test:quick`을 추가한다. 같은 변경 뒤 전체를 반복하지 않는다.
 - 숨긴 기능의 테스트는 삭제하지 않고 `test.skip(조건, 사유)`로 건너뛴다. 사유와 되살리는 방법은 `tests/live/hidden-features.mjs`에 둔다. 기능을 다시 노출하면 해당 상수를 `false`로 바꾼다.
-- 정답표(`tests/golden/data`, `tests/contract/data`)는 legacy를 실행해 만든 값이며, 서버 코드(`supabase/functions/secondcareer-assessment`·`_shared`)가 이와 같아야 한다. 화면 기준선(스냅샷·캡처)은 폐기했고 보고서 쪽수는 `admin-report`·`reports` 검사만 유지한다. `TARGET_URL`·`TARGET_HTML`은 더 이상 쓰지 않는다.
+- 정답표(`tests/golden/data`, `tests/contract/data`)는 삭제한 legacy를 실행해 만든 값이며, 서버 코드(`supabase/functions/secondcareer-assessment`·`_shared`)가 이와 같아야 한다. 화면 기준선(스냅샷·캡처)은 폐기했고 보고서 쪽수는 `admin-report`·`reports` 검사만 유지한다. `TARGET_URL`·`TARGET_HTML`은 더 이상 쓰지 않는다.
 - 정답표 갱신 도구(생성 스크립트)는 없다. 기준이 바뀌어야 하면 이유를 보고하고 승인받는다. 승인된 문구 변경에 한해 `docs/문구-변경-절차.md` 5장의 직접 편집 절차로 정답표를 고친다.
 - 서버 정답표 대조는 시계(2026-10-26T03:00:00Z)와 난수를 각 spec(`server-engine`·`server-recompute`·`server-contract`)에서 직접 고정한다.
 
 ### 문구 변경·변조 시험
-- 코멘트·키워드 문구는 `feedback-comments.js`·`feedback-keywords.js`(화면용 `src/data/`와 서버용 `supabase/functions/secondcareer-assessment/data/` 두 곳)의 글자만 같게 바꾼다. 코드·항목 개수·순서·`GOAL_TO_KW`는 계산·연동 값이므로 별도 승인이다. 정답표는 승인 없이 고치지 않는다. 코멘트는 이미 제출된 응답의 보고서도 다시 열 때 바뀌고 키워드는 제출 시점 문구가 유지된다(통일 방식 미결정). 절차는 `docs/문구-변경-절차.md`.
+- 코멘트·키워드 문구는 `feedback-comments.js`·`feedback-keywords.js`(`supabase/functions/secondcareer-assessment/data/` 한 곳)의 글자만 같게 바꾼다. 코드·항목 개수·순서·`GOAL_TO_KW`는 계산·연동 값이므로 별도 승인이다. 정답표는 승인 없이 고치지 않는다. 코멘트는 이미 제출된 응답의 보고서도 다시 열 때 바뀌고 키워드는 제출 시점 문구가 유지된다(통일 방식 미결정). 절차는 `docs/문구-변경-절차.md`.
 - 변조 시험은 테스트 도구나 정답표가 바뀔 때만 최소 표본으로 수동 절차에 따라 한다(실행기 폐기). 절차와 변형 목록은 `docs/변조-시험-최소-실행기.md`.

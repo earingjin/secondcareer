@@ -1,4 +1,4 @@
-// Post-assessment satisfaction questions, in legacy wSat() order (src/prototype.js).
+// Post-assessment satisfaction questions, in the order of the retired legacy wSat() screen.
 // Choice options and limits come from OPT['sat.*'] / LIM['sat.*'].
 export const SAT_QUESTIONS=[
   {key:'q1',no:'Q1',text:'세컨플래닝 서비스에 대한 전반적인 만족도',scale:['매우 불만족','매우 만족']},

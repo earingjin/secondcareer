@@ -217,7 +217,7 @@ STEP 3-D의 기존 PASS 결과를 수용하고 조건부 종료를 승인했다.
 
 ### 5.1 기준 파일
 
-`legacy/index.original.html` sha256 `62fc9dd4c0c0515e204c1697085dec655d59fbac8e495d78676f982d401ad310`(자체 검증 탭 57건 일치, 스크립트 오류 0건). 연동 `window.SecondPlanning`(`toAssessment`, `resolveInvite`, `listAssessments`), 스키마 `sp-assessment-1`. 게시본의 평문 비밀번호·브라우저 전체 집계·폰트 파일 미포함 등은 단계 7·폰트 단계의 대상이다.
+`legacy/index.original.html`(삭제함, 이력은 Git) sha256 `62fc9dd4c0c0515e204c1697085dec655d59fbac8e495d78676f982d401ad310`(자체 검증 탭 57건 일치, 스크립트 오류 0건). 연동 `window.SecondPlanning`(`toAssessment`, `resolveInvite`, `listAssessments`), 스키마 `sp-assessment-1`. 게시본의 평문 비밀번호·브라우저 전체 집계·폰트 파일 미포함 등은 단계 7·폰트 단계의 대상이다.
 
 ### 5.2 원본(엑셀)과 맞춰 확인할 사항
 
@@ -235,14 +235,14 @@ STEP 3-D의 기존 PASS 결과를 수용하고 조건부 종료를 승인했다.
 
 단계 8 이후 기획 판단으로 바꿀지 정한다(번호는 다른 문서가 인용).
 
-1. 상담사 수정으로 13번 1순위 분류만 바뀌어 키워드가 새로 뽑혀도 `resultChanged`는 false(`applyCounselorEdit`가 코멘트 코드·원점수만 비교). `counselor-edit.json`.
-2. 상담사 수정으로 `birthDate`만 바뀌고 `birth`가 그대로면 연령대 키워드가 재계산되지 않는다(`computeResult`는 `birth`만 읽음; 화면 `setBirth`는 둘을 함께 바꾸나 계산 쪽 연결은 미확인). `counselor-edit.json`.
-3. 결과는 `resKey`(원점수 15개·출생연도·13번 1순위·응답연도)가 바뀔 때만 다시 뽑는다. 13번 2순위·같은 해 응답일·이름·상담사·사후 응답은 키에 없다. `result-of.json`.
-4. 응답일(`preDate`)이 없으면 연령 계산에 실행 시점 연도(`today()`)를 쓴다(정답표는 시계 고정, `npm run golden:clockdiff`).
+1. 상담사 수정으로 13번 1순위 분류만 바뀌어 키워드가 새로 뽑혀도 `resultChanged`는 false(데모의 `applyCounselorEdit`가 코멘트 코드·원점수만 비교). 데모 삭제로 해당 없음(정답표 `counselor-edit.json`도 삭제). 서버의 수정 경로(`recomputeResultCore`)에는 이 동작이 없다.
+2. 상담사 수정으로 `birthDate`만 바뀌고 `birth`가 그대로면 연령대 키워드가 재계산되지 않는다(`computeResult`는 `birth`만 읽음; 화면 `setBirth`는 둘을 함께 바꾸나 계산 쪽 연결은 미확인). 이 항목을 기록하던 정답표 `counselor-edit.json`은 삭제했다.
+3. 결과는 `resKey`(원점수 15개·출생연도·13번 1순위·응답연도)가 바뀔 때만 다시 뽑는다. 13번 2순위·같은 해 응답일·이름·상담사·사후 응답은 키에 없다. 이 항목을 기록하던 정답표 `result-of.json`은 삭제했다(서버는 `resolveResult`를 호출하지 않는다).
+4. 응답일(`preDate`)이 없으면 연령 계산에 실행 시점 연도(`today()`)를 쓴다(서버 정답표 대조는 시계를 고정한다; 시계 차이 도구 `golden:clockdiff`는 삭제했다).
 5. 화면용·보고서용 보기 문구 차이(5.2)는 2b에서도 합치지 않았다.
 6. `missing`·`full`이 `v>=1&&v<=5`라 문자열 '3'도 완료로 인정한다(`missing.json`). 문자열이 섞인 `sum`은 미확인.
 7. 업종·기대소득에서 '기타'를 고른 뒤 비우면 `ansText`가 `기타 ()`를 돌려준다(`anstext.json.gz`). 제출 검증은 막지만 작성 중·상담사 수정 경로에서는 나올 수 있다.
-8. `toAssessment`에서 B15(달성 가능성) 빈 값은 0이 되어 실제 0과 구분되지 않고, B16이 숫자가 아니면 `NaN`→JSON `null`이 된다(`assessments.json.gz`; 제출 검증이 막는 값).
+8. `toAssessment`에서 B15(달성 가능성) 빈 값은 0이 되어 실제 0과 구분되지 않고, B16이 숫자가 아니면 `NaN`→JSON `null`이 된다(`toAssessment`는 데모 코드와 함께 삭제했고 정답표 `assessments.json.gz`도 삭제했다; 제출 검증이 막는 값).
 9. **문구 수정 뒤 재출력 불일치(정책 결정 필요):** 코멘트는 코드만 저장되어 문구를 고치면 제출된 응답의 보고서도 재출력 시 새 문구가 되고, 키워드는 제출 시점 문구가 저장되어 바뀌지 않는다. 지면 발행본과 재출력 코멘트가 달라질 수 있다. 제출 시점 고정(코멘트도 사본 저장)과 항상 최신 소급(키워드도 새로 읽기) 중 정해야 하며 지금은 현재 동작을 둔다(`docs/문구-변경-절차.md` 2장).
 10. **`GEN_APPROVED`는 통제가 아니라 마찰이다.** 아무 문자열이나 통과하므로 오조작만 줄인다. 실제 통제는 갱신된 정답표 diff를 사람이 검토·승인하는 것이다.
 11. **고객사 담당자 링크(#client):** `mgrMsg`의 안내 링크 `…#client`를 앱이 읽어 고객사 화면으로 전환한다. 진입점이 `/manager/`로 분리돼도 `mgrMsg` 문구는 바꾸지 않는다. 새 구조에서 `#client`의 동작(예: `/`에서 `#client`이면 `/manager/`로 이동)은 3c 설계에서 보고하고 새 링크 정책은 별도 판단.

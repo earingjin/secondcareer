@@ -8,7 +8,7 @@
 
 - **최초 전체 조사:** 2026-11-05, HEAD `1caebc76e9317c56757a7d17c5a6553887ddbbfd`(브랜치 `dev-005-counselor-pagination`)에서 요구사항 44건의 코드 경로를 정적으로 비교했다. 구현 판정은 운영 준비나 배포 승인이 아니다.
 - **이후 변경별 검증:** 각 행은 해당 기능을 바꾼 작업 시점의 근거와 검증을 기록한다(4절). 현재 HEAD로 44건을 전부 재검증한 것이 아니며 새 변경이 있으면 해당 ID 행만 갱신한다.
-- 계산 엔진·문항·판정·보고서 형식은 변경하지 않았고 레거시 기준(`legacy/index.original.html`, SHA256 `62fc9dd4…ad310`)은 모든 검증 시점에 일치했다.
+- 계산 엔진·문항·판정·보고서 형식은 변경하지 않았고 레거시 기준(`legacy/index.original.html`, SHA256 `62fc9dd4…ad310`)은 삭제 전 모든 검증 시점에 일치했다. legacy와 데모 화면은 삭제했고(이력은 Git) 지금 기준은 `tests/golden/data`·`tests/contract/data` 정답표다.
 
 ### 1.2 구현 상태 (4종)
 
@@ -66,7 +66,7 @@ P0 보안·무결성·운영 검증(접근 통제 미완성은 역할과 무관�
 | REQ-C-002 | 담당 내담자 사전·사후 진행 상태 | 부분 구현 | `live/counselor-view.js` 담당 전체 집계·사후 상태·무로그인 미지원 표시, `assessment` postStatus | 로컬: 상담사 UX·사후 기능 브라우저 통과 | 실제 서버·DB 미검증, 사후 상태는 프런트·서버 게이트와 DB에 의존 | P1 |
 | REQ-C-003 | 이름 검색·상태 필터 | 구현 | `live/counselor-view.js` 이름·기업·상태 필터, `live/app.js` filterCounselor | 로컬: 합성 데이터 검색·필터·전체 집계 | 실제 대량 데이터 미검증 | P1 |
 | REQ-C-004 | 내담자 목록 페이지네이션 | 부분 구현 | `assessment` readAll 반복 조회, `live/counselor-view.js` 20명 단위 정렬·이동·필터 연계 | 로컬: 합성 25명 이동·필터 | 실제 대량 데이터·서버 조회 경계 미검증 | P1 |
-| REQ-C-005 | 승인 범위의 응답 수정·재계산 | 구현 | `live/app.js` persistEdit(세션·권한 오류 보호), `assessment` edit, `src/js/05-engine.js` recomputeResultCore | 로컬: 저장 성공·실패·401/403 등 10건. 실제 서버·DB(2026-12-14): 응답 수정·재계산 저장, 변경량과 해당 영역 원점수 차이 일치·나머지 영역 유지, 수정 이력 확인 | 구체적 허용 범위 미확정, 이력 보관 정책 | P0 |
+| REQ-C-005 | 승인 범위의 응답 수정·재계산 | 구현 | `live/app.js` persistEdit(세션·권한 오류 보호), `assessment` edit, `supabase/functions/secondcareer-assessment/js/05-engine.js` recomputeResultCore | 로컬: 저장 성공·실패·401/403 등 10건. 실제 서버·DB(2026-12-14): 응답 수정·재계산 저장, 변경량과 해당 영역 원점수 차이 일치·나머지 영역 유지, 수정 이력 확인 | 구체적 허용 범위 미확정, 이력 보관 정책 | P0 |
 | REQ-C-006 | 개인 결과보고서 조회·인쇄 | 구현 | `live/app.js` openRes/fitSheets, `live/counselor-view.js` 결과물 메뉴, `assessment` report. 개인 보고서 3종(고객정보 1쪽·상담사용 5쪽·내담자용 3쪽, 공용 `shared/report.ts`), 조회 시점 고객사 표시, 설문 기업명은 저장된 경력 항목에 사용(6-D/E) | 로컬: `reports` 23, 상담사 UX 12, Chromium PDF 쪽수·200자 고객사명, 관리자 출력과 같은 인쇄 본문. 실제 서버·DB(2026-12-14): 보고서 API HTML 3종 조회 | 실제 인쇄 장치·긴 입력 인쇄(확대 비율 축소 가능), 세부 출력 검증(STEP 7). 고객사 변경의 실제 서버·DB 미검증 | P1 |
 | REQ-C-007 | 사후진단 안내(신규 무로그인 경로는 승인 불필요, 기존 로그인 경로 승인은 전환 기간 유지) | 부분 구현 | `live/counselor-view.js` postCell·linkGuide, `live/assessment-notice.js` postLinkNotice, `live/app.js` post-approve·copy-post-link, `assessment` postLinkGuidance | 로컬(2026-12-14): `post-step4-followup-server` 8, `-browser` 6, `post-survey`, `post-draft-server`, `counselor-ux` 통과 | 링크 비활성이라 실제 안내 불가, 안내 문구 미확정, 실제 안내 흐름 미검증 | P0 |
 | REQ-C-008 | 다른 상담사 내담자 접근 차단 | 부분 구현 | `assessment` participantQuery 조직·담당 필터, `register`, A-05 restrictive RLS·상태 가드 | 로컬: `assessment-notice-server`, `post-draft-server`. 실제 서버·DB(2026-12-14): 상담사 미배정 보고서·사후 비교 거부, 비활성·재활성·논리 삭제 후 기존 세션 차단 | 타 조직 접근 경계(BLOCKED, 단일 조직 환경), 직접 DB·RPC·재배정 우회 미검증(STEP 7 필수) | P0 |
@@ -113,7 +113,7 @@ A-007~A-014 공통: 레거시와 모집단이 다른 경우(부분 응답·숫�
 
 | ID | 기능 | 구현 상태 | 코드 근거 | 검증(수준과 근거) | 미검증·위험 | 우선순위 |
 |---|---|---|---|---|---|---|
-| REQ-N-001 | 기존 계산 결과·개인 보고서 형식 회귀 | 부분 구현 | `src/js/05-engine.js`, `assessment` 엔진·`shared/report.ts` | 로컬: `golden`(10/10), `contract`, `snapshot`, 보고서 PDF 쪽수 기준선(마지막 전체 실행에서 통과, 계산 변경 없음). 실제 서버·DB(2026-12-14): 수정 응답의 영역 원점수 일치, 개인 결과물 3종 | 기준선과 Excel 매크로의 실제 동일성, 운영 서버·인쇄 회귀(세부 출력 검증은 STEP 7) | P0 |
+| REQ-N-001 | 기존 계산 결과·개인 보고서 형식 회귀 | 부분 구현 | `supabase/functions/secondcareer-assessment/js/05-engine.js`, `assessment` 엔진·`shared/report.ts` | 로컬: `golden`(10/10), `contract`, `snapshot`, 보고서 PDF 쪽수 기준선(마지막 전체 실행에서 통과, 계산 변경 없음). 실제 서버·DB(2026-12-14): 수정 응답의 영역 원점수 일치, 개인 결과물 3종 | 기준선과 Excel 매크로의 실제 동일성, 운영 서버·인쇄 회귀(세부 출력 검증은 STEP 7) | P0 |
 | REQ-N-002 | 인증·인가·데이터 최소화·서버 집계 | 부분 구현 | `assessment` getUser/participantQuery, `register`, `_shared/admin-access.ts`, `supabase/proposals/*.sql`(A-01~A-05 적용분 포함) | 로컬: `registration-server`, `post-draft-server` 등 모의. 실제 서버·DB: Edge 21개 ACTIVE·마이그레이션 28건 일치(2026-12-03), 12개 테이블 건수·해시 일치, public 23개 테이블 RLS, 업무 RPC 21개 anon/authenticated 직접 실행 차단(전달), 무인증·무효 인증 401, 역할별 경계 PASS(2026-12-14) | **타 조직 접근 경계 BLOCKED(STEP 7 필수)**, 모든 역할의 직접 DB·RPC 경로, 최소 응답·서버 통합 집계·배포 자산 경계 미완성 | P0 |
 | REQ-N-003 | 조회·수정·재계산·내보내기·권한 변경 감사 기록 | 부분 구현 | `assessment` assessment_history, `proposals/post-draft.sql`, 배정·상담사 계정 상태 감사 이벤트, `post_link_events`(digest만) | 로컬 모의. 실제 서버·DB: 상담사 권한 변경·삭제 감사 이벤트 보존 확인 | 조회·보고서 생성/인쇄·내보내기·재발급 전반의 감사와 보관 정책, 저장소 결정 필요(결정 전 실데이터 운영 금지) | P0 |
 | REQ-N-004 | 실데이터 베타 전 보안·회귀 검증과 사용자 승인 | 부분 구현 | `docs/security-architecture.md`, 기존 테스트 | 로컬: 골든·스냅샷 | 실제 보안·회귀 증거와 사용자 배포 승인 미확인(STEP 7·8) | P0 |
@@ -212,7 +212,6 @@ STEP 3·4는 조건부로 종료됐고 아래 항목은 삭제하지 않고 **ST
 
 ### 5.5 회귀·테스트
 
-- **기술 부채 — 데모 상담사용 HTML 스냅샷 17건:** `src/demo.html`의 `res-c-*` 시나리오가 저장된 레거시 HTML 기준과 불일치한다. 고객사 변경 전후 비교에서는 17건의 HTML과 집계 JSON이 각각 동일했다. 기준선은 갱신하지 않았으며 차이는 별도 검토 대상이다.
 - **TD-001 상담사 임시 비밀번호 재발급 동시성 개선 (P2 잠정, 보류):** 기준 커밋 `31e3dec`. 신규 기술 개선 과제 ID 체계로 TD-번호를 사용한다(기존 항목은 ID 없음).
   - 발생 조건: 동일 상담사 계정에 대한 복수의 재발급 요청이 겹치는 경우. 관련 테스트 `tests/live/counselor-password-reissue-server.spec.mjs:115`("a concurrent reissue …")가 간헐적으로 실패한다(조회 단계에서 기대 200, 실제 409).
   - 추정 원인: `issuedAt`의 밀리초 단위 동률 및 저장 순서 경쟁(저장 RPC의 `p_issued_at < 현재 issued_at` 비교, 모의 서버 동일 조건). 코드 분석에 의한 추정이다.
